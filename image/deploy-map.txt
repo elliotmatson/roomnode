@@ -9,3 +9,4 @@ deploy/display/start-sway           /usr/lib/roomnode/start-sway                
 deploy/display/greetd-config.toml   /etc/greetd/config.toml                      0644
 deploy/display/50-roomnode.rules    /etc/polkit-1/rules.d/50-roomnode.rules      0644
 deploy/display/roomnoded.service    /usr/lib/systemd/system/roomnoded.service    0644
+deploy/display/roomnode-helper.service /usr/lib/systemd/system/roomnode-helper.service  0644

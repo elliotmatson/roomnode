@@ -36,6 +36,10 @@ mkdir -p "$stage/usr/bin" "$stage/etc/rauc"
 echo "==> roomnoded $VERSION linux/$goarch"
 (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
   -ldflags "-s -w -X main.version=$VERSION" -o "$stage/usr/bin/roomnoded" ./cmd/roomnoded)
+# Root helper that applies add-on changes for roomnoded (roomnode-helper.service).
+echo "==> roomnode-helper linux/$goarch"
+(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+  -ldflags "-s -w" -o "$stage/usr/bin/roomnode-helper" ./cmd/roomnode-helper)
 
 keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
 if [ ! -s "$keyring" ]; then
@@ -51,9 +55,10 @@ if [ ! -s "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" ] ||
   "$here/scripts/fetch-apt-keys.sh"
 fi
 
-# deploy/display's roomnoded.service runs /usr/local/bin/roomnoded.
+# deploy/display's units run /usr/local/bin/roomnoded and roomnode-helper.
 mkdir -p "$stage/usr/local/bin"
 ln -sf ../../bin/roomnoded "$stage/usr/local/bin/roomnoded"
+ln -sf ../../bin/roomnode-helper "$stage/usr/local/bin/roomnode-helper"
 
 # Other components' files: explicit mapping (image/deploy-map.txt) ...
 while read -r src dest mode; do
