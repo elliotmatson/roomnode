@@ -1,0 +1,88 @@
+name: image-boot
+
+# Boots the NUC image built by the "image" workflow in QEMU (UEFI, as a USB
+# stick), runs the installer onto a blank NVMe disk, pulls the stick, and
+# checks the installed system's dashboard answers. Screenshots of every
+# installer screen and the serial log are uploaded either way.
+# See image/scripts/qemu-install-test.sh.
+
+on:
+  workflow_run:
+    workflows: [image]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "image workflow run to test (default: latest successful)"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: image-boot-${{ github.event.workflow_run.id || inputs.run_id || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nuc-install:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils ovmf mtools socat jq xz-utils fdisk curl
+
+      - name: work space
+        # The image is ~6.5 GB uncompressed; /mnt has more room than /.
+        run: |
+          sudo mkdir -p /mnt/work
+          sudo chown "$USER" /mnt/work
+          df -h / /mnt
+
+      - name: download NUC image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow image.yml \
+              --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          fi
+          echo "testing image run $RUN_ID"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc -D /mnt/work/dl
+          ls -lh /mnt/work/dl
+          echo "IMAGE=$(ls /mnt/work/dl/*.img.xz | head -n1)" >>"$GITHUB_ENV"
+
+      - name: install from USB in QEMU
+        env:
+          WORK: /mnt/work/vm
+        run: image/scripts/qemu-install-test.sh "$IMAGE" "$RUNNER_TEMP/boot-test"
+
+      - name: tail of serial log
+        if: always()
+        run: tail -n 200 "$RUNNER_TEMP/boot-test/serial.log" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nuc-install-test
+          path: |
+            ${{ runner.temp }}/boot-test/*.png
+            ${{ runner.temp }}/boot-test/*.log
+          if-no-files-found: warn
