@@ -60,8 +60,26 @@ type Status struct {
 	// The fields below are optional; older devices don't send them.
 	Screen       *Screen  `json:"screen,omitempty"`
 	Sources      []Source `json:"sources,omitempty"`      // what the display can show
-	Capabilities []string `json:"capabilities,omitempty"` // command types the device accepts (Cmd*)
+	Capabilities []string `json:"capabilities,omitempty"` // command types the device accepts (Cmd*), plus CapOSUpdate
+	// OSVersion is the running OS image version (IMAGE_VERSION in
+	// /usr/lib/os-release); devices not installed from an image send their
+	// roomnoded version. After an update and reboot it equals the release's
+	// version, which is how the orchestrator knows the update took.
+	OSVersion string `json:"os_version,omitempty"`
+	// Display is DisplayOK or DisplayNone (no monitor connected: there is
+	// no screen preview). Empty when the device can't tell.
+	Display string `json:"display,omitempty"`
 }
+
+// Status.Display values.
+const (
+	DisplayOK   = "ok"
+	DisplayNone = "none"
+)
+
+// CapOSUpdate in Status.Capabilities means the device installs OS updates
+// (RAUC image installs). Devices without it reject every Update.
+const CapOSUpdate = "os_update"
 
 // Screen is live detail about what is on the display.
 type Screen struct {
@@ -114,7 +132,7 @@ const (
 // Command types.
 const (
 	CmdSelectSource = "select_source" // SelectSourceArgs
-	CmdIdentify     = "identify"      // no args
+	CmdIdentify     = "identify"      // IdentifyArgs (optional)
 	CmdRestart      = "restart"       // restart roomnoded; acknowledged before it happens
 	CmdReboot       = "reboot"        // reboot the device; acknowledged before it happens
 	CmdSetSection   = "set_section"   // SetSectionArgs
@@ -132,6 +150,12 @@ type Command struct {
 // SelectSourceArgs are the arguments of CmdSelectSource.
 type SelectSourceArgs struct {
 	Source string `json:"source"`
+}
+
+// IdentifyArgs are the arguments of CmdIdentify: how long the display shows
+// its name. 0 means the default (15 s); the device clamps it to 5..120.
+type IdentifyArgs struct {
+	Seconds int `json:"seconds,omitempty"`
 }
 
 // SetSectionArgs are the arguments of CmdSetSection. Values are overlaid on
