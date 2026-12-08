@@ -35,21 +35,22 @@ is green.
 
 ## Known gaps and stubs
 
-- **Add-on changes go through a root helper (not yet tried on the NUC).**
-  roomnoded runs as `roomnode`, so it now sends add-on changes to
-  `roomnode-helper.service` (root) over `/run/roomnode-helper/helper.sock`
-  (`-addon-helper`). The helper serves only root and the `roomnode` uid and
-  allows only the add-on units, the exact usbip/tailscale/version commands
-  and the exact add-on files, modes and unit bodies (see
-  `internal/addons/WIRING.md`). Unit tests cover the allowlist, path and
-  symlink escapes, peer-credential refusal and a round trip over a real
-  socket, on macOS; on Linux, SO_PEERCRED, `/var/lib/roomnode-addons`
-  ownership and the real systemctl/usbip/tailscale calls are untested. The
-  image doesn't install the helper yet (`image/deploy-map.txt`), so on an
-  image build add-on changes still fail. Limits: Companion's container image
-  and binary launcher are user-chosen and run as root by design (the
-  launcher must be root-owned); a Satellite `config_path` other than
-  `/home/satellite/satellite-config.json` is refused.
+- **Add-on changes go through a root helper.** roomnoded runs as `roomnode`,
+  so it sends add-on changes to `roomnode-helper.service` (root) over
+  `/run/roomnode-helper/helper.sock` (`-addon-helper`). The helper serves only
+  root and the `roomnode` uid, and allows only the add-on units, the exact
+  usbip/tailscale/version commands and the exact add-on files, modes and unit
+  bodies (see `internal/addons/WIRING.md`). Unit tests cover the allowlist,
+  path and symlink escapes, peer-credential refusal and a socket round trip.
+  On the NUC, enabling USB/IP from the dashboard wrote and started
+  `roomnode-usbipd.service` through the helper, disabling it removed the unit,
+  and a non-roomnode user was refused at the socket. Still untested: usbipd
+  isn't installed on the NUC, Tailscale/NUT/ser2net/Companion haven't been
+  enabled through it, and SO_PEERCRED wasn't exercised by a wrong-uid
+  roomnode-group member. The helper logs a WARN for every read of a missing
+  file (noisy). Limits: Companion's container image and binary launcher run
+  as root by design (the launcher must be root-owned), and a Satellite
+  `config_path` other than `/home/satellite/satellite-config.json` is refused.
 - **NDI:** the viewer is an external command (`ndi_viewer_cmd`) and none ships
   yet. The SDK download and license URLs in `internal/addons/ndi` are
   unverified (TODO(verify)).
