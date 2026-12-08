@@ -83,6 +83,7 @@ func main() {
 		pick, ok := ui.choose(targets)
 		if !ok {
 			log.Info("installer: running from the USB stick without installing")
+			mark("skipped")
 			fmt.Print(clear + "Starting roomnode from the USB stick...\n")
 			return
 		}
@@ -96,7 +97,9 @@ func main() {
 			continue
 		}
 		in := &installer.Installer{Run: installer.Exec{}, Slot: bootSlot(), Progress: ui.progress}
+		mark("installing")
 		if err := in.Install(ctx, boot, target); err != nil {
+			mark("error")
 			log.Error("installer: failed", "err", err)
 			ui.message(red+"The install didn't finish."+reset+"\n\n  "+err.Error(), "Press Enter to go back and try again.")
 			continue
@@ -165,6 +168,7 @@ func header() {
 func (s *screen) choose(targets []installer.Disk) (int, bool) {
 	msg := ""
 	for {
+		mark("menu")
 		header()
 		fmt.Print("  This computer started from a roomnode USB stick.\n")
 		fmt.Print("  roomnode can be installed on this computer's own disk, so the\n")
@@ -197,6 +201,7 @@ func (s *screen) choose(targets []installer.Disk) (int, bool) {
 }
 
 func (s *screen) confirm(d installer.Disk) bool {
+	mark("confirm")
 	header()
 	fmt.Printf("  roomnode will be installed on:\n\n    %s%s%s\n\n", bold, d.Describe(), reset)
 	fmt.Print("  " + red + "Everything on this disk will be erased." + reset + "\n")
@@ -231,6 +236,7 @@ func (s *screen) message(text, prompt string) {
 // its own disk) or for R, then returns so the caller restarts. It reports
 // whether the stick was pulled out.
 func (s *screen) done(stick string) bool {
+	mark("done")
 	header()
 	fmt.Print("  " + green + "roomnode is installed." + reset + "\n\n")
 	fmt.Print("  Unplug the USB stick now. The computer restarts by itself once it's out.\n\n")
@@ -245,6 +251,7 @@ func (s *screen) done(stick string) bool {
 			}
 		case <-t.C:
 			if _, err := os.Stat(installer.SysRoot + "/block/" + stick); os.IsNotExist(err) {
+				mark("restarting")
 				fmt.Print("\n\n  Restarting...\n")
 				return true
 			}
@@ -252,4 +259,16 @@ func (s *screen) done(stick string) bool {
 			return false
 		}
 	}
+}
+
+// mark notes the screen the installer is on in the kernel log, at notice
+// level: invisible on a normal (quiet) boot, and readable on a serial
+// console by the QEMU test (image/scripts/qemu-install-test.sh).
+func mark(stage string) {
+	f, err := os.OpenFile("/dev/kmsg", os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "<5>roomnode-installer: stage=%s\n", stage)
 }
