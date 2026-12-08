@@ -76,7 +76,7 @@ set default=0
 
 menuentry "Install roomnode $version" {
   echo "Loading roomnode into memory. This takes a minute or two..."
-  linux /boot/vmlinuz root=/dev/loop0 rootfstype=squashfs ro roomnode.live systemd.gpt_auto=0 systemd.mask=efi.mount systemd.mask=systemd-repart.service quiet loglevel=3 console=tty1
+  linux /boot/vmlinuz root=/dev/loop0 rootfstype=squashfs ro roomnode.live systemd.gpt_auto=0 systemd.mask=efi.mount systemd.mask=systemd-repart.service systemd.mask=rauc.service quiet loglevel=3 console=tty1
   initrd /boot/initrd.img /boot/esp.cpio.gz /boot/root.cpio
 }
 EOF

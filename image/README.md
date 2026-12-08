@@ -122,7 +122,8 @@ becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
   ISO's command line). `roomnode.live` also makes `local-bottom/roomnode`
   keep `/var` in memory and ignore any `roomnode-data` partition, such as
   one left on the disk by an earlier install, and the command line masks
-  `efi.mount` and `systemd-repart.service` for the same reason. Ventoy works
+  `efi.mount` and `systemd-repart.service` for the same reason, and
+  `rauc.service`, which has no slot to run from. Ventoy works
   because nothing after GRUB reads the ISO: Ventoy lets GRUB see the ISO as
   a CD, but the running Linux system can't.
 - **Pi 4 / Pi 5:** flash the `.img.xz` with Raspberry Pi Imager ("Use custom")
