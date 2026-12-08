@@ -224,4 +224,3 @@ func (s *Server) render(w http.ResponseWriter, name string, data any) {
 		s.log.Error("render", "tmpl", name, "err", err)
 	}
 }
-

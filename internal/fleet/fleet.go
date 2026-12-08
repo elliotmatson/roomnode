@@ -78,8 +78,8 @@ func (r RAUCUpdater) Install(ctx context.Context, u fleetapi.Update) error {
 // Settings are the "fleet" section's values.
 type Settings struct {
 	Enabled         bool   `json:"enabled"`
-	URL             string `json:"url"`              // orchestrator base URL, https://... recommended
-	EnrollmentToken string `json:"enrollment_token"` // only needed until enrolled
+	URL             string `json:"url"`                  // orchestrator base URL, https://... recommended
+	EnrollmentToken string `json:"enrollment_token"`     // only needed until enrolled
 	CACert          string `json:"ca_cert,omitempty"`    // optional PEM CA bundle to trust instead of system roots
 	PinSHA256       string `json:"pin_sha256,omitempty"` // optional hex SHA-256 of the server leaf cert's SubjectPublicKeyInfo
 }
@@ -234,6 +234,10 @@ func (c *Client) poke() {
 // Run blocks until ctx is done, talking to the orchestrator while enabled.
 func (c *Client) Run(ctx context.Context) {
 	backoff := time.Duration(0)
+	select { // settings applied before Run don't need an extra wake-up
+	case <-c.wake:
+	default:
+	}
 	for {
 		wait := c.opts.Interval
 		if c.snapshot().Enabled {
