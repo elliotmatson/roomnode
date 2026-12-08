@@ -26,7 +26,7 @@ Bitfocus Companion *BirdDog Converters* module can switch sources. See
 
 | Path | What |
 | --- | --- |
-| `cmd/roomnoded` | Device agent: control API, display switching (dashboard to come) |
+| `cmd/roomnoded` | Device agent: control API, display switching, web dashboard on :80 |
 | `internal/birddog` | BirdDog-compatible HTTP API (:8080) and status WebSocket (:6790) |
 | `internal/sources` | Source list, current selection, status fan-out |
 | `internal/display` | Switches the screen; prototype calls `scripts/switch-sway.sh` |
@@ -45,7 +45,7 @@ Then add the device in Companion with the **BirdDog: Converters** module.
 
 ## Roadmap
 
-1. Prototype on Debian: sway mode switching, AirPlay / web / slides / NDI, priority rules
+1. Prototype on Debian: sway mode switching, AirPlay / web / slides / NDI, AirPlay override
 2. Agent + web dashboard: config, add-on manager, Identify
 3. Image pipeline: mkosi builds for NUC, Pi 4, Pi 5; read-only root; RAUC A/B updates
 4. Orchestrator (Docker): inventory, enrollment, config push, content, staged rollouts

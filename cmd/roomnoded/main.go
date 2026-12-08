@@ -10,11 +10,14 @@ import (
 	"encoding/json"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -26,6 +29,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/fleet"
+	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 	"github.com/elliotmatson/roomnode/internal/web"
@@ -108,30 +112,45 @@ func main() {
 		log.Warn("config load", "err", err)
 	}
 
-	dash, err := web.New(web.Options{
+	reboot := func() error {
+		if out, err := exec.Command("systemctl", "reboot").CombinedOutput(); err != nil {
+			log.Error("reboot failed", "err", err, "output", strings.TrimSpace(string(out)))
+			return err
+		}
+		return nil
+	}
+	webOpts := web.Options{
 		Store:   cfg,
 		Auth:    authn,
 		Sources: mgr,
 		Device: func() web.DeviceInfo {
-			return web.DeviceInfo{Hostname: host, Rows: []web.InfoRow{{Label: "Version", Value: version}}}
+			h, _ := os.Hostname()
+			return web.DeviceInfo{Hostname: h, Version: version, System: web.ReadSystem("/", runtime.NumCPU())}
 		},
-		Log: log,
-	})
+		RestartDisplay: mgr.Restart,
+		Reboot:         reboot,
+		RefreshSources: disc.Refresh,
+		Log:            log,
+	}
+	if dm != nil {
+		// Before the admin password is set, the idle screen shows how to
+		// reach this dashboard.
+		dm.SetSetup(authn.NeedsSetup, portOf(*webAddr))
+		webOpts.AirPlay = dm.AirPlay
+		webOpts.Screen = (&screen.Capturer{}).Capture
+	}
+	dash, err := web.New(webOpts)
 	if err != nil {
 		log.Error("dashboard", "err", err)
 		os.Exit(1)
 	}
 
 	srv := birddog.New(
-		birddog.Device{HostName: host, FirmwareVersion: "roomnode " + version},
+		birddog.Device{HostName: host, FirmwareVersion: "roomnode " + version, Network: primaryNetwork},
 		mgr,
 		birddog.Hooks{
 			Refresh: disc.Refresh,
-			Reboot: func() {
-				if err := exec.Command("systemctl", "reboot").Run(); err != nil {
-					log.Error("reboot failed", "err", err)
-				}
-			},
+			Reboot:  func() { _ = reboot() },
 		},
 		log,
 	)
@@ -174,6 +193,34 @@ func helperEnv(ctx context.Context, log *slog.Logger, socket string) addons.Env 
 	}
 	log.Error("roomnode-helper unreachable; add-on changes will fail until it is running", "socket", socket, "err", err)
 	return env
+}
+
+// portOf returns the port of a listen address like ":80" (80 if unclear).
+func portOf(addr string) int {
+	if _, p, err := net.SplitHostPort(addr); err == nil {
+		if n, err := strconv.Atoi(p); err == nil {
+			return n
+		}
+	}
+	return 80
+}
+
+// primaryNetwork is the first IPv4 address and its interface's MAC, for
+// the BirdDog /about reply.
+func primaryNetwork() (ip, mac string) {
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLinkLocalUnicast() {
+				return n.IP.String(), i.HardwareAddr.String()
+			}
+		}
+	}
+	return "", ""
 }
 
 func serve(log *slog.Logger, what, addr string, h http.Handler) {
