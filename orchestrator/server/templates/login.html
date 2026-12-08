@@ -1,6 +1,6 @@
 {{define "content"}}
 <div class="rn-login">
-  <div class="rn-brand"><b>roomnode</b><span>Fleet manager</span></div>
+  <div class="rn-brand"><b>roomnode</b><span>Orchestrator</span></div>
   <div class="rn-card narrow">
     <h2>Sign in</h2>
     {{- if .D.SSO}}
@@ -12,10 +12,16 @@
       <input type="hidden" name="next" value="{{.D.Next}}">
       <div class="rn-field">
         <label for="password">Admin password</label>
-        <input type="password" id="password" name="password" autocomplete="current-password"{{if not .D.SSO}} autofocus{{end}} required>
+        <div class="rn-pwrow">
+          <input type="password" id="password" name="password" autocomplete="current-password"{{if not .D.SSO}} autofocus{{end}} required>
+          <button type="button" class="secondary small" data-showpw="password" aria-controls="password" aria-pressed="false" hidden>Show</button>
+        </div>
       </div>
       <button type="submit" class="{{if .D.SSO}}secondary {{end}}rn-wide">Sign in</button>
     </form>
+    <details class="rn-tech rn-forgot"><summary>Forgot the password?</summary>
+      <p>Whoever looks after this orchestrator can set a new one: change <code>ROOMNODE_ADMIN_PASSWORD</code> (or the file named by <code>ROOMNODE_ADMIN_PASSWORD_FILE</code>, <code>admin_password.txt</code> in the Docker setup) and restart the orchestrator.</p>
+    </details>
     {{- end}}
   </div>
 </div>

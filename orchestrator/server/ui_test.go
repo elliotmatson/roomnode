@@ -46,7 +46,7 @@ func TestUIDeviceControl(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("device page: %d %s", resp.StatusCode, body)
 	}
-	for _, want := range []string{"HDMI 1", "AirPlay", "Show on screen", "/settings/display", "Restart roomnode"} {
+	for _, want := range []string{"HDMI 1", "AirPlay", "Show on screen", "/settings/display", "Restart the screen", "Show the name on screen"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("device page lacks %q", want)
 		}
@@ -74,27 +74,45 @@ func TestUIDeviceControl(t *testing.T) {
 		t.Fatalf("cross-site post: %d", resp.StatusCode)
 	}
 
-	// Settings form: real controls, the secret never sent to the browser.
+	// Settings form: the shared renderer's controls (list, table, choices),
+	// the secret never sent to the browser, unknown types left out.
 	resp, body = h.ui("GET", "/ui/devices/"+d.id+"/settings/display", nil, false)
-	if resp.StatusCode != 200 || !strings.Contains(body, `name="hostname" value="hall"`) || !strings.Contains(body, `<select id="f-rotation" name="rotation"`) {
+	if resp.StatusCode != 200 {
 		t.Fatalf("settings page: %d %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{`name="hostname" value="hall"`, `<select id="f-rotation" name="rotation"`, `<textarea id="f-tags" name="tags"`, `name="ports.0.port"`, `class="rn-rows"`, "/ui-static/form.js", "(required)", "Saved. Leave blank to keep it"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `name="layout"`) {
+		t.Error("settings page renders a field type it doesn't know")
 	}
 	if strings.Contains(body, "topsecret") || strings.Contains(body, "********") {
 		t.Fatal("settings page leaks the secret")
 	}
-	// Bad input is caught before it's sent.
-	resp, body = h.ui("POST", "/ui/devices/"+d.id+"/settings/display", url.Values{"hostname": {""}, "rotation": {"45"}}, true)
-	if resp.StatusCode != 400 || !strings.Contains(body, "Name is required") || !strings.Contains(body, "pick one of the listed choices") {
+	// Bad input is caught before it's sent, and marked on its field.
+	resp, body = h.ui("POST", "/ui/devices/"+d.id+"/settings/display", url.Values{"hostname": {""}, "rotation": {"45"}, "ports.0.name": {"x"}, "ports.0.port": {"many"}}, true)
+	if resp.StatusCode != 400 || !strings.Contains(body, "Name is required.") || !strings.Contains(body, "please pick one of the choices") || !strings.Contains(body, "Row 1: Port: please enter a whole number.") || !strings.Contains(body, "rn-invalid") {
 		t.Fatalf("invalid form: %d %s", resp.StatusCode, body)
 	}
-	// A good save goes to the device; the empty password keeps the secret.
-	resp, _ = h.ui("POST", "/ui/devices/"+d.id+"/settings/display", url.Values{"hostname": {"lobby"}, "rotation": {"180"}, "overscan": {"on"}, "api_key": {""}}, true)
-	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "saved+on+the+device") {
+	// A good save goes to the device; the empty password keeps the secret,
+	// lists and tables arrive as JSON arrays, and a key the form doesn't
+	// draw is never sent even if posted.
+	resp, _ = h.ui("POST", "/ui/devices/"+d.id+"/settings/display", url.Values{
+		"hostname": {"lobby"}, "rotation": {"180"}, "overscan": {"on"}, "api_key": {""},
+		"tags": {"stage\r\n\r\nfront "}, "ports.0.name": {"camera"}, "ports.0.port": {"9000"}, "ports.1.name": {""}, "ports.1.port": {""},
+		"layout": {"clobbered"},
+	}, true)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "The+room+is+using+the+new+settings") {
 		t.Fatalf("save: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	got := d.display.stored()
 	if got["hostname"] != "lobby" || got["rotation"] != "180" || got["overscan"] != true || got["api_key"] != "topsecret" {
 		t.Fatalf("device settings: %v", got)
+	}
+	if b, _ := json.Marshal([]any{got["tags"], got["ports"], got["layout"]}); string(b) != `[["stage","front"],[{"name":"camera","port":9000}],{"a":1}]` {
+		t.Fatalf("list/table/unknown after save: %s", b)
 	}
 
 	// Name and groups.
@@ -114,22 +132,34 @@ func TestUIDeviceControl(t *testing.T) {
 func TestUILayerForms(t *testing.T) {
 	h := newHarness(t)
 	h.startDevice(t) // reports the display schema
-	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"display": map[string]any{"api_key": "fleetsecret", "rotation": "90"}, "custom": map[string]any{"token": "abc", "x": 1}}, 200, nil)
+	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"display": map[string]any{"api_key": "fleetsecret", "rotation": "90", "layout": map[string]any{"a": 1}}, "custom": map[string]any{"token": "abc", "x": 1}}, 200, nil)
 
 	resp, body := h.ui("GET", "/ui/config", nil, false)
-	if resp.StatusCode != 200 || !strings.Contains(body, `name="f|display|rotation"`) {
+	if resp.StatusCode != 200 {
 		t.Fatalf("global settings page: %d %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{`name="L.display.rotation"`, `name="on.display.rotation" value="1" checked`, "Set for every room", `name="L.display.ports.0.port"`, "2 controlled from here", "Also set here, in the text editor below: layout", "Advanced: edit as text (JSON)"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("layer page lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `name="L.display.layout"`) || strings.Contains(body, `rn-override`) {
+		t.Error("layer page renders an unknown type or the old unlabeled switch")
 	}
 	if strings.Contains(body, "fleetsecret") || strings.Contains(body, `"abc"`) {
 		t.Fatal("layer page leaks a secret")
 	}
 
-	// Form save: rotation stays set, hostname gets set, the secret is kept
-	// (empty password), and the unknown "custom" section is untouched.
+	// Form save: rotation stays set, hostname and a list get set, the
+	// secret is kept (empty password), values of unticked fields are
+	// ignored, and the key of unknown type and the "custom" section are
+	// untouched.
 	form := url.Values{"sec|display": {"1"},
-		"o|display|rotation": {"on"}, "f|display|rotation": {"270"},
-		"o|display|hostname": {"on"}, "f|display|hostname": {"hall"},
-		"o|display|api_key": {"on"}, "f|display|api_key": {""}}
+		"on.display.rotation": {"1"}, "L.display.rotation": {"270"},
+		"on.display.hostname": {"1"}, "L.display.hostname": {"hall"},
+		"on.display.api_key": {"1"}, "L.display.api_key": {""},
+		"on.display.tags": {"1"}, "L.display.tags": {"a\nb"},
+		"L.display.overscan": {"on"}, "L.display.layout": {"clobbered"}}
 	resp, body = h.ui("POST", "/ui/config", form, true)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("layer save: %d %s", resp.StatusCode, body)
@@ -139,14 +169,39 @@ func TestUILayerForms(t *testing.T) {
 	if g["display"]["rotation"] != "270" || g["display"]["hostname"] != "hall" || g["display"]["api_key"] != "fleetsecret" || g["custom"]["token"] != "abc" {
 		t.Fatalf("global after form: %v", g)
 	}
+	if b, _ := json.Marshal([]any{g["display"]["tags"], g["display"]["layout"], g["display"]["overscan"]}); string(b) != `[["a","b"],{"a":1},null]` {
+		t.Fatalf("list/unknown/unticked after form: %s", b)
+	}
 
-	// Turning "set here" off removes the key.
-	form = url.Values{"sec|display": {"1"}, "o|display|api_key": {"on"}}
+	// Unticking removes the key.
+	form = url.Values{"sec|display": {"1"}, "on.display.api_key": {"1"}}
 	h.ui("POST", "/ui/config", form, true)
 	h.do("GET", "/api/v1/global-config", h.admin, nil, 200, &g)
 	if _, ok := g["display"]["rotation"]; ok || g["display"]["api_key"] != "fleetsecret" {
 		t.Fatalf("global after unset: %v", g)
 	}
+
+	// A ticked setting with nothing in it, or bad input, saves nothing and
+	// shows the form again as it was sent, marked.
+	form = url.Values{"sec|display": {"1"}, "on.display.hostname": {"1"}, "L.display.hostname": {""},
+		"on.display.ports": {"1"}, "L.display.ports.0.name": {"cam"}, "L.display.ports.0.port": {"x"}}
+	resp, body = h.ui("POST", "/ui/config", form, true)
+	if resp.StatusCode != 400 || !strings.Contains(body, "Nothing was saved.") || !strings.Contains(body, "Name is required.") || !strings.Contains(body, "Row 1: Port: please enter a whole number.") || !strings.Contains(body, `name="on.display.ports" value="1" checked`) {
+		t.Fatalf("bad layer form: %d %s", resp.StatusCode, body)
+	}
+	form = url.Values{"sec|display": {"1"}, "on.display.overscan": {"1"}, "on.display.api_key": {"1"}, "on.display.rotation": {"1"}, "L.display.rotation": {"90"}}
+	h.ui("POST", "/ui/config", form, true) // keeps the stored secret
+	delete(g, "display")
+	h.do("GET", "/api/v1/global-config", h.admin, nil, 200, &g)
+	if g["display"]["overscan"] != false || g["display"]["rotation"] != "90" {
+		t.Fatalf("global after ticked bool: %v", g)
+	}
+	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"display": map[string]any{"rotation": "90"}}, 200, nil)
+	resp, body = h.ui("POST", "/ui/config", url.Values{"sec|display": {"1"}, "on.display.api_key": {"1"}, "L.display.api_key": {""}}, true)
+	if resp.StatusCode != 400 || !strings.Contains(body, "API key: type the value to use") {
+		t.Fatalf("ticked empty secret: %d %s", resp.StatusCode, body)
+	}
+	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"display": map[string]any{"api_key": "fleetsecret"}, "custom": map[string]any{"token": "abc"}}, 200, nil)
 
 	// JSON mode: masked values sent back keep the stored secrets.
 	_, body = h.ui("GET", "/ui/config", nil, false)
@@ -174,5 +229,9 @@ func TestUILayerForms(t *testing.T) {
 		if resp, body := h.ui("GET", p, nil, false); resp.StatusCode != 200 {
 			t.Fatalf("%s: %d %s", p, resp.StatusCode, body)
 		}
+	}
+	_, body = h.ui("GET", "/ui/groups/North%20campus", nil, false)
+	if !strings.Contains(body, "Set for this group") || !strings.Contains(body, "Delete the group North campus? No rooms are in it.") {
+		t.Fatalf("group page: %s", body)
 	}
 }

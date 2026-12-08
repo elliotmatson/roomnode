@@ -9,6 +9,9 @@
 //	ROOMNODE_ADMIN_PASSWORD      admin password (or ROOMNODE_ADMIN_PASSWORD_FILE, e.g. a Docker secret);
 //	                             optional when single sign-on is set, and then a break-glass login
 //	ROOMNODE_TLS_CERT / _KEY     serve HTTPS when both are set (otherwise HTTP; put a TLS proxy in front)
+//	ROOMNODE_TRUSTED_PROXIES     proxies whose X-Forwarded-For is believed for login throttling and logs:
+//	                             CIDRs or addresses, comma-separated, or "none". Default: loopback and
+//	                             private networks (127/8, ::1, 10/8, 172.16/12, 192.168/16, fc00::/7)
 //
 // Single sign-on (OpenID Connect), on when ROOMNODE_OIDC_ISSUER is set:
 //
@@ -23,6 +26,8 @@
 //	ROOMNODE_OIDC_ALLOW_ALL           "true": anyone the provider authenticates (use with care)
 //	ROOMNODE_OIDC_PROVIDER_NAME       shown on the button ("Sign in with ...")
 //	ROOMNODE_OIDC_SCOPES              default "openid email profile"
+//	ROOMNODE_OIDC_SKIP_EMAIL_VERIFIED "true": accept e-mails without an email_verified claim, for providers
+//	                                  that never send it (an explicit false is still refused)
 package main
 
 import (
@@ -94,42 +99,51 @@ func main() {
 			fail("read OIDC client secret file", "err", err)
 		}
 		all, _ := strconv.ParseBool(os.Getenv("ROOMNODE_OIDC_ALLOW_ALL"))
+		skipVerified, _ := strconv.ParseBool(os.Getenv("ROOMNODE_OIDC_SKIP_EMAIL_VERIFIED"))
 		oidc = &server.OIDCConfig{
-			Issuer:         iss,
-			ClientID:       os.Getenv("ROOMNODE_OIDC_CLIENT_ID"),
-			ClientSecret:   cs,
-			RedirectURL:    os.Getenv("ROOMNODE_OIDC_REDIRECT_URL"),
-			Scopes:         list(os.Getenv("ROOMNODE_OIDC_SCOPES")),
-			ProviderName:   os.Getenv("ROOMNODE_OIDC_PROVIDER_NAME"),
-			AllowedEmails:  list(os.Getenv("ROOMNODE_OIDC_ALLOWED_EMAILS")),
-			AllowedDomains: list(os.Getenv("ROOMNODE_OIDC_ALLOWED_DOMAINS")),
-			AllowedGroups:  list(os.Getenv("ROOMNODE_OIDC_ALLOWED_GROUPS")),
-			GroupsClaim:    os.Getenv("ROOMNODE_OIDC_GROUPS_CLAIM"),
-			AllowAll:       all,
+			Issuer:            iss,
+			ClientID:          os.Getenv("ROOMNODE_OIDC_CLIENT_ID"),
+			ClientSecret:      cs,
+			RedirectURL:       os.Getenv("ROOMNODE_OIDC_REDIRECT_URL"),
+			Scopes:            list(os.Getenv("ROOMNODE_OIDC_SCOPES")),
+			ProviderName:      os.Getenv("ROOMNODE_OIDC_PROVIDER_NAME"),
+			AllowedEmails:     list(os.Getenv("ROOMNODE_OIDC_ALLOWED_EMAILS")),
+			AllowedDomains:    list(os.Getenv("ROOMNODE_OIDC_ALLOWED_DOMAINS")),
+			AllowedGroups:     list(os.Getenv("ROOMNODE_OIDC_ALLOWED_GROUPS")),
+			GroupsClaim:       os.Getenv("ROOMNODE_OIDC_GROUPS_CLAIM"),
+			AllowAll:          all,
+			SkipEmailVerified: skipVerified,
 		}
 	}
 	if pw == "" && oidc == nil {
 		fail("set ROOMNODE_ADMIN_PASSWORD (or _FILE), single sign-on (ROOMNODE_OIDC_ISSUER ...), or both")
+	}
+	trusted, err := server.ParseTrustedProxies(os.Getenv("ROOMNODE_TRUSTED_PROXIES"))
+	if err != nil {
+		fail("ROOMNODE_TRUSTED_PROXIES", "err", err)
 	}
 	if err := os.MkdirAll(*data, 0o755); err != nil {
 		fail("data dir", "err", err)
 	}
 
 	srv, err := server.New(server.Options{
-		DBPath:        filepath.Join(*data, "orchestrator.db"),
-		ContentDir:    filepath.Join(*data, "content"),
-		AdminPassword: pw,
-		PublicURL:     *publicURL,
-		OIDC:          oidc,
-		PollSeconds:   *poll,
-		Logger:        log,
+		DBPath:         filepath.Join(*data, "orchestrator.db"),
+		ContentDir:     filepath.Join(*data, "content"),
+		AdminPassword:  pw,
+		PublicURL:      *publicURL,
+		OIDC:           oidc,
+		PollSeconds:    *poll,
+		TrustedProxies: trusted,
+		Logger:         log,
 	})
 	if err != nil {
 		fail("start", "err", err)
 	}
 	defer srv.Close()
 
-	// No WriteTimeout: devices hold the command channel open (long-poll).
+	// No server-wide Read/WriteTimeout: devices hold the command channel
+	// open (long-poll) and uploads are large, so the handler sets deadlines
+	// per request. The header timeout guards against slow-header clients.
 	hs := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	go func() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

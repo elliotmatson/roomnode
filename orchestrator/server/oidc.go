@@ -19,6 +19,8 @@ package server
 import (
 	"context"
 	"crypto"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -50,7 +52,10 @@ type OIDCConfig struct {
 	AllowedGroups  []string
 	GroupsClaim    string // default "groups"
 	AllowAll       bool   // anyone the identity provider lets through
-	HTTPClient     *http.Client
+	// SkipEmailVerified accepts e-mails from a provider that doesn't send
+	// email_verified at all (an explicit false is still refused).
+	SkipEmailVerified bool
+	HTTPClient        *http.Client
 }
 
 func (c *OIDCConfig) validate() error {
@@ -80,25 +85,33 @@ type oidcDiscovery struct {
 	keysAt  time.Time
 }
 
-type oidcPending struct {
-	nonce, verifier, next string
-	expires               time.Time
-}
-
 type oidcProvider struct {
 	cfg OIDCConfig
 	hc  *http.Client
 	now func() time.Time
+	// stateKey signs the sign-in state cookie. It lives only in memory, so
+	// a restart just makes sign-ins in progress start again.
+	stateKey []byte
 
-	mu      sync.Mutex
-	disc    *oidcDiscovery
-	pending map[string]oidcPending
+	mu   sync.Mutex
+	disc *oidcDiscovery
 }
 
 // ErrOIDCDenied is returned when the identity is valid but not allowed.
 var ErrOIDCDenied = errors.New("your account is not allowed to manage this fleet; ask an administrator to add it")
 
-const oidcStateCookie = "roomnode_oidc_state"
+// errOIDCProvider is returned when the provider sent the browser back
+// with an error instead of a code.
+var errOIDCProvider = errors.New("the sign-in provider refused the sign-in")
+
+// errOIDCState is returned when the sign-in state cookie is missing, stale
+// or doesn't match.
+var errOIDCState = errors.New("this sign-in link has expired or was started in another browser; please try again")
+
+const (
+	oidcStateCookie = "roomnode_oidc_state"
+	oidcStateTTL    = 10 * time.Minute
+)
 
 func newOIDC(cfg OIDCConfig, now func() time.Time) (*oidcProvider, error) {
 	cfg.Issuer = strings.TrimSuffix(cfg.Issuer, "/")
@@ -120,7 +133,11 @@ func newOIDC(cfg OIDCConfig, now func() time.Time) (*oidcProvider, error) {
 	if hc == nil {
 		hc = &http.Client{Timeout: 15 * time.Second}
 	}
-	return &oidcProvider{cfg: cfg, hc: hc, now: now, pending: map[string]oidcPending{}}, nil
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	return &oidcProvider{cfg: cfg, hc: hc, now: now, stateKey: key}, nil
 }
 
 func (o *oidcProvider) getJSON(ctx context.Context, u string, v any) error {
@@ -162,13 +179,50 @@ func (o *oidcProvider) discover(ctx context.Context) (*oidcDiscovery, error) {
 		return nil, errors.New("oidc discovery: incomplete provider metadata")
 	}
 	nd.fetched = o.now()
+	o.mu.Lock()
+	// key() updates keys under o.mu, so copy them under it too.
 	if d != nil && d.JWKSURI == nd.JWKSURI {
 		nd.keys, nd.keysAt = d.keys, d.keysAt
 	}
-	o.mu.Lock()
 	o.disc = &nd
 	o.mu.Unlock()
 	return &nd, nil
+}
+
+// oidcState is what the state cookie carries. Keeping it in a signed
+// cookie rather than a server-side table means anonymous visitors to
+// /ui/auth/start can't fill a table and block everyone's sign-in.
+type oidcState struct {
+	State    string `json:"s"`
+	Nonce    string `json:"n"`
+	Verifier string `json:"v"`
+	Next     string `json:"x"`
+	Expires  int64  `json:"e"`
+}
+
+func (o *oidcProvider) sign(payload string) string {
+	m := hmac.New(sha256.New, o.stateKey)
+	m.Write([]byte("roomnode-oidc-state:" + payload))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func (o *oidcProvider) sealState(st oidcState) string {
+	b, _ := json.Marshal(st)
+	p := base64.RawURLEncoding.EncodeToString(b)
+	return p + "." + o.sign(p)
+}
+
+func (o *oidcProvider) openState(v string) (oidcState, bool) {
+	var st oidcState
+	p, sig, ok := strings.Cut(v, ".")
+	if !ok || !hmac.Equal([]byte(sig), []byte(o.sign(p))) {
+		return st, false
+	}
+	b, err := base64.RawURLEncoding.DecodeString(p)
+	if err != nil || json.Unmarshal(b, &st) != nil || st.State == "" || o.now().Unix() > st.Expires {
+		return st, false
+	}
+	return st, true
 }
 
 // start redirects the browser to the identity provider. next must be a
@@ -178,36 +232,24 @@ func (o *oidcProvider) start(w http.ResponseWriter, r *http.Request, next string
 	if err != nil {
 		return err
 	}
-	state, nonce, verifier := randomToken(""), randomToken(""), randomToken("")
 	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
 		next = "/ui/"
 	}
-	now := o.now()
-	o.mu.Lock()
-	for k, v := range o.pending {
-		if now.After(v.expires) {
-			delete(o.pending, k)
-		}
-	}
-	if len(o.pending) > 1000 {
-		o.mu.Unlock()
-		return errors.New("too many sign-ins in progress; try again in a few minutes")
-	}
-	o.pending[state] = oidcPending{nonce: nonce, verifier: verifier, next: next, expires: now.Add(10 * time.Minute)}
-	o.mu.Unlock()
+	st := oidcState{State: randomToken(""), Nonce: randomToken(""), Verifier: randomToken(""), Next: next,
+		Expires: o.now().Add(oidcStateTTL).Unix()}
 
 	// Bind the state to this browser.
-	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: state, Path: "/ui/auth/", MaxAge: 600,
+	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Value: o.sealState(st), Path: "/ui/auth/", MaxAge: int(oidcStateTTL / time.Second),
 		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
 
-	sum := sha256.Sum256([]byte(verifier))
+	sum := sha256.Sum256([]byte(st.Verifier))
 	q := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {o.cfg.ClientID},
 		"redirect_uri":          {o.cfg.RedirectURL},
 		"scope":                 {strings.Join(o.cfg.Scopes, " ")},
-		"state":                 {state},
-		"nonce":                 {nonce},
+		"state":                 {st.State},
+		"nonce":                 {st.Nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
 		"code_challenge_method": {"S256"},
 	}
@@ -219,48 +261,49 @@ func (o *oidcProvider) start(w http.ResponseWriter, r *http.Request, next string
 	return nil
 }
 
-// callback completes a sign-in. It returns the user (e-mail, else subject)
-// and the local path to continue to.
-func (o *oidcProvider) callback(w http.ResponseWriter, r *http.Request, secure bool) (user, next string, err error) {
+// oidcIdentity is who signed in: User is shown and recorded (the verified
+// e-mail, else the subject), Subject is the provider's stable "sub".
+type oidcIdentity struct {
+	User, Subject string
+}
+
+// callback completes a sign-in. It returns the identity and the local path
+// to continue to.
+func (o *oidcProvider) callback(w http.ResponseWriter, r *http.Request, secure bool) (id oidcIdentity, next string, err error) {
 	q := r.URL.Query()
 	state, code := q.Get("state"), q.Get("code")
 	// The state cookie is single-use either way.
 	http.SetCookie(w, &http.Cookie{Name: oidcStateCookie, Path: "/ui/auth/", MaxAge: -1, HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
-	o.mu.Lock()
-	pl, ok := o.pending[state]
-	delete(o.pending, state)
-	o.mu.Unlock()
 	if e := q.Get("error"); e != "" {
-		msg := e
-		if d := q.Get("error_description"); d != "" {
-			msg += ": " + d
-		}
-		return "", "", fmt.Errorf("the identity provider said: %s", msg)
+		// Logged, never shown: the text comes from the query string.
+		return id, "", fmt.Errorf("%w: %s %s", errOIDCProvider, clip(e, 100), clip(q.Get("error_description"), 300))
 	}
 	c, cerr := r.Cookie(oidcStateCookie)
-	if !ok || state == "" || o.now().After(pl.expires) || cerr != nil ||
-		subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
-		return "", "", errors.New("this sign-in link has expired or was started in another browser; please try again")
+	if cerr != nil {
+		return id, "", errOIDCState
+	}
+	pl, ok := o.openState(c.Value)
+	if !ok || state == "" || subtle.ConstantTimeCompare([]byte(pl.State), []byte(state)) != 1 {
+		return id, "", errOIDCState
 	}
 	if code == "" {
-		return "", "", errors.New("missing authorization code")
+		return id, "", errors.New("missing authorization code")
 	}
 	p, err := o.discover(r.Context())
 	if err != nil {
-		return "", "", err
+		return id, "", err
 	}
-	idToken, err := o.exchange(r.Context(), p, code, pl.verifier)
+	idToken, err := o.exchange(r.Context(), p, code, pl.Verifier)
 	if err != nil {
-		return "", "", err
+		return id, "", err
 	}
-	claims, err := o.verify(r.Context(), p, idToken, pl.nonce)
+	claims, err := o.verify(r.Context(), p, idToken, pl.Nonce)
 	if err != nil {
-		return "", "", err
+		return id, "", err
 	}
-	user, err = o.authorize(claims)
-	return user, pl.next, err
+	id, err = o.authorize(claims)
+	return id, pl.Next, err
 }
-
 func (o *oidcProvider) exchange(ctx context.Context, p *oidcDiscovery, code, verifier string) (string, error) {
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
@@ -446,37 +489,56 @@ func audiences(aud any) []string {
 	return nil
 }
 
-// authorize applies the allow-lists and returns the user name (the e-mail
-// if present, else the subject). E-mail and domain rules need an e-mail
-// the provider hasn't marked unverified.
-func (o *oidcProvider) authorize(claims map[string]any) (string, error) {
+// emailVerified reads the email_verified claim: true, or the string "true"
+// some providers send. Missing counts as unverified unless the provider is
+// configured as one that omits it (SkipEmailVerified); an explicit false is
+// always unverified.
+func (o *oidcProvider) emailVerified(claims map[string]any) bool {
+	switch v := claims["email_verified"].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(v, "true")
+	case nil:
+		return o.cfg.SkipEmailVerified
+	}
+	return false
+}
+
+// authorize applies the allow-lists. E-mail and domain rules need an e-mail
+// the provider has verified. The recorded user is that verified e-mail;
+// otherwise the subject, so nobody can sign their actions with a
+// self-chosen address.
+func (o *oidcProvider) authorize(claims map[string]any) (oidcIdentity, error) {
 	email, _ := claims["email"].(string)
 	sub, _ := claims["sub"].(string)
-	user := email
-	if user == "" {
-		user = sub
+	verified := email != "" && o.emailVerified(claims)
+	id := oidcIdentity{User: sub, Subject: sub}
+	switch {
+	case verified:
+		id.User = email
+	case email != "" && sub != "":
+		id.User = sub + " (says " + email + ", not verified)"
+	case email != "":
+		id.User = email + " (not verified)"
 	}
-	if user == "" {
-		return "", errors.New("oidc: id_token has neither email nor sub")
+	if sub == "" && email == "" {
+		return id, errors.New("oidc: id_token has neither email nor sub")
 	}
 	if o.cfg.AllowAll {
-		return user, nil
+		return id, nil
 	}
-	verified := true
-	if v, ok := claims["email_verified"].(bool); ok {
-		verified = v
-	}
-	if email != "" && verified {
+	if verified {
 		for _, e := range o.cfg.AllowedEmails {
 			if strings.EqualFold(e, email) {
-				return user, nil
+				return id, nil
 			}
 		}
 		if at := strings.LastIndexByte(email, '@'); at > 0 {
 			dom := email[at+1:]
 			for _, d := range o.cfg.AllowedDomains {
 				if strings.EqualFold(strings.TrimPrefix(d, "@"), dom) {
-					return user, nil
+					return id, nil
 				}
 			}
 		}
@@ -494,10 +556,10 @@ func (o *oidcProvider) authorize(claims map[string]any) (string, error) {
 	}
 	for _, g := range groups {
 		if slices.Contains(o.cfg.AllowedGroups, g) {
-			return user, nil
+			return id, nil
 		}
 	}
-	return user, ErrOIDCDenied
+	return id, ErrOIDCDenied
 }
 
 // splitList splits a comma- or whitespace-separated list.

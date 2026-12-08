@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,7 +82,6 @@ var funcs = template.FuncMap{
 		}
 		return ""
 	},
-	"fields": func(f []fieldView) fieldsForm { return fieldsForm{Fields: f} },
 	"trunc": func(s string, n int) string {
 		if r := []rune(s); len(r) > n {
 			return string(r[:n-1]) + "…"
@@ -89,6 +89,11 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"asset": assetURL,
+	"kind":  sourceKind,
+	"inc":   func(n int) int { return n + 1 },
+	// navItem says whether a sidebar link is the current page.
+	"navItem": func(cur, want string) struct{ On bool } { return struct{ On bool }{cur == want} },
+	"pathesc": url.PathEscape,
 }
 
 // assetURL adds a content hash to a stylesheet or script URL so browsers
@@ -153,11 +158,11 @@ func cmdLabel(c commandInfo) string {
 		json.Unmarshal(c.Args, &a)
 		return "Show " + a.Source
 	case fleetapi.CmdIdentify:
-		return "Identify"
+		return "Show the name on screen"
 	case fleetapi.CmdRestart:
-		return "Restart roomnode"
+		return "Restart the screen"
 	case fleetapi.CmdReboot:
-		return "Reboot"
+		return "Restart the device"
 	case fleetapi.CmdSetSection:
 		var a fleetapi.SetSectionArgs
 		json.Unmarshal(c.Args, &a)
@@ -168,7 +173,8 @@ func cmdLabel(c commandInfo) string {
 	return c.Type
 }
 
-// parsePages builds one template set per page: layout + fields + the page.
+// parsePages builds one template set per page: layout, the shared form
+// templates (internal/ui: rn-fields, rn-field, ...) and the page.
 func parsePages() (map[string]*template.Template, error) {
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
@@ -177,10 +183,14 @@ func parsePages() (map[string]*template.Template, error) {
 	out := map[string]*template.Template{}
 	for _, n := range names {
 		base := strings.TrimSuffix(filepath.Base(n), ".html")
-		if base == "layout" || base == "fields" {
+		if base == "layout" {
 			continue
 		}
-		t, err := template.New(base).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/fields.html", n)
+		t := template.New(base).Funcs(funcs)
+		if _, err := ui.Templates(t); err != nil {
+			return nil, fmt.Errorf("form templates: %w", err)
+		}
+		t, err := t.ParseFS(templateFS, "templates/layout.html", n)
 		if err != nil {
 			return nil, fmt.Errorf("template %s: %w", n, err)
 		}
@@ -294,9 +304,12 @@ type deviceView struct {
 	Name      string
 	Dot       string // ok, warn, bad
 	StateText string
-	Sync      string // "in sync", "updating", "error"
+	Sync      string // "Up to date", "Updating…", "Settings problem"
 	SyncDot   string
 	Can       map[string]bool
+	// Set on the room's page only (from status fields newer rooms send).
+	NoScreen bool   // the room reports no screen connected
+	Problem  string // why its settings didn't apply, in full
 }
 
 func (s *Server) view(d fleetapi.Device) deviceView {
@@ -313,11 +326,11 @@ func (s *Server) view(d fleetapi.Device) deviceView {
 	}
 	switch {
 	case d.ConfigError != "":
-		v.Sync, v.SyncDot = "settings error", "bad"
+		v.Sync, v.SyncDot = "Settings problem", "bad"
 	case d.DesiredConfigVersion != "" && d.AppliedConfigVersion != d.DesiredConfigVersion:
-		v.Sync, v.SyncDot = "updating settings", "warn"
+		v.Sync, v.SyncDot = "Updating…", "warn"
 	default:
-		v.Sync, v.SyncDot = "settings in sync", "ok"
+		v.Sync, v.SyncDot = "Up to date", "ok"
 	}
 	for _, c := range d.Capabilities {
 		v.Can[c] = true
@@ -382,11 +395,21 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/login", s.uiLoginPage)
 	mux.HandleFunc("POST /ui/login", s.uiLogin)
 	mux.HandleFunc("POST /ui/logout", s.uiLogout)
+	mux.HandleFunc("POST /ui/logout-all", s.uiLogoutAll)
 	mux.HandleFunc("GET /ui/auth/start", s.oidcStart)
 	mux.HandleFunc("GET /ui/auth/callback", s.oidcCallback)
 
 	h := func(p string, f func(http.ResponseWriter, *http.Request, session)) {
+		// Cap the body before uiSession reads the CSRF field (which parses
+		// the whole form): uploads get the upload cap, all else a small one.
+		limit := int64(uiFormLimit)
+		if p == "POST /ui/content" {
+			limit = maxUpload
+		}
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
 			ss, ok := s.uiSession(w, r)
 			if !ok {
 				return
@@ -413,6 +436,7 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/groups/{name}/delete", s.uiGroupDelete)
 	h("GET /ui/tokens", s.uiTokens)
 	h("POST /ui/tokens", s.uiTokenCreate)
+	h("POST /ui/tokens/{id}/delete", s.uiTokenDelete)
 	h("GET /ui/content", s.uiContent)
 	h("POST /ui/content", s.uiContentUpload)
 	h("POST /ui/content/{name}/delete", s.uiContentDelete)
@@ -421,6 +445,11 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/rollouts", s.uiRolloutCreate)
 	h("POST /ui/rollouts/{id}/{action}", s.uiRolloutAction)
 }
+
+const (
+	uiFormLimit = 4 << 20   // every UI form but uploads
+	maxUpload   = 512 << 20 // content uploads
+)
 
 func cacheShort(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -465,14 +494,14 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	d, err := s.deviceWithDesired(r.Context(), id)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist (it may have been removed).")
+		s.uiFail(w, r, http.StatusNotFound, "That room isn't here any more (it may have been removed).")
 		return
 	}
 	s.hub.watched(id)
 	secs, _ := s.deviceSections(r.Context(), id)
-	var links []sectionLink
+	titles := map[string]string{}
 	for _, sec := range secs {
-		links = append(links, sectionLink{Name: sec.Name, Title: sec.Title, Group: sec.Group, HasForm: len(sec.Fields) > 0})
+		titles[sec.Name] = sec.Title
 	}
 	cmds, _ := s.recentCommands(r.Context(), id, 8)
 	groups, _ := s.listGroups(r.Context())
@@ -494,12 +523,21 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 	}
 	sort.Slice(boxes, func(i, j int) bool { return boxes[i].Name < boxes[j].Name })
 	v := s.view(d)
+	x := s.deviceExtra(r.Context(), id)
+	v.NoScreen = x.Display == displayNone
+	v.Problem = d.ConfigError
+	if v.Problem == "" {
+		v.Problem = x.ConfigError
+	}
 	p := s.page(r, ss, v.Name, "device:"+id)
 	p.Live = 3
-	_, hasPreview := s.hub.preview(id)
+	pv, hasPreview := s.hub.preview(id)
 	p.D = map[string]any{
-		"Dev": v, "Sections": links, "Commands": cmds, "Groups": boxes,
-		"HasPreview": hasPreview, "Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
+		"Dev": v, "SettingsGroups": settingsGroups(secs), "Commands": commandRows(cmds, titles), "Groups": boxes,
+		"HasPreview": hasPreview && !v.NoScreen, "PictureAge": pictureAge(pv.at),
+		"Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
+		"Addons":   addonRows(d.Addons, titles), "Dashboard": dashboardLinks(d.IPs),
+		"Running": runningVersion(d, x), "IdentifySeconds": identifySeconds,
 	}
 	s.render(w, http.StatusOK, "device", p)
 }
@@ -521,21 +559,21 @@ func (s *Server) outcome(c commandInfo) (ok, pending bool, msg string) {
 		}
 		return true, false, c.Message + "."
 	case "failed":
-		return false, false, "The device couldn't do that: " + c.Message
+		return false, false, "The room couldn't do that: " + c.Message
 	case "expired":
 		return false, false, c.Message
 	}
 	if !s.hub.live(c.DeviceID) {
-		return false, true, "The device isn't connected right now. It will do this if it reconnects within 2 minutes."
+		return false, true, "The room isn't connected right now. It will do this if it reconnects within 2 minutes."
 	}
-	return false, true, "Sent. The device hasn't finished yet; check back in a moment."
+	return false, true, "Sent. The room hasn't finished yet; check back in a moment."
 }
 
 // runCommand queues a command for the UI and waits briefly for the answer.
 func (s *Server) runCommand(r *http.Request, ss session, id, typ string, args any) (commandInfo, error) {
 	c, err := s.EnqueueCommand(r.Context(), id, typ, args, ss.User)
-	if err != nil {
-		return c, err
+	if err != nil || !s.hub.live(id) {
+		return c, err // not connected: no answer is coming soon
 	}
 	return s.WaitCommand(r.Context(), c.ID, commandTimeout(typ))
 }
@@ -544,15 +582,21 @@ func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	typ := r.FormValue("type")
 	var args any
-	if typ == fleetapi.CmdSelectSource {
+	switch typ {
+	case fleetapi.CmdSelectSource:
 		args = fleetapi.SelectSourceArgs{Source: r.FormValue("source")}
+	case fleetapi.CmdIdentify:
+		args = identifyArgs{Seconds: identifySeconds}
 	}
 	c, err := s.runCommand(r, ss, id, typ, args)
 	var ok, pending bool
 	var msg string
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoDevice):
+		msg = "That room isn't here any more (it may have been removed)."
+	case err != nil:
 		msg = err.Error()
-	} else {
+	default:
 		ok, pending, msg = s.outcome(c)
 	}
 	if wantsJSON(r) {
@@ -569,7 +613,7 @@ func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
 func (s *Server) uiDeviceInfo(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	if _, err := s.loadDevice(r.Context(), id); err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist.")
+		s.uiFail(w, r, http.StatusNotFound, "That room isn't here any more (it may have been removed).")
 		return
 	}
 	if err := s.setDeviceLabel(r.Context(), id, r.FormValue("label")); err != nil {
@@ -589,12 +633,12 @@ func (s *Server) uiDeviceDelete(w http.ResponseWriter, r *http.Request, ss sessi
 	id := r.PathValue("id")
 	d, err := s.loadDevice(r.Context(), id)
 	if err != nil {
-		back(w, r, "/ui/", "", "That device was already removed.")
+		back(w, r, "/ui/", "", "That room was already removed.")
 		return
 	}
 	s.removeDevice(r.Context(), id)
 	s.log.Info("device removed", "id", id, "by", ss.User)
-	back(w, r, "/ui/", "Removed "+deviceName(d)+". To add it back, give it a new enrollment token.", "")
+	back(w, r, "/ui/", "Removed "+deviceName(d)+". To add it back, give it a new joining code (Add a room).", "")
 }
 
 // ---- device settings (live, through the command channel) ----
@@ -630,15 +674,13 @@ func (s *Server) managedKeys(ctx context.Context, d fleetapi.Device, section str
 	return sortedKeysAny(doc[section])
 }
 
-func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session, status int, dv deviceView, sec fleetapi.SectionSchema, vals map[string]any, errMsg string) {
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session, status int, dv deviceView, sec fleetapi.SectionSchema, vals map[string]any, errs ui.FieldErrors, errMsg string) {
 	p := s.page(r, ss, sec.Title, "device:"+dv.ID)
 	p.Error = errMsg
-	if errMsg == "" {
-		p.Error = r.URL.Query().Get("error")
-	}
 	d := map[string]any{"Dev": dv, "Sec": sec, "Managed": s.managedKeys(r.Context(), dv.Device, sec.Name)}
-	if len(sec.Fields) > 0 {
-		d["Fields"] = fieldViews("", sec.Fields, vals, false)
+	if ff := formFields(sec.Fields); len(sec.Fields) > 0 {
+		d["Fields"] = ui.Views("", ff, vals, errs)
+		d["Hidden"] = len(ff) < len(sec.Fields)
 	} else {
 		b, _ := json.MarshalIndent(vals, "", "  ")
 		d["JSON"] = string(b)
@@ -650,47 +692,51 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session
 func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request, ss session) {
 	dv, sec, err := s.settingsSection(r)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		s.uiFail(w, r, http.StatusNotFound, "This room hasn't reported those settings.")
 		return
 	}
 	s.hub.watched(dv.ID)
-	s.settingsPage(w, r, ss, http.StatusOK, dv, sec, sec.Values, "")
+	s.settingsPage(w, r, ss, http.StatusOK, dv, sec, sec.Values, nil, "")
 }
 
 func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss session) {
 	dv, sec, err := s.settingsSection(r)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		s.uiFail(w, r, http.StatusNotFound, "This room hasn't reported those settings.")
 		return
 	}
-	var vals map[string]any
+	var send, show map[string]any
 	if len(sec.Fields) > 0 {
-		vals, err = parseSettingsForm(sec.Fields, r.PostForm)
-		if err != nil {
-			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, submittedValues(sec.Fields, r.PostForm, ""), err.Error())
+		ff := formFields(sec.Fields)
+		if len(ff) == 0 {
+			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, nil, "These settings can only be changed on the room's own dashboard.")
 			return
 		}
-	} else if err := json.Unmarshal([]byte(r.FormValue("json")), &vals); err != nil || vals == nil {
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, "The settings must be a JSON object: "+fmt.Sprint(err))
+		var errs ui.FieldErrors
+		send, show, errs = parseSettingsForm(ff, sec.Values, r.PostForm)
+		if errs != nil {
+			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, errs, errorSummary(errs))
+			return
+		}
+	} else if err := json.Unmarshal([]byte(r.FormValue("json")), &send); err != nil || send == nil {
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, nil, "That isn't valid JSON. It must be one object in curly braces, like {\"name\": \"Hall\"}.")
 		return
+	} else {
+		show = send
 	}
-	c, err := s.runCommand(r, ss, dv.ID, fleetapi.CmdSetSection, fleetapi.SetSectionArgs{Section: sec.Name, Values: vals})
+	c, err := s.runCommand(r, ss, dv.ID, fleetapi.CmdSetSection, fleetapi.SetSectionArgs{Section: sec.Name, Values: send})
 	if err != nil {
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, err.Error())
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, nil, err.Error())
 		return
 	}
 	ok, pending, msg := s.outcome(c)
 	switch {
 	case ok:
-		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": saved on the device.", "")
+		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": saved. The room is using the new settings.", "")
 	case pending:
 		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": "+msg, "")
 	default:
-		show := vals
-		if len(sec.Fields) > 0 {
-			show = submittedValues(sec.Fields, r.PostForm, "")
-		}
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, msg)
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, nil, "The room didn't accept these settings: "+msg)
 	}
 }
 
@@ -760,13 +806,39 @@ func (s *Server) uiGroupDelete(w http.ResponseWriter, r *http.Request, ss sessio
 	back(w, r, "/ui/groups", "Deleted the group "+name+". Rooms keep the name in their list until you remove it.", "")
 }
 
+// groupDeleteQuestion is the confirmation for deleting a group.
+func (s *Server) groupDeleteQuestion(ctx context.Context, name string) string {
+	devs, _ := s.listDevices(ctx)
+	n := 0
+	for _, d := range devs {
+		if slices.Contains(d.Groups, name) {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return "Delete the group " + name + "? No rooms are in it."
+	case 1:
+		return "Delete the group " + name + "? Its 1 room stops getting these settings."
+	}
+	return fmt.Sprintf("Delete the group %s? Its %d rooms stop getting these settings.", name, n)
+}
+
 // ---- config layers (global, group, device) ----
 
 type layerSection struct {
 	Name, Title string
-	Fields      []fieldView
+	Fields      []layerField
 	SetCount    int
 	Extra       []string // keys set in the layer that the form doesn't cover
+	Open        bool
+}
+
+// layerRetry is a rejected layer form, shown again as submitted.
+type layerRetry struct {
+	vals map[string]map[string]any
+	on   map[string]map[string]bool
+	errs map[string]ui.FieldErrors
 }
 
 type layerTarget struct {
@@ -787,7 +859,7 @@ func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 	case r.PathValue("name") != "":
 		name := r.PathValue("name")
 		t := layerTarget{Kind: "group", Title: "Group: " + name, Action: "/ui/groups/" + url.PathEscape(name), Back: "/ui/groups", Nav: "groups",
-			Intro: "These settings apply to every room in the group. Rooms in several groups get them merged in priority order (higher wins); a room's own settings win over groups.",
+			Intro: "These settings apply to every room in the group and take priority over every-room settings. If a room is in several groups, the group with the higher number wins. A room's own settings win over all groups.",
 			Raw:   json.RawMessage("{}")}
 		var c string
 		if err := s.db.QueryRowContext(ctx, `SELECT priority,config_json FROM groups WHERE name=?`, name).Scan(&t.Priority, &c); err == nil {
@@ -803,11 +875,11 @@ func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 		}
 		return layerTarget{Kind: "device", Title: deviceName(d) + ": fleet settings", Action: "/ui/devices/" + d.ID + "/layer", Back: "/ui/devices/" + d.ID,
 			Nav: "device:" + d.ID, Exists: true, Raw: d.Config,
-			Intro: "Settings kept by the orchestrator for this room only. They win over group and global settings, and are pushed to the room whenever they change."}, nil
+			Intro: "These apply to this room only and take priority over group and every-room settings. The room picks up changes within a minute."}, nil
 	}
 	g, err := s.globalConfig(ctx)
 	return layerTarget{Kind: "global", Title: "Settings for every room", Action: "/ui/config", Back: "/ui/", Nav: "config", Exists: true, Raw: g,
-		Intro: "Settings here apply to every room. Groups and a room's own fleet settings can override them."}, err
+		Intro: "Settings here apply to every room. Groups and a room's own settings here can override them. The rooms pick up changes within a minute."}, err
 }
 
 func layerMap(raw json.RawMessage) map[string]map[string]any {
@@ -866,30 +938,40 @@ func (s *Server) uiLayer(w http.ResponseWriter, r *http.Request, ss session) {
 		s.uiFail(w, r, http.StatusNotFound, "Not found.")
 		return
 	}
-	s.layerPage(w, r, ss, http.StatusOK, t, t.Raw, "")
+	s.layerPage(w, r, ss, http.StatusOK, t, t.Raw, nil, "")
 }
 
-func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, status int, t layerTarget, raw json.RawMessage, errMsg string) {
+func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, status int, t layerTarget, raw json.RawMessage, retry *layerRetry, errMsg string) {
 	known, _ := s.knownSections(r.Context())
 	layer := layerMap(raw)
 	var secs []layerSection
 	for _, ks := range known {
-		if len(ks.Fields) == 0 {
+		ff := formFields(ks.Fields)
+		if len(ff) == 0 {
 			continue
 		}
 		vals := layer[ks.Name]
-		ls := layerSection{Name: ks.Name, Title: ks.Title, Fields: fieldViews(ks.Name, ks.Fields, vals, true)}
+		var errs ui.FieldErrors
+		var on map[string]bool
+		if retry != nil && retry.on[ks.Name] != nil {
+			vals, errs, on = retry.vals[ks.Name], retry.errs[ks.Name], retry.on[ks.Name]
+		}
+		ls := layerSection{Name: ks.Name, Title: ks.Title, Fields: layerFields(t.Kind, ks.Name, ff, vals, errs, on), Open: len(errs) > 0}
 		covered := map[string]bool{}
-		for _, f := range ks.Fields {
+		for _, f := range ff {
 			covered[f.Key] = true
 		}
-		for k := range vals {
-			if covered[k] {
+		for _, f := range ls.Fields {
+			if f.On {
 				ls.SetCount++
-			} else {
+			}
+		}
+		for k := range layer[ks.Name] {
+			if !covered[k] {
 				ls.Extra = append(ls.Extra, k)
 			}
 		}
+		ls.Open = ls.Open || ls.SetCount > 0
 		sort.Strings(ls.Extra)
 		secs = append(secs, ls)
 	}
@@ -899,7 +981,11 @@ func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, s
 	if errMsg != "" {
 		p.Error = errMsg
 	}
-	p.D = map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	d := map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	if t.Kind == "group" {
+		d["DeleteQ"] = s.groupDeleteQuestion(r.Context(), r.PathValue("name"))
+	}
+	p.D = d
 	s.render(w, status, "layer", p)
 }
 
@@ -912,7 +998,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 	var doc map[string]any
 	if r.FormValue("mode") == "json" {
 		if err := json.Unmarshal([]byte(r.FormValue("json")), &doc); err != nil || doc == nil {
-			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "That isn't a valid JSON object: "+fmt.Sprint(err))
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "That isn't valid JSON. It must be one object in curly braces, with one entry per settings section.")
 			return
 		}
 		unmaskLayer(doc, t.Raw)
@@ -922,17 +1008,23 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		if doc == nil {
 			doc = map[string]any{}
 		}
-		var errs []error
+		retry := &layerRetry{vals: map[string]map[string]any{}, on: map[string]map[string]bool{}, errs: map[string]ui.FieldErrors{}}
+		var msgs []string
 		for _, ks := range known {
-			if len(ks.Fields) == 0 || !r.PostForm.Has("sec|"+ks.Name) {
+			ff := formFields(ks.Fields)
+			if len(ff) == 0 || !r.PostForm.Has("sec|"+ks.Name) {
 				continue
 			}
 			sec, _ := doc[ks.Name].(map[string]any)
 			if sec == nil {
 				sec = map[string]any{}
 			}
-			if err := applyLayerForm(sec, ks.Name, ks.Fields, r.PostForm); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", ks.Title, err))
+			shown, errs := applyLayerForm(sec, ks.Name, ff, r.PostForm)
+			_, retry.on[ks.Name] = tickedFields(ks.Name, ff, r.PostForm)
+			retry.vals[ks.Name] = shown
+			if errs != nil {
+				retry.errs[ks.Name] = errs
+				msgs = append(msgs, sectionErrorText(ks.Title, errs))
 			}
 			if len(sec) == 0 {
 				delete(doc, ks.Name)
@@ -940,8 +1032,8 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 				doc[ks.Name] = sec
 			}
 		}
-		if err := errors.Join(errs...); err != nil {
-			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+		if len(msgs) > 0 {
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, retry, "Nothing was saved. "+strings.Join(msgs, " "))
 			return
 		}
 	}
@@ -953,7 +1045,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		prio := t.Priority
 		if p := r.FormValue("priority"); p != "" {
 			if prio, err = strconv.Atoi(p); err != nil {
-				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "Priority must be a whole number.")
+				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "The group's number must be a whole number.")
 				return
 			}
 		}
@@ -962,7 +1054,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		_, err = s.db.ExecContext(r.Context(), `UPDATE devices SET config_json=? WHERE id=?`, string(raw), r.PathValue("id"))
 	}
 	if err != nil {
-		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, err.Error())
 		return
 	}
 	s.log.Info("fleet settings changed", "layer", t.Kind, "target", r.PathValue("name")+r.PathValue("id"), "by", ss.User)
@@ -995,6 +1087,21 @@ func (s *Server) tokensPage(w http.ResponseWriter, r *http.Request, ss session, 
 	}
 	p.D = map[string]any{"Tokens": t, "New": newTok, "Groups": gs, "URL": url, "Now": time.Now()}
 	s.render(w, http.StatusOK, "tokens", p)
+}
+
+func (s *Server) uiTokenDelete(w http.ResponseWriter, r *http.Request, ss session) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	ok, err := s.deleteToken(r.Context(), id)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !ok {
+		back(w, r, "/ui/tokens", "", "That joining code was already removed.")
+		return
+	}
+	s.log.Info("enrollment token revoked", "id", id, "by", ss.User)
+	back(w, r, "/ui/tokens", "Joining code removed. Rooms that already joined with it are not affected.", "")
 }
 
 func (s *Server) uiTokenCreate(w http.ResponseWriter, r *http.Request, ss session) {
@@ -1035,10 +1142,9 @@ func (s *Server) uiContent(w http.ResponseWriter, r *http.Request, ss session) {
 }
 
 func (s *Server) uiContentUpload(w http.ResponseWriter, r *http.Request, ss session) {
-	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 	f, hdr, err := r.FormFile("file")
 	if err != nil {
-		back(w, r, "/ui/content", "", "Choose a file to upload.")
+		back(w, r, "/ui/content", "", "Choose a file to upload (512 MB at most).")
 		return
 	}
 	defer f.Close()
@@ -1077,17 +1183,98 @@ func (s *Server) uiReleases(w http.ResponseWriter, r *http.Request, ss session) 
 		s.internal(w, err)
 		return
 	}
-	gs, _ := s.listGroups(r.Context())
+	devs, _ := s.listDevices(r.Context())
+	members := map[string]int{}
+	for _, d := range devs {
+		for _, g := range d.Groups {
+			members[g]++
+		}
+	}
+	type groupOpt struct {
+		Name  string
+		Rooms int
+	}
+	var gopts []groupOpt
+	for g, n := range members {
+		gopts = append(gopts, groupOpt{g, n})
+	}
+	sort.Slice(gopts, func(i, j int) bool { return gopts[i].Name < gopts[j].Name })
+	views := make([]rolloutView, 0, len(ro))
+	for _, x := range ro {
+		views = append(views, s.rolloutView(r.Context(), x, len(devs), members))
+	}
 	p := s.page(r, ss, "Software updates", "releases")
-	p.D = map[string]any{"Releases": rel, "Rollouts": ro, "Groups": gs}
+	p.D = map[string]any{"Releases": rel, "Rollouts": views, "Groups": gopts, "AllRooms": len(devs)}
 	s.render(w, http.StatusOK, "releases", p)
+}
+
+// rolloutView is a rollout as the releases page shows it.
+type rolloutView struct {
+	rollout
+	Target                         int // rooms in its group (or all rooms)
+	Done, Failed, Waiting, Skipped int
+	StateText, StateDot            string
+	NextPct                        int // share of rooms the next stage reaches; 0 on the last
+	Rooms                          []rolloutRoom
+}
+
+// rolloutRoom is a room that didn't update, and why.
+type rolloutRoom struct {
+	Name, Why string
+	Skipped   bool
+}
+
+func (s *Server) rolloutView(ctx context.Context, x rollout, all int, members map[string]int) rolloutView {
+	v := rolloutView{rollout: x, Target: all, Done: x.Counts["succeeded"], Failed: x.Counts["failed"],
+		Waiting: x.Counts["pending"], Skipped: x.Counts["skipped"]}
+	if x.Group != "" {
+		v.Target = members[x.Group]
+	}
+	switch x.State {
+	case "active":
+		v.StateText, v.StateDot = "Updating", "info"
+	case "done":
+		v.StateText, v.StateDot = "Finished", "ok"
+	default:
+		v.StateText, v.StateDot = "Stopped", "bad"
+	}
+	if x.Stage+1 < len(x.Stages) {
+		v.NextPct = x.Stages[x.Stage+1]
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT u.status,u.error,COALESCE(d.label,''),COALESCE(d.status_json,'{}'),u.device_id
+		FROM update_results u LEFT JOIN devices d ON d.id=u.device_id
+		WHERE u.rollout_id=? AND u.status IN ('failed','skipped') ORDER BY u.status, u.device_id LIMIT 50`, x.ID)
+	if err != nil {
+		return v
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st, why, label, sj, id string
+		if rows.Scan(&st, &why, &label, &sj, &id) != nil {
+			continue
+		}
+		d := fleetapi.Device{ID: id, Label: label}
+		json.Unmarshal([]byte(sj), &d.Status)
+		r := rolloutRoom{Name: deviceName(d), Why: why, Skipped: st == "skipped"}
+		if r.Skipped {
+			r.Why = skippedText
+		} else if r.Why == "" {
+			r.Why = "the update didn't work"
+		}
+		v.Rooms = append(v.Rooms, r)
+	}
+	return v
 }
 
 func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss session) {
 	x := release{Version: strings.TrimSpace(r.FormValue("version")), BundleURL: strings.TrimSpace(r.FormValue("bundle_url")),
 		SHA256: strings.TrimSpace(r.FormValue("sha256")), Notes: r.FormValue("notes"), CreatedAt: s.now()}
-	if x.Version == "" || x.BundleURL == "" {
-		back(w, r, "/ui/releases", "", "A release needs a version and a bundle URL.")
+	if err := validRelease(&x); err != nil {
+		msg := "An update needs a version number and a download link starting with https://."
+		if strings.Contains(err.Error(), "sha256") {
+			msg = "The checksum must be 64 letters and numbers (a SHA-256), or left empty."
+		}
+		back(w, r, "/ui/releases", "", msg)
 		return
 	}
 	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO releases(version,bundle_url,sha256,notes,created_at) VALUES(?,?,?,?,?)`,
@@ -1095,25 +1282,30 @@ func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss sess
 		s.internal(w, err)
 		return
 	}
-	back(w, r, "/ui/releases", "Release "+x.Version+" added. Start a rollout to install it.", "")
+	back(w, r, "/ui/releases", "Update "+x.Version+" added. Choose \"Update rooms\" to install it.", "")
 }
 
 func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss session) {
 	relID, _ := strconv.ParseInt(r.FormValue("release_id"), 10, 64)
 	var stages []int
-	for _, p := range splitList(strings.ReplaceAll(r.FormValue("stages"), "%", "")) {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			back(w, r, "/ui/releases", "", "Stages must be percentages like 10, 50, 100.")
-			return
+	switch r.FormValue("plan") {
+	case "all":
+		stages = []int{100}
+	case "custom":
+		for _, p := range splitList(strings.ReplaceAll(r.FormValue("stages"), "%", "")) {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				back(w, r, "/ui/releases", "", "Steps must be percentages like 10, 50, 100.")
+				return
+			}
+			stages = append(stages, n)
 		}
-		stages = append(stages, n)
 	}
 	if len(stages) == 0 {
 		stages = []int{10, 50, 100}
 	}
 	if !validStages(stages) {
-		back(w, r, "/ui/releases", "", "Stages must go up and end at 100 or less, like 10, 50, 100.")
+		back(w, r, "/ui/releases", "", "Steps must go up and end at 100 or less, like 10, 50, 100.")
 		return
 	}
 	thr, err := strconv.ParseFloat(r.FormValue("failure_threshold"), 64)
@@ -1122,7 +1314,7 @@ func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss sess
 	}
 	var one int
 	if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM releases WHERE id=?`, relID).Scan(&one); err != nil {
-		back(w, r, "/ui/releases", "", "Pick a release.")
+		back(w, r, "/ui/releases", "", "Pick an update first.")
 		return
 	}
 	st, _ := json.Marshal(stages)
@@ -1131,21 +1323,21 @@ func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss sess
 		s.internal(w, err)
 		return
 	}
-	back(w, r, "/ui/releases", "Rollout started.", "")
+	back(w, r, "/ui/releases", "Updating started. Rooms pick it up within a minute; their screens restart during the update.", "")
 }
 
 func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	x, err := s.loadRollouts(r.Context(), "WHERE r.id=?", id)
 	if err != nil || len(x) == 0 {
-		back(w, r, "/ui/releases", "", "No such rollout.")
+		back(w, r, "/ui/releases", "", "That update isn't here any more.")
 		return
 	}
 	ro := x[0]
 	switch r.PathValue("action") {
 	case "advance":
 		if ro.State != "active" {
-			back(w, r, "/ui/releases", "", "That rollout is "+ro.State+".")
+			back(w, r, "/ui/releases", "", "That update has already "+map[string]string{"done": "finished", "halted": "been stopped"}[ro.State]+".")
 			return
 		}
 		if ro.Stage+1 >= len(ro.Stages) {
@@ -1153,10 +1345,10 @@ func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss sess
 		} else {
 			s.db.ExecContext(r.Context(), `UPDATE rollouts SET stage=stage+1 WHERE id=?`, ro.ID)
 		}
-		back(w, r, "/ui/releases", "Rollout moved on.", "")
+		back(w, r, "/ui/releases", "Moved on: more rooms start updating within a minute.", "")
 	case "halt":
 		s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='halted' WHERE id=?`, ro.ID)
-		back(w, r, "/ui/releases", "Rollout stopped.", "")
+		back(w, r, "/ui/releases", "Stopped. Rooms that already updated keep the new version.", "")
 	default:
 		back(w, r, "/ui/releases", "", "Unknown action.")
 	}
@@ -1185,7 +1377,7 @@ func (s *Server) storeContent(ctx context.Context, name, ctype string, r io.Read
 	if ctype == "" || ctype == "application/octet-stream" {
 		ctype = mimeByName(name)
 	}
-	info := contentInfo{Name: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), ContentType: ctype, URL: "/content/" + name, UploadedAt: s.now()}
+	info := contentInfo{Name: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), ContentType: ctype, URL: contentURL(name), UploadedAt: s.now()}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO content(name,size,sha256,content_type,uploaded_at) VALUES(?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET size=excluded.size, sha256=excluded.sha256, content_type=excluded.content_type, uploaded_at=excluded.uploaded_at`,
 		info.Name, info.Size, info.SHA256, info.ContentType, info.UploadedAt.Unix())

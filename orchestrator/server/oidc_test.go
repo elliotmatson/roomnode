@@ -203,8 +203,12 @@ func TestOIDCRejects(t *testing.T) {
 		resp, body := get(t, browser(), ts.URL+"/ui/auth/start")
 		return resp.StatusCode, body
 	}
-	if code, _ := try(map[string]any{"email": "boss@example.org"}, nil); code != 200 {
+	if code, _ := try(map[string]any{"email": "boss@example.org", "email_verified": true}, nil); code != 200 {
 		t.Fatalf("allowed email: %d", code)
+	}
+	// Some providers send the claim as a string.
+	if code, _ := try(map[string]any{"email": "boss@example.org", "email_verified": "true"}, nil); code != 200 {
+		t.Fatalf("allowed email, string claim: %d", code)
 	}
 	if code, _ := try(map[string]any{"email": "x@example.org", "groups": []string{"av-team"}}, nil); code != 200 {
 		t.Fatalf("allowed group: %d", code)
@@ -214,13 +218,15 @@ func TestOIDCRejects(t *testing.T) {
 		tamper func(map[string]any)
 		want   string
 	}{
-		"not allowed":      {map[string]any{"email": "eve@example.org"}, nil, "not allowed"},
-		"unverified email": {map[string]any{"email": "boss@example.org", "email_verified": false}, nil, "not allowed"},
-		"wrong audience":   {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["aud"] = "other" }, "audience"},
-		"wrong issuer":     {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["iss"] = "https://evil.example" }, "issuer"},
-		"expired":          {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, "expired"},
-		"wrong nonce":      {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["nonce"] = "x" }, "nonce"},
-		"wrong azp":        {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["azp"] = "other" }, "authorized party"},
+		"not allowed":       {map[string]any{"email": "eve@example.org"}, nil, "not allowed"},
+		"unverified email":  {map[string]any{"email": "boss@example.org", "email_verified": false}, nil, "not allowed"},
+		"no email_verified": {map[string]any{"email": "boss@example.org"}, nil, "not allowed"},
+		"string false":      {map[string]any{"email": "boss@example.org", "email_verified": "false"}, nil, "not allowed"},
+		"wrong audience":    {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["aud"] = "other" }, "audience"},
+		"wrong issuer":      {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["iss"] = "https://evil.example" }, "issuer"},
+		"expired":           {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, "expired"},
+		"wrong nonce":       {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["nonce"] = "x" }, "nonce"},
+		"wrong azp":         {map[string]any{"email": "boss@example.org"}, func(c map[string]any) { c["azp"] = "other" }, "authorized party"},
 	}
 	for name, tc := range cases {
 		code, body := try(tc.claims, tc.tamper)

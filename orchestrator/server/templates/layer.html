@@ -1,3 +1,12 @@
+{{define "layer-field"}}
+<div class="rn-layer-field{{if .On}} on{{end}}" data-sethere>
+  <label class="rn-check rn-sethere" for="{{.OnID}}"><input type="checkbox" id="{{.OnID}}" name="{{.OnName}}" value="1"{{if .On}} checked{{end}} aria-describedby="{{.ID}}-what"> Set for {{.Scope}}</label>
+  <span id="{{.ID}}-what" hidden>{{.Label}}</span>
+  <fieldset class="rn-layer-value">{{template "rn-field" .FieldView}}</fieldset>
+  <p class="rn-help rn-layer-off">Not set here, so {{if eq .Scope "every room"}}each room keeps its own value{{else}}it comes from {{if eq .Scope "this room"}}a group, every-room settings{{else}}every-room settings{{end}} or the room itself{{end}}.</p>
+</div>
+{{- end}}
+
 {{define "content"}}
 {{- $t := .D.T}}{{$csrf := .CSRF}}
 <div class="rn-head">
@@ -8,51 +17,59 @@
 {{- if eq $t.Kind "group"}}
 <div class="rn-card">
   <h2>Group</h2>
-  <div class="rn-row">
-    <form method="post" action="{{$t.Action}}" class="rn-row">
-      <input type="hidden" name="csrf" value="{{$csrf}}">
-      <label for="priority">Priority</label>
-      <input type="number" id="priority" name="priority" value="{{$t.Priority}}" class="rn-short">
-      <button type="submit" class="secondary small">Save priority</button>
-    </form>
-    {{- if $t.Exists}}
-    <form method="post" action="{{$t.Action}}/delete" data-confirm="Delete this group's settings?">
-      <input type="hidden" name="csrf" value="{{$csrf}}">
-      <button type="submit" class="danger small">Delete group</button>
-    </form>
-    {{- end}}
-  </div>
+  <form method="post" action="{{$t.Action}}" class="rn-field">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label for="priority">Wins ties (higher number wins)</label>
+    <div class="rn-row">
+      <input type="number" id="priority" name="priority" value="{{$t.Priority}}" class="rn-short" aria-describedby="priority-help">
+      <button type="submit" class="secondary small">Save number</button>
+    </div>
+    <small id="priority-help">Used when a room is in more than one group and both set the same thing.</small>
+  </form>
+  {{- if $t.Exists}}
+  <form method="post" action="{{$t.Action}}/delete" data-confirm="{{.D.DeleteQ}}">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <button type="submit" class="danger small">Delete group</button>
+  </form>
+  {{- end}}
 </div>
 {{- end}}
 
 {{- if .D.NoSchema}}
-<div class="rn-msg info">No room has reported which settings it has yet, so only the JSON editor is available. Once a room with current software connects, this page shows proper forms.</div>
+<div class="rn-msg info">Connect a room first, then come back here to set things for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}.</div>
 {{- else}}
-<form method="post" action="{{$t.Action}}" autocomplete="off">
+<form method="post" action="{{$t.Action}}" autocomplete="off" data-warn-off="L.tailscale.enabled" data-warn-on="on.tailscale.enabled" data-warn-text="Turn off Tailscale for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}every room in this group{{else}}every room{{end}}? If you reach rooms through Tailscale, you lose access to them until someone turns Tailscale back on in each room.">
   <input type="hidden" name="csrf" value="{{$csrf}}">
-  <p class="rn-help">Switch a setting on to set it here; leave it off to inherit it{{if ne $t.Kind "global"}} from groups or every-room settings{{else}} from each room's own value{{end}}.</p>
+  <p class="rn-help">Tick "Set for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}" next to a setting to control it from here. Unticked settings are left as {{if eq $t.Kind "global"}}each room has them{{else if eq $t.Kind "group"}}every-room settings or each room has them{{else}}groups, every-room settings or the room itself have them{{end}}.</p>
   {{- range .D.Sections}}
-  <details class="rn-card rn-layer"{{if .SetCount}} open{{end}}>
-    <summary><h2>{{.Title}}{{if .SetCount}} <span class="rn-pill info">{{.SetCount}} set here</span>{{end}}</h2></summary>
+  <details class="rn-card rn-layer"{{if .Open}} open{{end}}>
+    <summary><h2>{{.Title}}{{if .SetCount}} <span class="rn-pill info">{{.SetCount}} controlled from here</span>{{end}}</h2></summary>
     <input type="hidden" name="sec|{{.Name}}" value="1">
-    {{template "fields" fields .Fields}}
-    {{- if .Extra}}<p class="rn-help">Also set here (edit in JSON below): {{join .Extra ", "}}</p>{{end}}
+    {{- $adv := false}}
+    {{- range .Fields}}{{if not .Advanced}}{{template "layer-field" .}}{{else}}{{$adv = true}}{{end}}{{end}}
+    {{- if $adv}}
+    <details class="rn-more"><summary>More settings</summary>
+    {{- range .Fields}}{{if .Advanced}}{{template "layer-field" .}}{{end}}{{end}}
+    </details>
+    {{- end}}
+    {{- if .Extra}}<p class="rn-help">Also set here, in the text editor below: {{join .Extra ", "}}</p>{{end}}
   </details>
   {{- end}}
   <div class="rn-row"><button type="submit">Save</button><a class="rn-btn secondary" href="{{$t.Back}}">Back</a></div>
 </form>
 {{- end}}
 
-<details class="rn-card"{{if .D.NoSchema}} open{{end}}>
-  <summary><h2>Edit as JSON</h2></summary>
+<details class="rn-card">
+  <summary><h2>Advanced: edit as text (JSON)</h2></summary>
   <form method="post" action="{{$t.Action}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <input type="hidden" name="mode" value="json">
     <div class="rn-field">
-      <textarea name="json" rows="16" class="rn-code" spellcheck="false" aria-label="Settings as JSON">{{.D.JSON}}</textarea>
+      <label for="layer-json">Settings as JSON</label>
+      <textarea id="layer-json" name="json" rows="16" class="rn-code" spellcheck="false">{{.D.JSON}}</textarea>
       <small>One object per settings section, for example {"display": {"hostname": "hall"}}. Hidden values show as ********; leave them to keep them.</small>
     </div>
-    <button type="submit" class="secondary">Save JSON</button>
+    <button type="submit" class="secondary">Save text</button>
   </form>
 </details>
 {{end}}

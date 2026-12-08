@@ -9,8 +9,18 @@ services:
     image: roomnode-orchestrator
     restart: unless-stopped
     ports:
-      - "8443:8443"
+      # Loopback only. The orchestrator speaks plain HTTP unless you give it
+      # a certificate, and the admin password and tokens must not cross the
+      # LAN in the clear: reach it through a TLS proxy (tsdproxy, Caddy, ...)
+      # on this host or the same Docker network. Change this to
+      # "8443:8443" only if you set ROOMNODE_TLS_CERT/_KEY below.
+      - "127.0.0.1:8443:8443"
     environment:
+      # Proxies whose X-Forwarded-For names the real client (login
+      # throttling, logs). Default: loopback and private networks, which
+      # covers a proxy on this host or Docker network. "none" trusts nobody.
+      # ROOMNODE_TRUSTED_PROXIES: 172.16.0.0/12
+
       # How admins reach the UI. Required for single sign-on; when it is
       # https://, session cookies are Secure even behind a TLS proxy.
       # ROOMNODE_PUBLIC_URL: https://roomnode.example.ts.net
@@ -32,6 +42,10 @@ services:
       # ROOMNODE_OIDC_GROUPS_CLAIM: groups
       # ROOMNODE_OIDC_REDIRECT_URL: (default: public URL + /ui/auth/callback)
       # ROOMNODE_OIDC_SCOPES: openid email profile
+      # E-mail and domain rules need email_verified=true. For a provider
+      # that never sends the claim (e.g. Entra ID), either allow by group
+      # or set this (an explicit false is still refused):
+      # ROOMNODE_OIDC_SKIP_EMAIL_VERIFIED: "true"
     secrets:
       - admin_password
       # - oidc_client_secret

@@ -3,21 +3,29 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 )
 
@@ -35,8 +43,12 @@ type Options struct {
 	OIDC          *OIDCConfig // optional single sign-on
 	PollSeconds   int         // heartbeat interval suggested to devices (default 30)
 	AdminTokenTTL time.Duration
-	Logger        *slog.Logger
-	Now           func() time.Time // for tests
+	// TrustedProxies are the peers whose X-Forwarded-For names the client
+	// (for login throttling and logs). nil means loopback and private
+	// networks; an empty, non-nil slice trusts nobody.
+	TrustedProxies []netip.Prefix
+	Logger         *slog.Logger
+	Now            func() time.Time // for tests
 }
 
 // Server is the orchestrator.
@@ -47,7 +59,8 @@ type Server struct {
 	now     func() time.Time
 	hub     *hub
 	oidc    *oidcProvider
-	limiter *auth.Limiter
+	guard   *loginGuard
+	trusted []netip.Prefix
 	pages   map[string]*template.Template
 }
 
@@ -69,7 +82,10 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &Server{opts: opts, log: opts.Logger, now: opts.Now, hub: newHub(), limiter: auth.NewLimiter(8, 10*time.Minute)}
+	s := &Server{opts: opts, log: opts.Logger, now: opts.Now, hub: newHub(), guard: newLoginGuard(opts.Now), trusted: opts.TrustedProxies}
+	if s.trusted == nil {
+		s.trusted = defaultTrustedProxies
+	}
 	if opts.OIDC != nil {
 		cfg := *opts.OIDC
 		if cfg.RedirectURL == "" && opts.PublicURL != "" {
@@ -130,6 +146,8 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/v1/devices/{id}/commands/{cid}", s.getCommandH)
 	a("GET /api/v1/enrollment-tokens", s.listTokens)
 	a("POST /api/v1/enrollment-tokens", s.createToken)
+	a("DELETE /api/v1/enrollment-tokens/{id}", s.deleteTokenH)
+	a("POST /api/v1/sessions/revoke-all", s.revokeAllH)
 	a("GET /api/v1/groups", s.listGroupsH)
 	a("PUT /api/v1/groups/{name}", s.putGroup)
 	a("DELETE /api/v1/groups/{name}", s.deleteGroup)
@@ -146,7 +164,36 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/v1/rollouts/{id}/halt", s.haltRollout)
 
 	s.uiRoutes(mux)
-	return mux
+	return s.deadlines(mux)
+}
+
+// Per-request I/O deadlines. The server has only a header timeout (devices
+// hold the command long-poll open, so there is no global WriteTimeout);
+// each request gets deadlines that fit what it does.
+const (
+	readDeadline    = 30 * time.Second
+	writeDeadline   = time.Minute
+	uploadDeadline  = 15 * time.Minute // 512 MiB from a slow uplink
+	contentDeadline = 30 * time.Minute // large files to slow devices
+)
+
+func (s *Server) deadlines(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read, write := readDeadline, writeDeadline
+		switch {
+		case r.URL.Path == "/api/v1/device/commands":
+			write = maxPollWait + 30*time.Second
+		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/content" || r.URL.Path == "/ui/content"):
+			read, write = uploadDeadline, uploadDeadline+time.Minute
+		case strings.HasPrefix(r.URL.Path, "/content/"):
+			write = contentDeadline
+		}
+		rc := http.NewResponseController(w)
+		now := time.Now()
+		rc.SetReadDeadline(now.Add(read)) // errors: not a real connection (tests)
+		rc.SetWriteDeadline(now.Add(write))
+		h.ServeHTTP(w, r)
+	})
 }
 
 // ---- helpers ----
@@ -161,9 +208,34 @@ func httpErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-func readJSON(r *http.Request, v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20))
+// errNotJSON rejects a body that isn't labelled application/json. Browsers
+// can send text/plain and form types cross-site without a preflight; JSON
+// they can't, so this closes the simple-request CSRF path on the API.
+var errNotJSON = errors.New("the request body must be JSON (Content-Type: application/json)")
+
+const maxJSONBody = 4 << 20
+
+func readJSON(r *http.Request, v any) error { return readJSONLimit(r, v, maxJSONBody) }
+
+func readJSONLimit(r *http.Request, v any, limit int64) error {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return errNotJSON
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, limit))
 	return dec.Decode(v)
+}
+
+// badBody answers a readJSON error.
+func badBody(w http.ResponseWriter, err error) {
+	var mbe *http.MaxBytesError
+	switch {
+	case errors.Is(err, errNotJSON):
+		httpErr(w, http.StatusUnsupportedMediaType, err.Error())
+	case errors.As(err, &mbe):
+		httpErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+	default:
+		httpErr(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 func bearer(r *http.Request) string {
@@ -266,7 +338,7 @@ func (s *Server) CreateEnrollmentToken(ctx context.Context, req tokenReq) (token
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request) {
 	var req tokenReq
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	info, err := s.CreateEnrollmentToken(r.Context(), req)
@@ -315,40 +387,148 @@ func (s *Server) listTokens(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+// enrollRequest is fleetapi.EnrollRequest plus an optional nonce: a random
+// value the device generates once and keeps until enrolment succeeds. If the
+// response is lost (a flaky network, a timeout), the device retries with
+// the same token and nonce and gets a fresh key for the same device record,
+// even though a single-use token is already spent. That works only until
+// the device's first heartbeat and within an hour of enrolling.
+type enrollRequest struct {
+	fleetapi.EnrollRequest
+	Nonce string `json:"nonce,omitempty"`
+}
+
+const enrollRetryWindow = time.Hour
+
 func (s *Server) enroll(w http.ResponseWriter, r *http.Request) {
-	var req fleetapi.EnrollRequest
-	if err := readJSON(r, &req); err != nil || req.Token == "" {
+	var req enrollRequest
+	if err := readJSON(r, &req); err != nil {
+		badBody(w, err)
+		return
+	}
+	if req.Token == "" {
 		httpErr(w, http.StatusBadRequest, "token required")
 		return
 	}
-	now := s.now().Unix()
-	th := hashSecret(req.Token)
-	// Atomically claim the token: single-use tokens can only be claimed once.
-	res, err := s.db.ExecContext(r.Context(), `UPDATE enrollment_tokens SET used_at=?, uses=uses+1
-		WHERE token_hash=? AND (reusable=1 OR used_at IS NULL) AND (expires_at=0 OR expires_at>?)`, now, th, now)
+	if len(req.Nonce) > 200 || (req.Nonce != "" && len(req.Nonce) < 16) {
+		httpErr(w, http.StatusBadRequest, "nonce must be 16 to 200 characters")
+		return
+	}
+	resp, status, err := s.enrollTx(r.Context(), req)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		httpErr(w, http.StatusForbidden, "enrollment token invalid, expired or already used")
+	if status != http.StatusOK {
+		httpErr(w, status, "enrollment token invalid, expired or already used")
 		return
 	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// enrollTx claims the token and creates the device in one transaction, so a
+// failure part-way never burns a single-use token.
+func (s *Server) enrollTx(ctx context.Context, req enrollRequest) (fleetapi.EnrollResponse, int, error) {
+	now := s.now().Unix()
+	th := hashSecret(req.Token)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fleetapi.EnrollResponse{}, 0, err
+	}
+	defer tx.Rollback()
+	key := randomToken("rnd_")
+	nonce := ""
+	if req.Nonce != "" {
+		nonce = hashSecret("enroll-nonce:" + req.Nonce)
+		// A retry of an enrolment whose answer was lost.
+		var id string
+		err := tx.QueryRowContext(ctx, `SELECT d.id FROM devices d JOIN enrollment_tokens t ON t.id=d.enroll_token_id
+			WHERE t.token_hash=? AND d.enroll_nonce=? AND d.enrolled_at>?`, th, nonce, now-int64(enrollRetryWindow/time.Second)).Scan(&id)
+		if err == nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE devices SET key_hash=? WHERE id=?`, hashSecret(key), id); err != nil {
+				return fleetapi.EnrollResponse{}, 0, err
+			}
+			if err := tx.Commit(); err != nil {
+				return fleetapi.EnrollResponse{}, 0, err
+			}
+			s.log.Info("device enrollment retried", "id", id, "hostname", req.Hostname)
+			return fleetapi.EnrollResponse{DeviceID: id, APIKey: key}, http.StatusOK, nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fleetapi.EnrollResponse{}, 0, err
+		}
+	}
+	// Claim the token: single-use tokens can only be claimed once.
+	res, err := tx.ExecContext(ctx, `UPDATE enrollment_tokens SET used_at=?, uses=uses+1
+		WHERE token_hash=? AND (reusable=1 OR used_at IS NULL) AND (expires_at=0 OR expires_at>?)`, now, th, now)
+	if err != nil {
+		return fleetapi.EnrollResponse{}, 0, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fleetapi.EnrollResponse{}, http.StatusForbidden, nil
+	}
+	var tokID int64
 	var groups string
-	if err := s.db.QueryRowContext(r.Context(), `SELECT groups_json FROM enrollment_tokens WHERE token_hash=?`, th).Scan(&groups); err != nil {
-		s.internal(w, err)
-		return
+	if err := tx.QueryRowContext(ctx, `SELECT id,groups_json FROM enrollment_tokens WHERE token_hash=?`, th).Scan(&tokID, &groups); err != nil {
+		return fleetapi.EnrollResponse{}, 0, err
 	}
 	id := randomToken("dev_")[:20]
-	key := randomToken("rnd_")
-	st, _ := json.Marshal(fleetapi.Status{Hostname: req.Hostname, Model: req.Model, Arch: req.Arch, Version: req.Version})
-	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO devices(id,key_hash,status_json,groups_json,enrolled_at,last_seen) VALUES(?,?,?,?,?,?)`,
-		id, hashSecret(key), string(st), groups, now, now); err != nil {
+	st, _ := json.Marshal(fleetapi.Status{Hostname: clip(req.Hostname, 255), Model: clip(req.Model, 255), Arch: clip(req.Arch, 64), Version: clip(req.Version, 64)})
+	if _, err := tx.ExecContext(ctx, `INSERT INTO devices(id,key_hash,status_json,groups_json,enrolled_at,last_seen,enroll_nonce,enroll_token_id) VALUES(?,?,?,?,?,?,?,?)`,
+		id, hashSecret(key), string(st), groups, now, now, nonce, tokID); err != nil {
+		return fleetapi.EnrollResponse{}, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return fleetapi.EnrollResponse{}, 0, err
+	}
+	s.log.Info("device enrolled", "id", id, "hostname", req.Hostname)
+	return fleetapi.EnrollResponse{DeviceID: id, APIKey: key}, http.StatusOK, nil
+}
+
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// deleteToken revokes an enrollment token. Rooms that already joined with
+// it are not affected.
+func (s *Server) deleteToken(ctx context.Context, id int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM enrollment_tokens WHERE id=?`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+func (s *Server) deleteTokenH(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, "bad token id")
+		return
+	}
+	ok, err := s.deleteToken(r.Context(), id)
+	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	s.log.Info("device enrolled", "id", id, "hostname", req.Hostname)
-	writeJSON(w, http.StatusOK, fleetapi.EnrollResponse{DeviceID: id, APIKey: key})
+	if !ok {
+		httpErr(w, http.StatusNotFound, "no such token")
+		return
+	}
+	s.log.Info("enrollment token revoked", "id", id, "by", s.who(r))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// revokeAllH signs every admin out (the API's "sign out everywhere").
+func (s *Server) revokeAllH(w http.ResponseWriter, r *http.Request) {
+	if err := s.signOutEverywhere(r.Context()); err != nil {
+		s.internal(w, err)
+		return
+	}
+	s.log.Info("all admin sessions revoked", "by", s.who(r))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ---- devices ----
@@ -435,7 +615,7 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 		Config json.RawMessage `json:"config"`
 	}
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	id := r.PathValue("id")
@@ -560,7 +740,7 @@ func (s *Server) listGroupsH(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) {
 	var g group
 	if err := readJSON(r, &g); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	if len(g.Config) == 0 {
@@ -672,20 +852,83 @@ func (s *Server) desiredConfig(ctx context.Context, d fleetapi.Device) ([]byte, 
 
 // ---- device endpoints ----
 
+// Device reports are stored and re-read on every UI page, so they're
+// bounded well below the general request cap.
+const (
+	maxStatusBytes = 64 << 10
+	maxSchemaBytes = 1 << 20
+)
+
+// statusExtra holds heartbeat status fields newer devices send that this
+// orchestrator reads by name, whatever fleetapi version it was built with
+// (they're kept in status_json either way).
+type statusExtra struct {
+	OSVersion          string `json:"os_version,omitempty"`   // running OS image version
+	Display            string `json:"display,omitempty"`      // "ok", "none" (no screen), "" unknown
+	ConfigError        string `json:"config_error,omitempty"` // the device rejected a pushed config
+	CredentialRejected any    `json:"credential_rejected,omitempty"`
+}
+
+// runningVersion is what a device runs, for rollouts: the OS image version
+// when it reports one, else its software version.
+func runningVersion(d fleetapi.Device, x statusExtra) string {
+	if x.OSVersion != "" {
+		return x.OSVersion
+	}
+	return d.Version
+}
+
+// deviceExtra reads the extra status fields of a stored device.
+func (s *Server) deviceExtra(ctx context.Context, id string) statusExtra {
+	var raw string
+	var x statusExtra
+	if s.db.QueryRowContext(ctx, `SELECT status_json FROM devices WHERE id=?`, id).Scan(&raw) == nil {
+		json.Unmarshal([]byte(raw), &x)
+	}
+	return x
+}
+
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
-	var hb fleetapi.Heartbeat
-	if err := readJSON(r, &hb); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4*maxStatusBytes))
+	if err != nil {
+		httpErr(w, http.StatusRequestEntityTooLarge, "request body too large")
 		return
 	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var hb fleetapi.Heartbeat
+	if err := readJSON(r, &hb); err != nil {
+		badBody(w, err)
+		return
+	}
+	var x statusExtra
+	json.Unmarshal(body, &x)
+	x.OSVersion, x.Display, x.ConfigError = clip(x.OSVersion, 64), clip(x.Display, 16), clip(x.ConfigError, 2000)
 	id := deviceID(r)
-	st, _ := json.Marshal(hb.Status)
-	if _, err := s.db.ExecContext(r.Context(), `UPDATE devices SET status_json=?, last_seen=? WHERE id=?`, string(st), s.now().Unix(), id); err != nil {
+	// Store what this fleetapi knows plus the extra fields by name.
+	var stm map[string]any
+	b, _ := json.Marshal(hb.Status)
+	json.Unmarshal(b, &stm)
+	xb, _ := json.Marshal(x)
+	json.Unmarshal(xb, &stm)
+	st, _ := json.Marshal(stm)
+	if len(st) > maxStatusBytes {
+		httpErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("status is too large (%d bytes at most)", maxStatusBytes))
+		return
+	}
+	// The first heartbeat ends the enrollment retry window.
+	if _, err := s.db.ExecContext(r.Context(), `UPDATE devices SET status_json=?, last_seen=?, enroll_nonce='' WHERE id=?`, string(st), s.now().Unix(), id); err != nil {
 		s.internal(w, err)
 		return
 	}
 	if hb.AppliedConfigVersion != "" {
-		s.db.ExecContext(r.Context(), `UPDATE devices SET applied_version=? WHERE id=?`, hb.AppliedConfigVersion, id)
+		s.db.ExecContext(r.Context(), `UPDATE devices SET applied_version=? WHERE id=?`, clip(hb.AppliedConfigVersion, 64), id)
+	}
+	// A device that reports a rollout's version has installed it, even if
+	// its result never arrived (it rebooted into the new version first).
+	if v := runningVersion(fleetapi.Device{Status: hb.Status}, x); v != "" {
+		s.db.ExecContext(r.Context(), `UPDATE update_results SET status='succeeded', error='', updated_at=?
+			WHERE device_id=? AND status='pending' AND rollout_id IN
+			(SELECT r.id FROM rollouts r JOIN releases l ON l.id=r.release_id WHERE l.version=?)`, s.now().Unix(), id, v)
 	}
 	d, err := s.loadDevice(r.Context(), id)
 	if err != nil {
@@ -697,7 +940,7 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	upd, err := s.pendingUpdate(r.Context(), d)
+	upd, err := s.pendingUpdate(r.Context(), d, runningVersion(d, x))
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -726,7 +969,7 @@ func (s *Server) deviceConfig(w http.ResponseWriter, r *http.Request) {
 func (s *Server) configApplied(w http.ResponseWriter, r *http.Request) {
 	var req fleetapi.ConfigApplied
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	var q string
@@ -772,7 +1015,7 @@ func (s *Server) listContent(ctx context.Context) ([]contentInfo, error) {
 			return nil, err
 		}
 		c.UploadedAt = time.Unix(up, 0)
-		c.URL = "/content/" + c.Name
+		c.URL = contentURL(c.Name)
 		out = append(out, c)
 	}
 	return out, rows.Err()
@@ -844,11 +1087,52 @@ func (s *Server) contentGet(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	if ct != "" {
-		w.Header().Set("Content-Type", ct)
+	f, err := os.Open(filepath.Join(s.opts.ContentDir, n))
+	if err != nil {
+		httpErr(w, http.StatusNotFound, "not found")
+		return
 	}
-	http.ServeFile(w, r, filepath.Join(s.opts.ContentDir, n))
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		httpErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	// Uploaded files come from this site, where an admin's session lives:
+	// never let one run script here. The sandbox CSP gives an opened HTML
+	// or SVG file an opaque origin with no scripts, nosniff stops browsers
+	// guessing a type, and anything that isn't plain media downloads
+	// instead of opening. Devices fetch with a bearer key and ignore these.
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	h := w.Header()
+	h.Set("Content-Type", ct)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if !inlineMedia(ct) {
+		h.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(n))
+	}
+	http.ServeContent(w, r, n, fi.ModTime(), f)
 }
+
+// inlineMedia reports whether a content type may open in the browser:
+// raster images, video and audio. SVG, HTML, PDF and everything else
+// download.
+func inlineMedia(ct string) bool {
+	mt, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	switch mt {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif":
+		return true
+	}
+	return strings.HasPrefix(mt, "video/") || strings.HasPrefix(mt, "audio/")
+}
+
+// contentURL is the path a file is served at.
+func contentURL(name string) string { return "/content/" + url.PathEscape(name) }
 
 // ---- releases & rollouts ----
 
@@ -891,8 +1175,12 @@ func (s *Server) listReleasesH(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	var x release
-	if err := readJSON(r, &x); err != nil || x.Version == "" || x.BundleURL == "" {
-		httpErr(w, http.StatusBadRequest, "version and bundle_url required")
+	if err := readJSON(r, &x); err != nil {
+		badBody(w, err)
+		return
+	}
+	if err := validRelease(&x); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	x.CreatedAt = s.now()
@@ -904,6 +1192,28 @@ func (s *Server) createRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	x.ID, _ = res.LastInsertId()
 	writeJSON(w, http.StatusCreated, x)
+}
+
+// validRelease checks a new release. The bundle is downloaded by every
+// device in a rollout, so it must come over HTTPS from a real host.
+func validRelease(x *release) error {
+	x.Version, x.BundleURL, x.SHA256 = strings.TrimSpace(x.Version), strings.TrimSpace(x.BundleURL), strings.ToLower(strings.TrimSpace(x.SHA256))
+	if x.Version == "" || x.BundleURL == "" {
+		return errors.New("version and bundle_url required")
+	}
+	if len(x.Version) > 64 || len(x.BundleURL) > 2000 || len(x.Notes) > 10000 {
+		return errors.New("version, bundle_url or notes is too long")
+	}
+	u, err := url.Parse(x.BundleURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return errors.New("bundle_url must be an https:// link")
+	}
+	if x.SHA256 != "" {
+		if b, err := hex.DecodeString(x.SHA256); err != nil || len(b) != sha256.Size {
+			return errors.New("sha256 must be 64 hexadecimal characters")
+		}
+	}
+	return nil
 }
 
 type rollout struct {
@@ -982,7 +1292,7 @@ func validStages(st []int) bool {
 func (s *Server) createRollout(w http.ResponseWriter, r *http.Request) {
 	var req rollout
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	if len(req.Stages) == 0 {
@@ -1048,9 +1358,22 @@ func (s *Server) haltRollout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, x[0])
 }
 
+// CapOSUpdate is the capability a device reports (Status.Capabilities) when
+// it can install OS updates (an image install with an updater).
+const CapOSUpdate = "os_update"
+
+// CapIdentify is reported by devices that can show their name on screen.
+const CapIdentify = fleetapi.CmdIdentify
+
+const skippedText = "can't update (not an image install)"
+
+// displayNone is the heartbeat's "display" when no screen is connected
+// (fleetapi.DisplayNone on newer builds).
+const displayNone = "none"
+
 // pendingUpdate picks the newest active rollout that targets this device at
 // its current stage and that the device hasn't already attempted.
-func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device) (*fleetapi.Update, error) {
+func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device, running string) (*fleetapi.Update, error) {
 	ros, err := s.loadRollouts(ctx, "WHERE r.state='active'")
 	if err != nil {
 		return nil, err
@@ -1063,10 +1386,20 @@ func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device) (*fleetap
 		if ro.Group != "" && !member[ro.Group] {
 			continue
 		}
-		if ro.Version == d.Version {
+		if ro.Version == running {
 			continue
 		}
 		if !InStage(ro.ID, d.ID, ro.Stages[ro.Stage]) {
+			continue
+		}
+		if !slices.Contains(d.Capabilities, CapOSUpdate) {
+			// Not an image install (or older software): it can't take an
+			// OS update. Record that instead of failing the rollout.
+			if _, err := s.db.ExecContext(ctx, `INSERT INTO update_results(rollout_id,device_id,status,error,updated_at) VALUES(?,?,'skipped',?,?)
+				ON CONFLICT(rollout_id,device_id) DO UPDATE SET status='skipped', error=excluded.error, updated_at=excluded.updated_at
+				WHERE update_results.status='pending'`, ro.ID, d.ID, skippedText, s.now().Unix()); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		var status string
@@ -1094,17 +1427,24 @@ func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device) (*fleetap
 func (s *Server) updateResult(w http.ResponseWriter, r *http.Request) {
 	var req fleetapi.UpdateResult
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	status := "succeeded"
 	if !req.Success {
 		status = "failed"
 	}
-	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO update_results(rollout_id,device_id,status,error,updated_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(rollout_id,device_id) DO UPDATE SET status=excluded.status, error=excluded.error, updated_at=excluded.updated_at`,
-		req.RolloutID, deviceID(r), status, req.Error, s.now().Unix()); err != nil {
+	// Only the answer to an update this device was actually sent counts: a
+	// device can't report on (or halt) a rollout that didn't target it.
+	res, err := s.db.ExecContext(r.Context(), `UPDATE update_results SET status=?, error=?, updated_at=?
+		WHERE rollout_id=? AND device_id=? AND status='pending'`,
+		status, clip(req.Error, 2000), s.now().Unix(), req.RolloutID, deviceID(r))
+	if err != nil {
 		s.internal(w, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		httpErr(w, http.StatusConflict, "no pending update for this device in that rollout")
 		return
 	}
 	x, err := s.loadRollouts(r.Context(), "WHERE r.id=?", req.RolloutID)

@@ -177,7 +177,7 @@ type commandInfo struct {
 	DeviceID  string          `json:"device_id"`
 	Type      string          `json:"type"`
 	Args      json.RawMessage `json:"args,omitempty"`
-	State     string          `json:"state"` // queued, sent, done, failed, expired
+	State     string          `json:"state"` // queued, sending, sent, done, failed, expired
 	Message   string          `json:"message,omitempty"`
 	CreatedBy string          `json:"created_by,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
@@ -245,9 +245,32 @@ func validateArgs(typ string, raw json.RawMessage) error {
 		if a.Section == "fleet" {
 			return errors.New("the fleet connection can only be changed on the device itself")
 		}
+	case fleetapi.CmdIdentify:
+		// Optional {"seconds": n}: 0 means the device's default (15 s); the
+		// device clamps the rest to 5..120.
+		if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+			return nil
+		}
+		var a identifyArgs
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&a) != nil || a.Seconds < 0 || a.Seconds > maxIdentifySeconds {
+			return fmt.Errorf(`identify takes {"seconds": 0..%d} (0: the device's default)`, maxIdentifySeconds)
+		}
 	}
 	return nil
 }
+
+// identifyArgs are the arguments of an identify command (fleetapi's
+// IdentifyArgs on newer builds): how long the screen shows the room's name.
+type identifyArgs struct {
+	Seconds int `json:"seconds,omitempty"`
+}
+
+const (
+	identifySeconds    = 15  // what the UI's Identify button asks for
+	maxIdentifySeconds = 120 // the device clamps to 5..120
+)
 
 const commandCols = `id,device_id,type,args_json,state,message,created_by,created_at,sent_at,done_at`
 
@@ -274,7 +297,7 @@ func scanCommand(sc interface{ Scan(...any) error }) (commandInfo, error) {
 func (s *Server) expireCommands(ctx context.Context) {
 	now := s.now()
 	s.db.ExecContext(ctx, `UPDATE commands SET state='expired', done_at=?, message='The device was offline, so this was not done.'
-		WHERE state='queued' AND created_at<?`, now.Unix(), now.Add(-queuedTTL).Unix())
+		WHERE state IN ('queued','sending') AND created_at<?`, now.Unix(), now.Add(-queuedTTL).Unix())
 	s.db.ExecContext(ctx, `UPDATE commands SET state='expired', done_at=?, message='The device did not answer.'
 		WHERE state='sent' AND sent_at<?`, now.Unix(), now.Add(-sentTTL).Unix())
 }
@@ -326,14 +349,16 @@ func (s *Server) WaitCommand(ctx context.Context, id int64, d time.Duration) (co
 	}
 }
 
-// takeCommands hands the device its queued commands and marks them sent.
-func (s *Server) takeCommands(ctx context.Context, deviceID string) ([]fleetapi.Command, error) {
+// claimCommands picks the device's queued commands and marks them
+// 'sending': no other poll takes them, but they only count as sent once
+// the response carrying them has been written (finishSend).
+func (s *Server) claimCommands(ctx context.Context, deviceID string) ([]fleetapi.Command, error) {
 	s.expireCommands(ctx)
 	rows, err := s.db.QueryContext(ctx, `SELECT id,type,args_json,created_at FROM commands WHERE device_id=? AND state='queued' ORDER BY id LIMIT 20`, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	out := []fleetapi.Command{}
+	var all []fleetapi.Command
 	for rows.Next() {
 		var c fleetapi.Command
 		var args string
@@ -343,15 +368,60 @@ func (s *Server) takeCommands(ctx context.Context, deviceID string) ([]fleetapi.
 			return nil, err
 		}
 		c.Args, c.CreatedAt = json.RawMessage(args), time.Unix(cr, 0)
-		out = append(out, c)
+		all = append(all, c)
 	}
 	rows.Close()
-	for _, c := range out {
-		if _, err := s.db.ExecContext(ctx, `UPDATE commands SET state='sent', sent_at=? WHERE id=?`, s.now().Unix(), c.ID); err != nil {
+	out := []fleetapi.Command{}
+	for _, c := range all {
+		res, err := s.db.ExecContext(ctx, `UPDATE commands SET state='sending' WHERE id=? AND state='queued'`, c.ID)
+		if err != nil {
+			s.releaseCommands(ctx, out)
 			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// finishSend records the outcome of writing claimed commands to the
+// device: sent, or back in the queue for the next poll.
+func (s *Server) finishSend(ctx context.Context, cmds []fleetapi.Command, delivered bool) {
+	if !delivered {
+		s.releaseCommands(ctx, cmds)
+		return
+	}
+	for _, c := range cmds {
+		// Only from 'sending': the device may already have answered.
+		s.db.ExecContext(ctx, `UPDATE commands SET state='sent', sent_at=? WHERE id=? AND state='sending'`, s.now().Unix(), c.ID)
+	}
+}
+
+func (s *Server) releaseCommands(ctx context.Context, cmds []fleetapi.Command) {
+	for _, c := range cmds {
+		s.db.ExecContext(ctx, `UPDATE commands SET state='queued' WHERE id=? AND state='sending'`, c.ID)
+	}
+}
+
+// writePoll writes a long-poll answer and reports whether it reached the
+// connection (written and flushed without error).
+func writePoll(w http.ResponseWriter, resp fleetapi.CommandPoll) bool {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		return false
+	}
+	b = append(b, '\n')
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(b); err != nil {
+		return false
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	return true
 }
 
 // deviceCommands is the device long-poll.
@@ -367,7 +437,7 @@ func (s *Server) deviceCommands(w http.ResponseWriter, r *http.Request) {
 	deadline := start.Add(wait)
 	for {
 		ch, done := s.hub.waitDevice(id)
-		cmds, err := s.takeCommands(r.Context(), id)
+		cmds, err := s.claimCommands(r.Context(), id)
 		if err != nil {
 			done()
 			s.internal(w, err)
@@ -381,7 +451,13 @@ func (s *Server) deviceCommands(w http.ResponseWriter, r *http.Request) {
 			if watch {
 				resp.PreviewSeconds = previewSeconds
 			}
-			writeJSON(w, http.StatusOK, resp)
+			ok := writePoll(w, resp)
+			// The request context may be cancelled once the client has
+			// gone; record the outcome regardless.
+			s.finishSend(context.WithoutCancel(r.Context()), cmds, ok)
+			if !ok && len(cmds) > 0 {
+				s.log.Warn("command poll answer not delivered; commands requeued", "device", id, "n", len(cmds))
+			}
 			return
 		}
 		t := time.NewTimer(rem)
@@ -411,7 +487,7 @@ func (s *Server) deviceCommandResult(w http.ResponseWriter, r *http.Request) {
 	}
 	var res fleetapi.CommandResult
 	if err := readJSON(r, &res); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	state, msg := "done", res.Message
@@ -425,7 +501,7 @@ func (s *Server) deviceCommandResult(w http.ResponseWriter, r *http.Request) {
 		msg = msg[:2000]
 	}
 	out, err := s.db.ExecContext(r.Context(), `UPDATE commands SET state=?, message=?, done_at=?
-		WHERE id=? AND device_id=? AND state IN ('queued','sent','expired')`, state, msg, s.now().Unix(), cid, deviceID(r))
+		WHERE id=? AND device_id=? AND state IN ('queued','sending','sent','expired')`, state, msg, s.now().Unix(), cid, deviceID(r))
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -442,8 +518,8 @@ func (s *Server) deviceCommandResult(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deviceSchema(w http.ResponseWriter, r *http.Request) {
 	var rep fleetapi.SchemaReport
-	if err := readJSON(r, &rep); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+	if err := readJSONLimit(r, &rep, 2*maxSchemaBytes); err != nil {
+		badBody(w, err)
 		return
 	}
 	// The device masks secrets; mask again in case an old or buggy one didn't.
@@ -456,6 +532,10 @@ func (s *Server) deviceSchema(w http.ResponseWriter, r *http.Request) {
 	b, err := json.Marshal(rep.Sections)
 	if err != nil {
 		httpErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(b) > maxSchemaBytes || len(rep.Hash) > 128 {
+		httpErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("settings schema is too large (%d bytes at most)", maxSchemaBytes))
 		return
 	}
 	if _, err := s.db.ExecContext(r.Context(), `UPDATE devices SET schema_json=?, schema_hash=? WHERE id=?`, string(b), rep.Hash, deviceID(r)); err != nil {
@@ -556,7 +636,7 @@ func (s *Server) postCommandH(w http.ResponseWriter, r *http.Request) {
 		Args json.RawMessage `json:"args"`
 	}
 	if err := readJSON(r, &req); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
+		badBody(w, err)
 		return
 	}
 	var args any

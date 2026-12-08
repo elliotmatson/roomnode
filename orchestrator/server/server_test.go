@@ -56,6 +56,9 @@ func (h *harness) do(method, path, token string, body any, want int, out any) {
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, h.ts.URL+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -276,7 +279,7 @@ func TestRolloutFlowAndHalt(t *testing.T) {
 
 	hb := func(er fleetapi.EnrollResponse, ver string) *fleetapi.Update {
 		var resp fleetapi.HeartbeatResponse
-		h.do("POST", "/api/v1/device/heartbeat", er.APIKey, fleetapi.Heartbeat{Status: fleetapi.Status{Hostname: "n", Version: ver}}, 200, &resp)
+		h.do("POST", "/api/v1/device/heartbeat", er.APIKey, fleetapi.Heartbeat{Status: fleetapi.Status{Hostname: "n", Version: ver, Capabilities: []string{CapOSUpdate}}}, 200, &resp)
 		return resp.Update
 	}
 	if u := hb(other, "1.0.0"); u != nil {
@@ -480,8 +483,11 @@ func TestEndToEndFleetClient(t *testing.T) {
 	// Import failure is reported, not marked applied.
 	store.err = fmt.Errorf("display: rotation must be 0/90/180/270")
 	h.do("PATCH", "/api/v1/devices/"+d.ID, h.admin, map[string]any{"config": map[string]any{"display": map[string]any{"rotation": 45}}}, 200, nil)
-	if _, err := c.Tick(ctx); err == nil {
-		t.Fatal("expected apply error")
+	if _, err := c.Tick(ctx); err != nil {
+		t.Fatal("a config the device rejects must not fail the sync:", err)
+	}
+	if st := c.Status().(map[string]any); st["config_error"] == nil {
+		t.Fatalf("config error not shown on the device: %v", st)
 	}
 	h.do("GET", "/api/v1/devices/"+d.ID, h.admin, nil, 200, &d)
 	if d.ConfigError == "" || d.AppliedConfigVersion == d.DesiredConfigVersion {
@@ -513,8 +519,9 @@ func TestEndToEndFleetClient(t *testing.T) {
 	if _, err := c.Tick(ctx); err == nil {
 		t.Fatal("re-enroll with spent token should fail")
 	}
-	st := c.Status().(map[string]any)
-	if st["enrolled"] != false {
+	// One rejection isn't enough to drop the credential (a proxy could
+	// have answered); it is kept until rejected repeatedly over minutes.
+	if st := c.Status().(map[string]any); st["enrolled"] != true {
 		t.Fatalf("status = %v", st)
 	}
 }

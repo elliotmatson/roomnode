@@ -101,6 +101,13 @@ var migrations = []string{
 		done_at INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX IF NOT EXISTS commands_device ON commands(device_id, state, id);`,
+	// 2: "sign out everywhere" (session generation), the OIDC subject behind
+	// a session, and retry-safe enrollment (the device's enrollment nonce and
+	// the token it used, kept until its first heartbeat).
+	`ALTER TABLE admin_tokens ADD COLUMN gen INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE admin_tokens ADD COLUMN subject TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN enroll_nonce TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN enroll_token_id INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func openDB(path string) (*sql.DB, error) {
