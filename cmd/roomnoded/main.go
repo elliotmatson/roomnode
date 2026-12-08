@@ -1,38 +1,91 @@
 // roomnoded is the roomnode device agent.
 //
-// Prototype scope: the BirdDog-compatible control API (port 8080) and status
-// WebSocket (port 6790), driving the display through a switch script.
+// It serves the BirdDog-compatible control API (port 8080) and status
+// WebSocket (port 6790), the web dashboard (port 80), keeps the device config
+// in the store, and talks to the fleet orchestrator when enrolled.
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 
+	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
+	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/fleet"
 	"github.com/elliotmatson/roomnode/internal/sources"
+	"github.com/elliotmatson/roomnode/internal/store"
+	"github.com/elliotmatson/roomnode/internal/web"
 )
 
 var version = "dev"
 
 func main() {
 	var (
-		apiAddr    = flag.String("api", ":8080", "BirdDog-compatible API listen address")
-		wsAddr     = flag.String("ws", ":6790", "status WebSocket listen address")
-		switchCmd  = flag.String("switch", "/usr/lib/roomnode/switch", "program that changes the screen (see internal/display)")
-		ndiSources = flag.String("ndi", "", "comma-separated NDI source names (until NDI discovery is built)")
+		apiAddr       = flag.String("api", ":8080", "BirdDog-compatible API listen address")
+		wsAddr        = flag.String("ws", ":6790", "status WebSocket listen address")
+		webAddr       = flag.String("web", web.DefaultAddr, "dashboard listen address")
+		configPath    = flag.String("config", store.DefaultPath, "device config file (writable data partition)")
+		stateDir      = flag.String("state", "/var/lib/roomnode", "writable state directory")
+		secureCookies = flag.Bool("secure-cookies", false, "mark session cookies Secure (set when TLS terminates at a proxy)")
+		switchCmd     = flag.String("switch", "/usr/lib/roomnode/switch", "program that changes the screen (see internal/display)")
+		ndiSources    = flag.String("ndi", "", "comma-separated NDI source names (until NDI discovery is wired)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	host, _ := os.Hostname()
 	mgr := sources.NewManager(display.Command{Path: *switchCmd})
 	if *ndiSources != "" {
 		mgr.SetNDISources(strings.Split(*ndiSources, ","))
+	}
+
+	// Config store and the sections every feature exposes.
+	authn := auth.New(log)
+	authn.ForceSecureCookies = *secureCookies
+	cfg := store.New(*configPath, log)
+
+	fc := fleet.New(fleet.Options{
+		CredentialPath: filepath.Join(*stateDir, "fleet-credential.json"),
+		Store:          fleetStore{cfg},
+		Version:        version,
+		CurrentSource:  func() string { return mgr.Status().Current },
+		Logger:         log,
+	})
+
+	sections := []config.Section{authn, fc}
+	if err := cfg.Register(sections...); err != nil {
+		log.Error("config register", "err", err)
+		os.Exit(1)
+	}
+	if err := cfg.Load(); err != nil {
+		log.Warn("config load", "err", err)
+	}
+
+	dash, err := web.New(web.Options{
+		Store:   cfg,
+		Auth:    authn,
+		Sources: mgr,
+		Device: func() web.DeviceInfo {
+			return web.DeviceInfo{Hostname: host, Rows: []web.InfoRow{{Label: "Version", Value: version}}}
+		},
+		Log: log,
+	})
+	if err != nil {
+		log.Error("dashboard", "err", err)
+		os.Exit(1)
 	}
 
 	srv := birddog.New(
@@ -48,16 +101,34 @@ func main() {
 		log,
 	)
 
+	go fc.Run(ctx)
+	serve(log, "dashboard", *webAddr, dash.Handler())
+	serve(log, "status websocket", *wsAddr, srv.Status())
+	serve(log, "BirdDog-compatible API", *apiAddr, srv.API())
+	log.Info("roomnoded started", "version", version)
+	<-ctx.Done()
+}
+
+func serve(log *slog.Logger, what, addr string, h http.Handler) {
 	go func() {
-		log.Info("status websocket listening", "addr", *wsAddr)
-		if err := http.ListenAndServe(*wsAddr, srv.Status()); err != nil {
-			log.Error("websocket server stopped", "err", err)
+		log.Info(what+" listening", "addr", addr)
+		if err := http.ListenAndServe(addr, h); err != nil {
+			log.Error(what+" stopped", "err", err)
 			os.Exit(1)
 		}
 	}()
-	log.Info("BirdDog-compatible API listening", "addr", *apiAddr, "version", version)
-	if err := http.ListenAndServe(*apiAddr, srv.API()); err != nil {
-		log.Error("api server stopped", "err", err)
-		os.Exit(1)
+}
+
+// fleetStore adapts the config store to fleet.ConfigStore. Export uses the
+// public view so secrets never leave the device.
+type fleetStore struct{ s *store.Store }
+
+func (f fleetStore) Export() (json.RawMessage, error) { return json.Marshal(f.s.ExportPublic()) }
+
+func (f fleetStore) Import(raw json.RawMessage) error {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return err
 	}
+	return f.s.Import(doc)
 }
