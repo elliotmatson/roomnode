@@ -144,16 +144,25 @@ func (s *Sway) Watch(ctx context.Context, changed func()) {
 	}
 }
 
+// defaultRuntimeDir is $XDG_RUNTIME_DIR, else /run/user/<uid> (roomnoded
+// runs as a system service as the same user as the sway session).
+func defaultRuntimeDir() string {
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+		return d
+	}
+	return fmt.Sprintf("/run/user/%d", os.Getuid())
+}
+
 // SessionEnv returns the environment players need to reach the Wayland
 // session in runtimeDir (XDG_RUNTIME_DIR, WAYLAND_DISPLAY, SWAYSOCK).
 func SessionEnv(runtimeDir string) []string {
 	if runtimeDir == "" {
-		runtimeDir = os.Getenv("XDG_RUNTIME_DIR")
-	}
-	if runtimeDir == "" {
-		runtimeDir = fmt.Sprintf("/run/user/%d", os.Getuid())
+		runtimeDir = defaultRuntimeDir()
 	}
 	env := []string{"XDG_RUNTIME_DIR=" + runtimeDir}
+	if _, err := os.Stat(filepath.Join(runtimeDir, "bus")); err == nil {
+		env = append(env, "DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(runtimeDir, "bus"))
+	}
 	wd := os.Getenv("WAYLAND_DISPLAY")
 	if wd == "" {
 		m, _ := filepath.Glob(filepath.Join(runtimeDir, "wayland-*"))

@@ -1,0 +1,10 @@
+// /etc/polkit-1/rules.d/50-roomnode.rules
+// Let the roomnode agent (a system service, not a login session) reboot the
+// machine for the BirdDog /reboot call.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "roomnode" &&
+        (action.id == "org.freedesktop.login1.reboot" ||
+         action.id == "org.freedesktop.login1.reboot-multiple-sessions")) {
+        return polkit.Result.YES;
+    }
+});

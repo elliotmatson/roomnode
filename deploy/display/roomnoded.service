@@ -1,0 +1,23 @@
+# /etc/systemd/system/roomnoded.service
+# Runs the agent as the same user as the sway session so it can reach the
+# sway IPC socket and Wayland display in /run/user/<uid>, and so the
+# players it launches (uxplay, chromium) belong to that session.
+[Unit]
+Description=roomnode device agent
+Wants=network-online.target
+After=network-online.target greetd.service avahi-daemon.service
+
+[Service]
+User=roomnode
+Group=roomnode
+# /var/lib/roomnode (browser profiles, slides) owned by roomnode.
+StateDirectory=roomnode
+ExecStart=/usr/local/bin/roomnoded
+Restart=always
+RestartSec=2
+# Stopping the agent stops its players too.
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

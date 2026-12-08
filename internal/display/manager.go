@@ -99,6 +99,9 @@ func New(opt Options) *Manager {
 	if opt.PagesAddr == "" {
 		opt.PagesAddr = "127.0.0.1:6791"
 	}
+	if opt.RuntimeDir == "" {
+		opt.RuntimeDir = defaultRuntimeDir()
+	}
 	if opt.Compositor == nil {
 		opt.Compositor = &Sway{RuntimeDir: opt.RuntimeDir, Log: opt.Log}
 	}
