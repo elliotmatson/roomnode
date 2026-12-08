@@ -14,13 +14,12 @@
 # Exit 0 on success.
 #
 # Needs qemu-system-x86, OVMF (non-Secure-Boot firmware), mtools, socat,
-# curl, jq, xz, sfdisk, and for the ISO modes xorriso. Uses KVM when
+# curl, jq, xz, sfdisk. Uses KVM when
 # /dev/kvm is usable, else TCG (very slow).
 #
 # The image's kernel console is the screen only. For the test, a copy of the
 # image gets "console=ttyS0" (with "quiet loglevel=3" dropped) in its
-# grub.cfg: the ESP's, edited with mtools, or the ISO's, edited with
-# xorriso. tty1 still shows the installer and kiosk; only kernel and systemd
+# grub.cfg: the ESP's, edited with mtools, or the ISO's, patched in place. tty1 still shows the installer and kiosk; only kernel and systemd
 # messages move to the serial port. The installed system keeps the serial
 # console: the disk image's ESP is copied as it is, and from the ISO the
 # installer carries console=ttyS* over (grubenv EXTRA_CMDLINE). The
@@ -96,19 +95,21 @@ img)
   ;;
 iso|ventoy)
   # --- the ISO with a serial console --------------------------------------
+  # Patched in place, at the same length, so the ISO's layout (hybrid GPT,
+  # El Torito) is untouched: rebuilding it with xorriso trips over the
+  # partitions grub-mkrescue made. grub.cfg is stored once, in one piece.
   log "adding a serial console to $img"
   iso=$work/roomnode.iso
-  rm -f "$iso"
-  xorriso -osirrox on -indev "$img" -extract /boot/grub/grub.cfg "$work/grub.cfg" >/dev/null 2>&1
-  chmod u+w "$work/grub.cfg"
-  sed -i 's/ quiet loglevel=3 console=tty1$/ console=tty1 console=ttyS0,115200/' "$work/grub.cfg"
-  if ! grep -q 'console=ttyS0,115200$' "$work/grub.cfg"; then
-    log "could not add the serial console to the ISO's grub.cfg"
+  cp "$img" "$iso"
+  from=' quiet loglevel=3 console=tty1'
+  to=' console=tty1 console=ttyS0   '
+  [ "${#from}" = "${#to}" ] || { log "patch lengths differ"; exit 1; }
+  offs=$(grep -obaF -- "$from" "$iso" | cut -d: -f1)
+  if [ "$(printf '%s\n' "$offs" | grep -c .)" != 1 ]; then
+    log "expected the ISO's kernel command line exactly once (found: ${offs:-none})"
     exit 1
   fi
-  xorriso -indev "$img" -outdev "$iso" -boot_image any replay \
-    -map "$work/grub.cfg" /boot/grub/grub.cfg >"$work/xorriso.log" 2>&1 ||
-    { cat "$work/xorriso.log" >&2; exit 1; }
+  printf '%s' "$to" | dd of="$iso" bs=1 seek="$offs" conv=notrunc status=none
   if [ "$mode" = iso ]; then
     # Written to the stick byte for byte, as Etcher or dd would.
     cp "$iso" "$stick"
