@@ -76,9 +76,9 @@ amd64)
   esp=/usr/lib/roomnode/esp/EFI/BOOT
   mkdir -p "$esp"
   # Removable-media path: boots without an NVRAM entry after dd/flash.
-  # erofs.mod needs GRUB >= 2.12 (trixie ships 2.12).
+  # The rootfs slots are squashfs (squash4): Debian's GRUB has no erofs.mod.
   grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$esp/BOOTX64.EFI" \
-    part_gpt fat erofs ext2 normal linux configfile loadenv test echo \
+    part_gpt fat squash4 xzio lzopio ext2 normal linux configfile loadenv test echo \
     regexp search search_fs_uuid search_label efi_gop all_video gzio \
     cat sleep reboot halt
   cp /usr/lib/roomnode/grub.cfg "$esp/grub.cfg"

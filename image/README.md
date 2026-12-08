@@ -48,7 +48,8 @@ image/
 Requirements: Linux with unprivileged user namespaces (on Ubuntu 24.04:
 `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`), mkosi v25,
 Go (version from `go.mod`), `rauc`, `gpg`, `curl`, `openssl`. mkosi builds its
-own Debian tools tree (`ToolsTree=default`), so systemd-repart, mkfs.erofs etc.
+own tools tree (Fedora 43, `ToolsTreeDistribution=fedora`), so systemd-repart,
+mksquashfs, mkfs.erofs etc.
 do not need to be on the host. Building `pi4`/`pi5` on x86-64 needs
 qemu-user-static + binfmt (`apt install qemu-user-static binfmt-support`);
 an arm64 machine builds them natively and much faster.
@@ -105,7 +106,7 @@ with a second roomnode disk attached: labels would collide.)
 | # | Label | FS | Size | Purpose |
 | - | --- | --- | --- | --- |
 | 1 | `roomnode-esp` | vfat | 256 MB | GRUB, `grub.cfg`, `grubenv` (slot state). Mounted at `/boot/efi`. |
-| 2 | `roomnode-root-a` | EROFS (lz4hc) | 3 GB | rootfs slot A, incl. `/boot/vmlinuz` + `/boot/initrd.img` |
+| 2 | `roomnode-root-a` | squashfs (gzip) | 3 GB | rootfs slot A, incl. `/boot/vmlinuz` + `/boot/initrd.img` |
 | 3 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
 | 4 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
 
@@ -116,7 +117,7 @@ with a second roomnode disk attached: labels would collide.)
 | 1 | `roomnode-autoboot` | vfat | 32 MB | `autoboot.txt` only. Mounted at `/boot/autoboot`. |
 | 2 | `roomnode-boot-a` | vfat | 256 MB | boot slot A: firmware, kernel, initramfs, DTBs, overlays, `config.txt`, `cmdline.txt` |
 | 3 | `roomnode-boot-b` | vfat | 256 MB | boot slot B |
-| 4 | `roomnode-root-a` | EROFS | 3 GB | rootfs slot A |
+| 4 | `roomnode-root-a` | EROFS (lz4hc) | 3 GB | rootfs slot A |
 | 5 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
 | 6 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
 
@@ -124,13 +125,15 @@ Minimum disk: 8 GB (16 GB+ recommended).
 
 ## Read-only root and writable state
 
-The root filesystem is EROFS: read-only by construction, compressed, and
-written by RAUC as a raw image. The initramfs
+The root filesystem is a compressed read-only image written by RAUC as a raw
+slot: EROFS on Pi, squashfs on x86-64 (see
+[why squashfs on the NUC](#nuc-why-grub-not-raucs-efi-backend)). Both are
+read-only by construction. The initramfs
 (`/etc/initramfs-tools/scripts/local-bottom/roomnode`) then sets up:
 
 | Path | What | Persistent? |
 | --- | --- | --- |
-| `/` | EROFS slot | read-only |
+| `/` | EROFS (Pi) / squashfs (NUC) slot | read-only |
 | `/data` | data partition | yes |
 | `/var` | overlay: image `/var` + `/data/overlay/var` | yes |
 | `/etc` | overlay: image `/etc` + tmpfs | **no**: every boot starts from the image's `/etc` |
@@ -185,9 +188,22 @@ NVRAM entries. A dd-flashed image has no NVRAM entries, so first boot would
 need to create them, and cheap firmware handles NVRAM badly. The `grub`
 backend keeps all state in a file on the ESP (`grubenv`), works from the
 removable-media path with zero NVRAM setup, and is RAUC's most-used x86
-integration. The kernel and initrd are read from the EROFS rootfs slot
-itself (GRUB ≥ 2.12 has an `erofs` module), so one raw rootfs image updates
-kernel and userspace atomically and the ESP never changes during updates.
+integration. The kernel and initrd are read from the rootfs slot itself, so
+one raw rootfs image updates kernel and userspace atomically and the ESP
+never changes during updates.
+
+**Why the NUC rootfs is squashfs, not EROFS.** The first CI build failed with
+`grub-mkimage: cannot open /usr/lib/grub/x86_64-efi/erofs.mod`: Debian's
+GRUB 2.12 is built without EROFS support. The smallest robust fix was to
+format the x86-64 root slots as squashfs, which GRUB reads with its
+long-standing `squash4` module (gzip, the mksquashfs default, plus
+`xzio`/`lzopio` are in the GRUB image). Nothing else changes: the slot is
+still a raw read-only image for RAUC, the initramfs loads `squashfs`, and
+`grub.cfg` passes `rootfstype=squashfs`. The alternative — copying each
+slot's kernel and initrd to the ESP or per-slot boot partitions — would have
+needed a RAUC hook or extra slots and a second place for slot state to drift.
+The Pi keeps EROFS because its firmware loads the kernel from the FAT boot
+slot and never reads the root filesystem.
 
 `grub.cfg` implements RAUC's `ORDER` / `<slot>_OK` / `<slot>_TRY` contract:
 booting a slot sets its `_TRY=1`; `rauc status mark-good` resets it. A slot
@@ -310,34 +326,38 @@ On macOS, without building anything:
 Ordered by how likely they are to bite on the first real build:
 
 1. **mkosi details** (v25.3): profile directories in `mkosi.conf.d/<dir>/`
-   picking up their own `mkosi.extra`/`mkosi.repart`/`mkosi.sandbox`;
+   pick up their own `mkosi.extra`/`mkosi.repart`/`mkosi.sandbox`/`mkosi.skeleton`
+   (confirmed by reading mkosi v25.3 `config.py`; matching a list of profiles
+   needs one `Profiles=|name` line per profile — a single `Profiles=pi4 pi5`
+   matched nothing, which is why the Raspberry Pi repo was missing in the
+   first CI run);
    `SplitArtifacts=partitions` + repart `SplitName=` producing
    `roomnode-<target>*.root.raw` / `.boot.raw` (make-bundle globs for these);
    output naming with `--output` + `--image-version`; `IMAGE_VERSION` landing
    in `/usr/lib/os-release`; `Repositories=` enabling Debian components.
-2. **Package names** in trixie / RPi repo: `rauc-service`, `systemd-repart`,
-   `firmware-intel-graphics`, `gstreamer1.0-vaapi`, `raspi-utils`,
-   `linux-image-rpi-v8`, `linux-image-rpi-2712`; Tailscale repo `trixie`
-   suite. The apt key **fingerprints in `fetch-apt-keys.sh` were written from
-   memory** — the script fails closed on mismatch; check them against the
-   vendors' sites.
-3. **Pi boot files:** firmware blobs at `/usr/lib/raspi-firmware`, DTBs under
-   `/usr/lib/linux-image-<kver>/broadcom/` with `overlays/` beside it, kernel
-   package hooks (`raspi-firmware`'s `/boot/firmware` hooks) not failing inside
+2. **Package names:** now checked against the live trixie indexes (Debian
+   main/contrib/non-free/non-free-firmware for amd64 and arm64, and
+   archive.raspberrypi.com trixie arm64): every listed package exists,
+   including `linux-image-rpi-v8` / `linux-image-rpi-2712` (RPi repo). The
+   apt key fingerprints in `fetch-apt-keys.sh` matched the downloaded keys in
+   CI (Tailscale `2596A99E…5868`, Raspberry Pi `CF8A1AF5…303E`).
+3. **Pi boot files:** paths are confirmed from the RPi repo's
+   `Contents-arm64` (firmware in `/usr/lib/raspi-firmware`, DTBs in
+   `/usr/lib/linux-image-<kver>/broadcom/`, `overlays/` beside it). Still
+   unverified: kernel package hooks (`raspi-firmware`'s `/boot/firmware` hooks) not failing inside
    mkosi; `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`; GPT +
    Microsoft-basic-data type for the FAT partitions; `autoboot.txt` on p1.
-4. **GRUB:** `erofs.mod` in Debian's 2.12 EFI build; the `regexp` used to
-   find the boot disk; `save_env` on the FAT ESP. If EROFS in GRUB fails,
-   fall back to ext4-ro rootfs or put kernels on the ESP.
+4. **GRUB:** reading kernel/initrd from the squashfs slot via `squash4`; the
+   `regexp` used to find the boot disk; `save_env` on the FAT ESP.
 5. **initramfs-tools:** `root=/dev/disk/by-partlabel/...` with
-   `rootfstype=erofs`, the local-bottom overlay script (busybox `mount` with
+   `rootfstype=erofs` (Pi) / `squashfs` (NUC), the local-bottom overlay script (busybox `mount` with
    overlay options, `mountpoint`), and systemd accepting the pre-mounted
    `/etc`/`/var` overlays.
 6. **systemd-repart on the running system** growing the last partition of the
    boot disk (and relocating the backup GPT) while `/data` is mounted, then
    `systemd-growfs /data` online.
 7. **RAUC:** hook env (`RAUC_SLOT_NAME`, `RAUC_SLOT_MOUNT_POINT` for a vfat
-   slot on `slot-post-install`); `type=raw` slots for EROFS images; custom
+   slot on `slot-post-install`); `type=raw` slots for EROFS/squashfs images; custom
    backend semantics around `set-state bad` during install.
 8. **Display integration:** greetd/sway/roomnoded wiring comes from
    `deploy/display` (another branch) via `deploy-map.txt`; paths there may

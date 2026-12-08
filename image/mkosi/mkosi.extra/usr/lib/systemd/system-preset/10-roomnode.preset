@@ -9,6 +9,9 @@ enable avahi-daemon.service
 enable NetworkManager.service
 enable systemd-timesyncd.service
 enable rauc.service
+# Display stack from deploy/display (image/deploy-map.txt).
+enable roomnoded.service
+enable greetd.service
 # Add-ons are off until enabled from the dashboard (internal/addons).
 disable ser2net.service
 disable nut-server.service
