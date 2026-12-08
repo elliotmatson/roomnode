@@ -16,7 +16,8 @@ is green.
   checked with `swaymsg get_tree` and grim screenshots. There was no monitor
   attached, so this used a temporary headless sway output (removed afterwards).
 - **AirPlay:** UxPlay runs with `waylandsink` and is advertised over mDNS
-  (seen from a Mac). Nobody has mirrored from a phone yet.
+  (seen from a Mac). Selecting AirPlay with nothing mirroring shows the Idle
+  screen and reports `src_stat: No Source`. Nobody has mirrored from a phone yet.
 - **Dashboard (:80):** first-run setup, login and `/api/sections` work. The
   existing `satellite.service` and `beszel-agent.service` are adopted
   (shown as enabled and running) and were not restarted or changed.
@@ -37,8 +38,6 @@ is green.
 - **Add-on changes need root.** As the `roomnode` user, roomnoded can read and
   adopt units but can't write `/run/systemd/system` or run `systemctl`, so
   enabling or reconfiguring an add-on fails. Needs a privileged helper.
-- **AirPlay status:** selecting AirPlay with no phone connected shows the Idle
-  screen but reports `src_stat: Connected`.
 - **NDI:** the viewer is an external command (`ndi_viewer_cmd`) and none ships
   yet. The SDK download and license URLs in `internal/addons/ndi` are
   unverified (TODO(verify)).
