@@ -63,3 +63,11 @@ jobs:
       - uses: actions/checkout@v4
       # shellcheck is preinstalled on GitHub's ubuntu runners.
       - run: image/scripts/lint.sh
+      - name: Pi tryboot A/B backend simulation
+        run: image/scripts/test-tryboot-backend.sh
+      - name: grub.cfg syntax
+        run: |
+          if ! command -v grub-script-check >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y grub-common
+          fi
+          grub-script-check -v image/mkosi/mkosi.conf.d/10-nuc/mkosi.extra/usr/lib/roomnode/grub.cfg
