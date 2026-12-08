@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · roomnode fleet</title>
-<link rel="stylesheet" href="/ui-static/roomnode.css">
-<link rel="stylesheet" href="/ui/static/orchestrator.css">
-<script src="/ui/static/orchestrator.js" defer></script>
+<link rel="stylesheet" href="{{asset "/ui-static/roomnode.css"}}">
+<link rel="stylesheet" href="{{asset "/ui/static/orchestrator.css"}}">
+<script src="{{asset "/ui/static/orchestrator.js"}}" defer></script>
 </head>
 <body class="rn{{if .Plain}} rn-plain{{end}}"{{if .Live}} data-live="{{.Live}}"{{end}}>
 {{- if not .Plain}}

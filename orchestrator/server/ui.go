@@ -88,6 +88,28 @@ var funcs = template.FuncMap{
 		}
 		return s
 	},
+	"asset": assetURL,
+}
+
+// assetURL adds a content hash to a stylesheet or script URL so browsers
+// pick up a new version right after an upgrade despite the short cache.
+func assetURL(p string) string {
+	var fsys fs.FS
+	var name string
+	switch {
+	case strings.HasPrefix(p, "/ui-static/"):
+		fsys, name = ui.Static, strings.TrimPrefix(p, "/ui-static/")
+	case strings.HasPrefix(p, "/ui/static/"):
+		fsys, name = staticFS, "static/"+strings.TrimPrefix(p, "/ui/static/")
+	default:
+		return p
+	}
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return p
+	}
+	sum := sha256.Sum256(b)
+	return p + "?v=" + hex.EncodeToString(sum[:4])
 }
 
 func ago(t time.Time) string {
