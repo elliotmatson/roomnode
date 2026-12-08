@@ -1,0 +1,345 @@
+# roomnode image pipeline
+
+Builds flashable disk images and signed A/B update bundles for:
+
+| Target | Hardware | Arch | Boot chain | RAUC bootloader backend |
+| --- | --- | --- | --- | --- |
+| `nuc` | Intel NUC / any x86-64 UEFI PC | amd64 | UEFI → GRUB (`EFI/BOOT/BOOTX64.EFI`) → kernel from rootfs slot | `grub` |
+| `pi4` | Raspberry Pi 4 | arm64 | EEPROM → `autoboot.txt` → boot slot (FAT) → rootfs slot | `custom` (firmware tryboot) |
+| `pi5` | Raspberry Pi 5 | arm64 | same as pi4 | `custom` (firmware tryboot) |
+
+Base: Debian 13 (trixie), built with [mkosi](https://github.com/systemd/mkosi)
+(CI pins v25.3). Updates: [RAUC](https://rauc.io) verity bundles.
+
+> **Status: unverified.** Nothing here has been built or booted yet. The
+> configs were written against the mkosi, systemd-repart, RAUC, GRUB and
+> Raspberry Pi firmware documentation as remembered, then checked only
+> statically (see [What is verified](#what-is-verified)). Expect the first CI
+> run to need fixes. Each risky assumption is listed under
+> [Unverified assumptions](#unverified-assumptions).
+
+## Layout
+
+```
+image/
+  build.sh                 build one disk image (wraps mkosi)
+  deploy-map.txt           which files from deploy/* go where in the image
+  mkosi/
+    mkosi.conf             base: Debian trixie, packages, format=disk
+    mkosi.postinst.chroot  initramfs, boot staging, strip per-device state
+    mkosi.extra/           files for every target (units, scripts, configs)
+    mkosi.sandbox/         extra apt repo (Tailscale) for the build
+    mkosi.conf.d/
+      10-nuc/              profile nuc: packages, GPT layout, grub.cfg, RAUC conf
+      20-pi/               profiles pi4+pi5: RPi repo, layout, tryboot backend
+      21-pi4/, 22-pi5/     kernel flavour + RAUC compatible
+  rauc/
+    make-bundle.sh         build + sign a .raucb from the split partitions
+    gen-dev-keys.sh        development CA + signing key (gitignored)
+    hook-pi.sh             bundle hook: retarget cmdline.txt per boot slot
+  scripts/
+    fetch-apt-keys.sh      fetch + fingerprint-check third-party apt keys
+    lint.sh                sh -n + shellcheck on every script here
+    test-tryboot-backend.sh  simulates Pi A/B update, success and rollback
+```
+
+## Building locally (Linux only)
+
+Requirements: Linux with unprivileged user namespaces (on Ubuntu 24.04:
+`sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`), mkosi v25,
+Go (version from `go.mod`), `rauc`, `gpg`, `curl`, `openssl`. mkosi builds its
+own Debian tools tree (`ToolsTree=default`), so systemd-repart, mkfs.erofs etc.
+do not need to be on the host. Building `pi4`/`pi5` on x86-64 needs
+qemu-user-static + binfmt (`apt install qemu-user-static binfmt-support`);
+an arm64 machine builds them natively and much faster.
+
+```sh
+image/rauc/gen-dev-keys.sh     # once: dev signing keys in image/rauc/keys/dev
+image/build.sh nuc             # -> image/mkosi/mkosi.output/roomnode-nuc*.raw
+image/rauc/make-bundle.sh nuc  # -> .../roomnode-nuc-<version>.raucb
+# or: make image TARGET=pi5 && make bundle TARGET=pi5
+```
+
+`build.sh` cross-compiles `roomnoded` (`CGO_ENABLED=0`, `GOARCH` per target),
+stages it at `/usr/bin/roomnoded` (+ `/usr/local/bin/roomnoded` symlink, which
+`deploy/display/roomnoded.service` uses), installs the RAUC keyring, installs
+other components' files per `deploy-map.txt` and any `deploy/*/rootfs/` trees,
+then runs `mkosi --profile <target>`. `VERSION` (default `git describe`)
+becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
+
+## Flashing
+
+The output `.raw` (CI: `.img.xz`) is a complete GPT disk image.
+
+- **NUC:** write to the internal SSD from a live USB
+  (`xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/nvme0n1 bs=4M conv=fsync`),
+  or write it to a USB stick and boot it. Disable Secure Boot (GRUB is not
+  signed). No NVRAM boot entry is needed: GRUB sits on the removable-media path.
+- **Pi 4 / Pi 5:** flash the `.img.xz` with Raspberry Pi Imager ("Use custom")
+  or `dd` to an SD card / NVMe. The EEPROM must be recent enough for GPT boot
+  and `tryboot_a_b` (Pi 4: 2023 or later; update with `rpi-eeprom-update` from
+  Raspberry Pi OS first if unsure). Pi 5 ships with a new-enough EEPROM.
+
+On first boot the data partition grows to fill the disk, the device names
+itself `roomnode-xxxxxx` (last 6 hex digits of the wired MAC), generates SSH
+host keys, and the console shows:
+
+```
+  roomnode roomnode-1a2b3c
+  Dashboard:  http://192.168.1.50/   or   http://roomnode-1a2b3c.local/
+  First run? Open the dashboard from a computer on the same network ...
+```
+
+(tty1 belongs to the kiosk via greetd; the banner is on the other VTs and on
+any serial console. The idle screen can read the name from
+`/run/roomnode/hostname`.)
+
+## Partition layout
+
+All GPT. Partition *labels* are the stable interface: the kernel command line,
+fstab and RAUC all use `/dev/disk/by-partlabel/...`. (Don't boot a roomnode
+with a second roomnode disk attached: labels would collide.)
+
+**nuc**
+
+| # | Label | FS | Size | Purpose |
+| - | --- | --- | --- | --- |
+| 1 | `roomnode-esp` | vfat | 256 MB | GRUB, `grub.cfg`, `grubenv` (slot state). Mounted at `/boot/efi`. |
+| 2 | `roomnode-root-a` | EROFS (lz4hc) | 3 GB | rootfs slot A, incl. `/boot/vmlinuz` + `/boot/initrd.img` |
+| 3 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
+| 4 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
+
+**pi4 / pi5**
+
+| # | Label | FS | Size | Purpose |
+| - | --- | --- | --- | --- |
+| 1 | `roomnode-autoboot` | vfat | 32 MB | `autoboot.txt` only. Mounted at `/boot/autoboot`. |
+| 2 | `roomnode-boot-a` | vfat | 256 MB | boot slot A: firmware, kernel, initramfs, DTBs, overlays, `config.txt`, `cmdline.txt` |
+| 3 | `roomnode-boot-b` | vfat | 256 MB | boot slot B |
+| 4 | `roomnode-root-a` | EROFS | 3 GB | rootfs slot A |
+| 5 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
+| 6 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
+
+Minimum disk: 8 GB (16 GB+ recommended).
+
+## Read-only root and writable state
+
+The root filesystem is EROFS: read-only by construction, compressed, and
+written by RAUC as a raw image. The initramfs
+(`/etc/initramfs-tools/scripts/local-bottom/roomnode`) then sets up:
+
+| Path | What | Persistent? |
+| --- | --- | --- |
+| `/` | EROFS slot | read-only |
+| `/data` | data partition | yes |
+| `/var` | overlay: image `/var` + `/data/overlay/var` | yes |
+| `/etc` | overlay: image `/etc` + tmpfs | **no**: every boot starts from the image's `/etc` |
+| `/etc/machine-id` | copied from `/data/state/machine-id` (generated on first boot) | yes |
+| `/home` | symlink to `/var/home` | yes |
+
+Consequences for other components (please read):
+
+- **Store config in `/var/lib/roomnode`** (owned by the `roomnode` user;
+  `roomnoded.service` uses `StateDirectory=roomnode`) and re-apply it at
+  startup. Anything written to `/etc` is gone after a reboot — this is
+  deliberate, so updates never fight stale config files. `internal/addons`
+  already re-applies units into `/run/systemd/system` on every start, which
+  fits; `systemctl enable` symlinks in `/etc` are likewise re-created per boot.
+- OS-owned state lives in `/var/lib/roomnode-os` (root): SSH host keys,
+  `ssh/authorized_keys/<user>`, update confirmation, Pi tryboot state.
+- Hostname: write the desired name to `/var/lib/roomnode/hostname`; it is
+  applied at the next boot (`roomnode-hostname.service`). Otherwise
+  `roomnode-xxxxxx`.
+- NetworkManager keeps connections in `/var/lib/NetworkManager/system-connections`.
+- Journal: persistent in `/var/log/journal`, capped at 64 MB.
+- Factory reset: `touch /data/factory-reset && reboot` wipes `/var` and the
+  machine-id (the agent should expose this in the dashboard).
+- If the data partition can't be mounted the device still boots with a
+  tmpfs `/var` and logs a failure, so the dashboard can say so.
+
+Users: `roomnode` (uid/gid 900, groups video/render/audio/input, home
+`/home/roomnode`, lingering) is created at build time from
+`/usr/lib/sysusers.d/roomnode.conf` so UIDs are fixed in the read-only
+`/etc/passwd`. Root has no password. SSH is key-only; host keys are generated
+per device (the image build deletes Debian's baked-in ones).
+
+## A/B updates
+
+### Slots and system.conf
+
+`/etc/rauc/system.conf` per target (`mkosi.conf.d/*/mkosi.extra/etc/rauc/`):
+
+- `compatible=roomnode-nuc` / `roomnode-pi4` / `roomnode-pi5` — a bundle only
+  installs on its own target.
+- `rootfs.0`/`rootfs.1` = root-a/root-b, `type=raw`, bootnames `A`/`B`; on Pi
+  also `boot.0`/`boot.1` (`type=vfat`, children of the rootfs slots, so a
+  boot+root pair always updates together).
+- `bundle-formats=-plain` (verity bundles only), keyring `/etc/rauc/keyring.pem`,
+  RAUC state in `/var/lib/rauc`.
+- The booted slot is read from `rauc.slot=A|B` on the kernel command line.
+
+### NUC: why GRUB (not RAUC's `efi` backend)
+
+RAUC's `efi` backend switches slots by editing UEFI `BootOrder`/`BootNext`
+NVRAM entries. A dd-flashed image has no NVRAM entries, so first boot would
+need to create them, and cheap firmware handles NVRAM badly. The `grub`
+backend keeps all state in a file on the ESP (`grubenv`), works from the
+removable-media path with zero NVRAM setup, and is RAUC's most-used x86
+integration. The kernel and initrd are read from the EROFS rootfs slot
+itself (GRUB ≥ 2.12 has an `erofs` module), so one raw rootfs image updates
+kernel and userspace atomically and the ESP never changes during updates.
+
+`grub.cfg` implements RAUC's `ORDER` / `<slot>_OK` / `<slot>_TRY` contract:
+booting a slot sets its `_TRY=1`; `rauc status mark-good` resets it. A slot
+that was tried and not marked good is skipped next boot → fallback.
+
+### Pi: why firmware tryboot (not U-Boot)
+
+The Pi firmware supports A/B natively: `autoboot.txt` on partition 1 has a
+normal `boot_partition` and a `[tryboot]` one used only after
+`reboot "0 tryboot"`. That is one-shot by design: if the new slot hangs, the
+next (watchdog) reboot returns to the committed slot. No U-Boot to build and
+maintain per board, and Raspberry Pi's own kernels/firmware boot exactly as
+designed. `/usr/lib/roomnode/rauc-tryboot-backend` maps RAUC's custom-backend
+calls onto this:
+
+| RAUC call | Effect |
+| --- | --- |
+| `set-primary <other>` (after install) | `[tryboot] boot_partition=<other>`; writes `0 tryboot` to `/run/systemd/reboot-param` so the next `systemctl reboot` is a tryboot |
+| `set-state <booted> good` during a tryboot | commits: `[all] boot_partition=<booted>` |
+| `set-primary <booted>` | commits directly, cancels a pending tryboot |
+| `get-primary` / `get-state` / `get-current` | from `autoboot.txt`, `/var/lib/roomnode-os/rauc/`, `rauc.slot=` |
+
+The boot image in a bundle is built for slot A; the bundle hook
+(`rauc/hook-pi.sh`, `slot-post-install`) rewrites `cmdline.txt` to
+`root-b`/`rauc.slot=B` when it lands in `boot.1`.
+
+### Update flow
+
+1. `rauc install roomnode-<target>-<ver>.raucb` (later: triggered by the
+   agent/orchestrator). RAUC verifies the signature against the keyring,
+   writes the inactive slot(s) and marks them primary.
+2. Reboot. The new slot boots on trial (GRUB `_TRY=1` / Pi tryboot).
+3. `roomnode-mark-good.service` waits up to 180 s for
+   `http://127.0.0.1:8080/about` (roomnoded's BirdDog API). Healthy →
+   `rauc status mark-good` (and the Pi backend commits). Unhealthy →
+   `mark-bad` + reboot → bootloader falls back to the old slot.
+4. A hang is caught by the hardware watchdog (`RuntimeWatchdogSec=30s`),
+   which reboots into the old slot the same way.
+
+Safety valve: mark-good only rolls back when the *other* slot was confirmed
+before (`/var/lib/roomnode-os/update/confirmed`). On a factory-fresh device,
+or a slot that was already confirmed, it always marks good, so a broken
+config can never cause a reboot loop.
+
+### Signing keys
+
+- **Never committed.** `image/.gitignore` excludes `rauc/keys/` and `*.key.pem`.
+- **Development:** `image/rauc/gen-dev-keys.sh` creates a dev CA and signing
+  cert in `image/rauc/keys/dev/`. Images built with them trust only bundles
+  signed by that dev CA. Don't deploy them.
+- **CI / releases:** repository secrets `RAUC_SIGNING_CERT`,
+  `RAUC_SIGNING_KEY` (PEM) and `RAUC_KEYRING` (PEM CA cert baked into
+  images). Create them once, offline:
+
+  ```sh
+  # on a trusted machine; keep ca.key.pem offline
+  openssl req -x509 -newkey rsa:4096 -days 7300 -nodes -keyout ca.key.pem -out ca.cert.pem \
+    -subj "/O=roomnode/CN=roomnode release CA" \
+    -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign
+  # then a signing key/cert issued by it, as in gen-dev-keys.sh
+  ```
+
+  Without the secrets (pull requests, forks) CI generates throwaway dev keys
+  and names artifacts `*-devkeys*`. Tag builds fail without real keys.
+- Rotating: ship an image whose keyring contains both old and new CA
+  certificates, then switch signing.
+
+## CI
+
+- `.github/workflows/ci.yml` — every push/PR: `gofmt`, `go vet`,
+  `go test -race`, `roomnoded` for linux/amd64 + linux/arm64
+  (`CGO_ENABLED=0`, Go version from `go.mod`), shellcheck of `image/`, the
+  tryboot simulation, and `grub-script-check` on `grub.cfg`. No secrets.
+- `.github/workflows/image.yml` — tags `v*`, PRs touching `image/`, manual:
+  matrix nuc (ubuntu-24.04) / pi4, pi5 (ubuntu-24.04-arm native; set
+  `qemu: true` + an x86 runner to cross-build via binfmt instead), mkosi via
+  `systemd/mkosi@v25.3`, then the RAUC bundle. Artifacts per target:
+  `roomnode-<target>-<ver>.img.xz`, `.raucb`, `.sha256`. Tags publish them as
+  a GitHub release. **Needs the signing secrets above for tags.**
+
+## Packages
+
+Base (all targets): systemd, systemd-repart, NetworkManager, avahi, OpenSSH,
+RAUC; display stack: greetd, sway, Xwayland, Chromium, UxPlay, GStreamer
+(base/good/bad/ugly/libav/gl/pipewire), PipeWire + WirePlumber, Mesa; add-ons:
+ser2net, NUT, usbip, Tailscale (from pkgs.tailscale.com). NUC: Debian
+`linux-image-amd64`, microcode, Intel firmware + VA-API (non-free),
+GRUB EFI. Pi: Raspberry Pi's trixie repo (`linux-image-rpi-v8` /
+`linux-image-rpi-2712`, `raspi-firmware`, `rpi-eeprom`, `raspi-utils`) —
+note it also overrides some Debian packages (e.g. Mesa, Chromium) with Pi-tuned
+builds, as on Raspberry Pi OS.
+
+### Third-party add-ons (not yet in the image)
+
+Bitfocus Companion, Companion Satellite and the Beszel agent are not packaged
+in Debian. `internal/addons` expects Companion at
+`/opt/companion/companion_headless.sh` (binary runtime) or a container engine
+at `/usr/bin/<engine>` (container runtime, e.g. podman — also not installed),
+`satellite.service` and `beszel-agent.service`. **TODO:** add a fetch step
+(pinned release URLs + sha256, per arch) that unpacks them into an extra tree
+under `/opt`, plus their units. The NDI runtime is downloaded on-device after
+license acceptance and never baked in.
+
+## What is verified
+
+On macOS, without building anything:
+
+- `go test ./...` and `go vet ./...` pass; workflows parse (`yamllint`).
+- Every script passes `sh -n` / `bash -n` (`image/scripts/lint.sh`;
+  shellcheck runs in CI, it was not installed locally).
+- `image/scripts/test-tryboot-backend.sh`: 13 checks covering install →
+  trial → commit, failed trial → fallback, mark-bad, mark-good outside a
+  trial — all pass against the real backend script.
+- `gen-dev-keys.sh` output: signing cert verifies against the CA, and a CMS
+  signature made with it verifies with `-purpose smimesign` (what RAUC uses).
+- `hook-pi.sh` rewrites a slot-A `cmdline.txt` to slot B correctly.
+
+## Unverified assumptions
+
+Ordered by how likely they are to bite on the first real build:
+
+1. **mkosi details** (v25.3): profile directories in `mkosi.conf.d/<dir>/`
+   picking up their own `mkosi.extra`/`mkosi.repart`/`mkosi.sandbox`;
+   `SplitArtifacts=partitions` + repart `SplitName=` producing
+   `roomnode-<target>*.root.raw` / `.boot.raw` (make-bundle globs for these);
+   output naming with `--output` + `--image-version`; `IMAGE_VERSION` landing
+   in `/usr/lib/os-release`; `Repositories=` enabling Debian components.
+2. **Package names** in trixie / RPi repo: `rauc-service`, `systemd-repart`,
+   `firmware-intel-graphics`, `gstreamer1.0-vaapi`, `raspi-utils`,
+   `linux-image-rpi-v8`, `linux-image-rpi-2712`; Tailscale repo `trixie`
+   suite. The apt key **fingerprints in `fetch-apt-keys.sh` were written from
+   memory** — the script fails closed on mismatch; check them against the
+   vendors' sites.
+3. **Pi boot files:** firmware blobs at `/usr/lib/raspi-firmware`, DTBs under
+   `/usr/lib/linux-image-<kver>/broadcom/` with `overlays/` beside it, kernel
+   package hooks (`raspi-firmware`'s `/boot/firmware` hooks) not failing inside
+   mkosi; `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`; GPT +
+   Microsoft-basic-data type for the FAT partitions; `autoboot.txt` on p1.
+4. **GRUB:** `erofs.mod` in Debian's 2.12 EFI build; the `regexp` used to
+   find the boot disk; `save_env` on the FAT ESP. If EROFS in GRUB fails,
+   fall back to ext4-ro rootfs or put kernels on the ESP.
+5. **initramfs-tools:** `root=/dev/disk/by-partlabel/...` with
+   `rootfstype=erofs`, the local-bottom overlay script (busybox `mount` with
+   overlay options, `mountpoint`), and systemd accepting the pre-mounted
+   `/etc`/`/var` overlays.
+6. **systemd-repart on the running system** growing the last partition of the
+   boot disk (and relocating the backup GPT) while `/data` is mounted, then
+   `systemd-growfs /data` online.
+7. **RAUC:** hook env (`RAUC_SLOT_NAME`, `RAUC_SLOT_MOUNT_POINT` for a vfat
+   slot on `slot-post-install`); `type=raw` slots for EROFS images; custom
+   backend semantics around `set-state bad` during install.
+8. **Display integration:** greetd/sway/roomnoded wiring comes from
+   `deploy/display` (another branch) via `deploy-map.txt`; paths there may
+   still change.
+9. Secure Boot is not supported (unsigned GRUB).

@@ -1,0 +1,73 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: vet + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"; echo "$unformatted"; exit 1
+          fi
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  build:
+    name: build roomnoded (${{ matrix.goarch }})
+    needs: go
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # for git describe
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+          go build -trimpath -ldflags "-s -w -X main.version=${version}" \
+            -o "dist/roomnoded-linux-${GOARCH}" ./cmd/roomnoded
+          file "dist/roomnoded-linux-${GOARCH}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roomnoded-linux-${{ matrix.goarch }}
+          path: dist/roomnoded-linux-${{ matrix.goarch }}
+          if-no-files-found: error
+
+  image-lint:
+    name: lint image scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # shellcheck is preinstalled on GitHub's ubuntu runners.
+      - run: image/scripts/lint.sh
+      - name: Pi tryboot A/B backend simulation
+        run: image/scripts/test-tryboot-backend.sh
+      - name: grub.cfg syntax
+        run: |
+          if ! command -v grub-script-check >/dev/null; then
+            sudo apt-get update && sudo apt-get install -y grub-common
+          fi
+          grub-script-check -v image/mkosi/mkosi.conf.d/10-nuc/mkosi.extra/usr/lib/roomnode/grub.cfg

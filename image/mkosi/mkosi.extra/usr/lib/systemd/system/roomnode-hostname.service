@@ -1,0 +1,14 @@
+[Unit]
+Description=Set roomnode hostname (roomnode-xxxxxx from MAC)
+DefaultDependencies=no
+After=local-fs.target systemd-udev-trigger.service
+Before=network-pre.target avahi-daemon.service NetworkManager.service sysinit.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/roomnode/set-hostname
+
+[Install]
+WantedBy=sysinit.target

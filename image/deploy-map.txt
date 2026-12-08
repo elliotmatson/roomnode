@@ -1,0 +1,11 @@
+# Files from other components that image/build.sh installs into the image.
+# Lines whose source is missing are skipped (so the image builds before every
+# component has landed). Components may instead ship a whole tree as
+# deploy/<component>/rootfs/, which is layered in as-is.
+#
+# source (repo-relative)            destination in image                        mode
+deploy/display/sway.conf            /etc/roomnode/sway.conf                      0644
+deploy/display/start-sway           /usr/lib/roomnode/start-sway                 0755
+deploy/display/greetd-config.toml   /etc/greetd/config.toml                      0644
+deploy/display/50-roomnode.rules    /etc/polkit-1/rules.d/50-roomnode.rules      0644
+deploy/display/roomnoded.service    /usr/lib/systemd/system/roomnoded.service    0644

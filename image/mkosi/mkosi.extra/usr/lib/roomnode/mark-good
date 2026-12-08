@@ -1,0 +1,55 @@
+#!/bin/sh
+# Confirms the booted RAUC slot once roomnode is healthy.
+#
+# Trial boot = first boot of this (slot, image version) pair. On a trial
+# boot we only mark-good after roomnoded answers its API; if it doesn't
+# within HEALTH_TIMEOUT we reboot, and the bootloader falls back to the
+# previous slot (GRUB: <slot>_TRY=1 is skipped; Pi: tryboot is one-shot).
+#
+# On an already-confirmed slot we always mark-good: an unhealthy agent there
+# is a config/runtime problem, not a bad image, and rebooting would loop.
+set -eu
+
+HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:8080/about}
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180}
+STATE=/var/lib/roomnode-os/update/confirmed
+
+slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)
+[ -n "$slot" ] || { echo "mark-good: no rauc.slot on cmdline, nothing to do"; exit 0; }
+# shellcheck disable=SC1091
+version=$(. /usr/lib/os-release && echo "${IMAGE_VERSION:-unknown}")
+id="$slot $version"
+
+confirm() {
+  rauc status mark-good booted
+  mkdir -p "$(dirname "$STATE")"
+  echo "$id" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"
+}
+
+if [ -f "$STATE" ] && [ "$(cat "$STATE")" = "$id" ]; then
+  rauc status mark-good booted
+  exit 0
+fi
+# Rolling back only makes sense if the other slot was confirmed before. On a
+# factory-fresh device (no state yet) there is nothing to fall back to.
+prev_slot=$(cut -d' ' -f1 "$STATE" 2>/dev/null || true)
+if [ -z "$prev_slot" ] || [ "$prev_slot" = "$slot" ]; then
+  confirm
+  echo "mark-good: slot $slot confirmed (no other known-good slot)"
+  exit 0
+fi
+
+echo "mark-good: trial boot of slot $slot ($version), waiting for $HEALTH_URL"
+deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  if curl -fsS -m 5 -o /dev/null "$HEALTH_URL"; then
+    confirm
+    echo "mark-good: slot $slot confirmed"
+    exit 0
+  fi
+  sleep 5
+done
+
+echo "mark-good: roomnoded unhealthy on trial boot of slot $slot, rolling back" >&2
+rauc status mark-bad booted || true
+systemctl reboot

@@ -1,0 +1,127 @@
+#!/bin/sh
+# RAUC custom bootloader backend for Raspberry Pi 4/5 using the firmware's
+# tryboot A/B support (autoboot.txt with tryboot_a_b=1).
+#
+# autoboot.txt (on p1, mounted at /boot/autoboot):
+#   [all]       boot_partition=<committed slot>   normal boots
+#   [tryboot]   boot_partition=<candidate slot>   only on `reboot "0 tryboot"`
+# Slot A = boot partition 2, slot B = boot partition 3.
+#
+# Update flow:
+#   rauc install        -> set-primary B: [tryboot]=3 and arm a one-shot
+#                          tryboot via /run/systemd/reboot-param
+#   reboot              -> firmware boots B once (tryboot flag)
+#   mark-good on B      -> set-state B good: commit [all]=3
+#   B hangs / reboots   -> tryboot flag is gone, firmware boots [all]=A again
+#
+# RAUC interface: get-primary | set-primary SLOT | get-state SLOT |
+#                 set-state SLOT good|bad | get-current
+set -eu
+
+AUTOBOOT_DIR=${AUTOBOOT_DIR:-/boot/autoboot}
+AUTOBOOT=$AUTOBOOT_DIR/autoboot.txt
+STATE_DIR=${STATE_DIR:-/var/lib/roomnode-os/rauc}
+REBOOT_PARAM=${REBOOT_PARAM:-/run/systemd/reboot-param}
+TRYBOOT_DT=${TRYBOOT_DT:-/proc/device-tree/chosen/bootloader/tryboot}
+CMDLINE=${CMDLINE:-/proc/cmdline}
+# Tests set this to skip the mountpoint check (image/scripts/test-tryboot-backend.sh).
+REQUIRE_MOUNT=${REQUIRE_MOUNT:-1}
+
+die() { echo "rauc-tryboot-backend: $*" >&2; exit 1; }
+
+part_of() {
+  case "$1" in A) echo 2 ;; B) echo 3 ;; *) die "unknown slot '$1'" ;; esac
+}
+slot_of() {
+  case "$1" in 2) echo A ;; 3) echo B ;; *) die "unknown boot partition '$1'" ;; esac
+}
+other() { if [ "$1" = A ]; then echo B; else echo A; fi; }
+
+# boot_partition value from section [all] or [tryboot] of autoboot.txt.
+read_section() {
+  awk -v want="[$1]" '
+    /^\[/ { sect = $0; next }
+    sect == want && /^boot_partition=/ { sub(/^boot_partition=/, ""); print; exit }
+  ' "$AUTOBOOT"
+}
+
+write_autoboot() { # $1 = committed partition, $2 = tryboot partition
+  [ "$REQUIRE_MOUNT" = 0 ] || mountpoint -q "$AUTOBOOT_DIR" || die "$AUTOBOOT_DIR is not mounted"
+  tmp="$AUTOBOOT_DIR/autoboot.tmp"
+  printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n[tryboot]\nboot_partition=%s\n' "$1" "$2" >"$tmp"
+  sync "$tmp"
+  mv -f "$tmp" "$AUTOBOOT"
+  sync "$AUTOBOOT_DIR"
+}
+
+current() {
+  for arg in $(cat "$CMDLINE"); do
+    case "$arg" in rauc.slot=*) echo "${arg#rauc.slot=}"; return ;; esac
+  done
+  die "rauc.slot= missing from kernel command line"
+}
+
+in_tryboot() {
+  [ -r "$TRYBOOT_DT" ] && [ "$(od -An -tx1 "$TRYBOOT_DT" | tr -d ' \n')" = "00000001" ]
+}
+
+tryboot_armed() { [ -f "$REBOOT_PARAM" ] && grep -q tryboot "$REBOOT_PARAM"; }
+
+get_state() {
+  f="$STATE_DIR/slot-$1"
+  if [ -f "$f" ]; then cat "$f"; else echo good; fi
+}
+
+set_state() {
+  mkdir -p "$STATE_DIR"
+  echo "$2" >"$STATE_DIR/slot-$1.tmp"
+  mv -f "$STATE_DIR/slot-$1.tmp" "$STATE_DIR/slot-$1"
+}
+
+cmd=${1:-}
+case "$cmd" in
+  get-current)
+    current
+    ;;
+  get-primary)
+    if tryboot_armed; then slot_of "$(read_section tryboot)"
+    else slot_of "$(read_section all)"; fi
+    ;;
+  set-primary)
+    slot=${2:?slot}
+    p=$(part_of "$slot")
+    # RAUC marks the target bad while writing it; becoming primary clears that
+    # (same as the grub backend setting <slot>_OK=1).
+    set_state "$slot" good
+    if [ "$slot" = "$(current)" ]; then
+      # Primary is the running slot: commit it, cancel any pending tryboot.
+      write_autoboot "$p" "$(part_of "$(other "$slot")")"
+      rm -f "$REBOOT_PARAM"
+    else
+      # Candidate: keep the committed slot, boot the candidate once.
+      write_autoboot "$(read_section all)" "$p"
+      mkdir -p "$(dirname "$REBOOT_PARAM")"
+      echo "0 tryboot" >"$REBOOT_PARAM"
+    fi
+    ;;
+  get-state)
+    get_state "${2:?slot}"
+    ;;
+  set-state)
+    slot=${2:?slot}
+    state=${3:?state}
+    case "$state" in good|bad) ;; *) die "bad state '$state'" ;; esac
+    part_of "$slot" >/dev/null
+    set_state "$slot" "$state"
+    if [ "$state" = good ] && [ "$slot" = "$(current)" ] && in_tryboot; then
+      # Trial boot succeeded: make it the committed slot.
+      write_autoboot "$(part_of "$slot")" "$(part_of "$(other "$slot")")"
+    fi
+    if [ "$state" = bad ] && tryboot_armed && [ "$(read_section tryboot)" = "$(part_of "$slot")" ]; then
+      rm -f "$REBOOT_PARAM"
+    fi
+    ;;
+  *)
+    die "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current"
+    ;;
+esac

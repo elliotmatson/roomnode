@@ -1,0 +1,18 @@
+#!/bin/sh
+# One-time device provisioning on the data partition, guarded by
+# /var/lib/roomnode-os/provisioned (ConditionPathExists in the unit).
+# Directories come from tmpfiles.d/roomnode-image.conf; hostname and SSH
+# host keys have their own units. This re-applies tmpfiles (in case the unit
+# ordering raced) and records provenance for support.
+set -eu
+
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/roomnode-image.conf
+
+# shellcheck disable=SC1091
+. /usr/lib/os-release
+{
+  echo "provisioned=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "image_version=${IMAGE_VERSION:-unknown}"
+  echo "slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)"
+} >/var/lib/roomnode-os/provisioned.tmp
+mv -f /var/lib/roomnode-os/provisioned.tmp /var/lib/roomnode-os/provisioned

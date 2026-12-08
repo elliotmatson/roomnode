@@ -1,0 +1,123 @@
+#!/bin/bash
+# Runs inside the image (mkosi PostInstallationScripts, .chroot suffix) after
+# all packages and extra trees are installed, before the disk is assembled.
+#
+#  - mount points, users, service presets
+#  - strip per-machine state that must never be baked into an image
+#  - regenerate the initramfs with the roomnode overlay hook
+#  - stage boot files for mkosi.repart to copy into ESP / Pi boot partitions:
+#      x86-64: /usr/lib/roomnode/esp/   (GRUB + grub.cfg + grubenv)
+#      arm64:  /usr/lib/roomnode/boot/  (Pi firmware, kernel, DTBs, config)
+#    The root partition definitions exclude these staging dirs.
+set -euo pipefail
+
+log() { echo "roomnode-postinst: $*" >&2; }
+
+# --- mount points on the read-only root ----------------------------------
+mkdir -p /data /boot/efi /boot/autoboot /boot/firmware
+# Home directories must be writable: /home -> /var/home (data partition).
+if [ ! -L /home ]; then
+  rmdir /home 2>/dev/null || { log "/home is not empty"; ls -la /home; exit 1; }
+  ln -s var/home /home
+fi
+mkdir -p /var/home
+
+# --- users (fixed IDs, see /usr/lib/sysusers.d/roomnode.conf) ------------
+systemd-sysusers
+
+# --- per-device state must not ship in the image --------------------------
+rm -f /etc/ssh/ssh_host_*
+: >/etc/machine-id            # replaced at boot by the initramfs overlay
+rm -f /var/lib/dbus/machine-id
+ln -sf /etc/machine-id /var/lib/dbus/machine-id
+rm -rf /var/log/journal/* /var/cache/apt/archives/*.deb
+
+# --- services ---------------------------------------------------------------
+for u in roomnode-hostname.service roomnode-growfs.service \
+  roomnode-firstboot.service roomnode-ssh-keys.service \
+  roomnode-mark-good.service ssh.service avahi-daemon.service \
+  NetworkManager.service systemd-timesyncd.service rauc.service; do
+  case "$u" in
+    roomnode-*) systemctl preset "$u" ;;   # ours must exist
+    *) systemctl preset "$u" || log "warning: cannot preset $u" ;;
+  esac
+done
+# systemd-repart.service is static upstream; pull it in explicitly.
+mkdir -p /usr/lib/systemd/system/sysinit.target.wants
+ln -sf ../systemd-repart.service /usr/lib/systemd/system/sysinit.target.wants/systemd-repart.service
+# Add-ons default off; internal/addons enables them per device.
+unit_exists() { [ -e "/usr/lib/systemd/system/$1" ] || [ -e "/lib/systemd/system/$1" ]; }
+for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service; do
+  if unit_exists "$u"; then systemctl disable "$u" || true; fi
+done
+# Display stack from deploy/display (see image/deploy-map.txt): greetd owns
+# tty1 and autologins the roomnode user into sway; roomnoded drives it.
+if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
+if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
+  systemctl enable greetd.service
+  systemctl disable getty@tty1.service || true
+  # greetd provides display-manager.service; the banner stays on tty2+.
+fi
+
+# --- kernel + initramfs -----------------------------------------------------
+mapfile -t kvers < <(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)
+[ "${#kvers[@]}" -gt 0 ] || { log "no kernel installed"; exit 1; }
+for kv in "${kvers[@]}"; do
+  update-initramfs -c -k "$kv" 2>/dev/null || update-initramfs -u -k "$kv"
+done
+
+case "$(dpkg --print-architecture)" in
+amd64)
+  kv=${kvers[-1]}
+  # Stable names that grub.cfg loads from the active rootfs slot.
+  cp "/boot/vmlinuz-$kv" /boot/vmlinuz
+  cp "/boot/initrd.img-$kv" /boot/initrd.img
+
+  esp=/usr/lib/roomnode/esp/EFI/BOOT
+  mkdir -p "$esp"
+  # Removable-media path: boots without an NVRAM entry after dd/flash.
+  # erofs.mod needs GRUB >= 2.12 (trixie ships 2.12).
+  grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$esp/BOOTX64.EFI" \
+    part_gpt fat erofs ext2 normal linux configfile loadenv test echo \
+    regexp search search_fs_uuid search_label efi_gop all_video gzio \
+    cat sleep reboot halt
+  cp /usr/lib/roomnode/grub.cfg "$esp/grub.cfg"
+  grub-editenv "$esp/grubenv" create
+  grub-editenv "$esp/grubenv" set ORDER="A B" A_OK=1 A_TRY=0 B_OK=0 B_TRY=0
+  log "staged ESP for kernel $kv"
+  ;;
+arm64)
+  boot=/usr/lib/roomnode/boot
+  rm -rf "$boot"; mkdir -p "$boot/overlays"
+
+  # GPU firmware (Pi 4 needs start4/fixup4; Pi 5 boots from EEPROM).
+  fw=/usr/lib/raspi-firmware
+  [ -d "$fw" ] || { log "raspi-firmware not installed"; exit 1; }
+  cp "$fw"/*.elf "$fw"/*.dat "$boot"/ 2>/dev/null || true
+  [ -f "$fw/bootcode.bin" ] && cp "$fw/bootcode.bin" "$boot"/
+
+  staged=0
+  for kv in "${kvers[@]}"; do
+    case "$kv" in
+      *-rpi-v8)   kimg=kernel8.img;     iimg=initramfs8 ;;
+      *-rpi-2712) kimg=kernel_2712.img; iimg=initramfs_2712 ;;
+      *) log "skipping non-Pi kernel $kv"; continue ;;
+    esac
+    cp "/boot/vmlinuz-$kv" "$boot/$kimg"
+    cp "/boot/initrd.img-$kv" "$boot/$iimg"
+    # DTBs and overlays ship with the Raspberry Pi kernel package.
+    dtbdir=$(find /usr/lib -maxdepth 3 -type d -path "*$kv*/broadcom" | head -n1)
+    [ -n "$dtbdir" ] || { log "no DTBs for $kv"; exit 1; }
+    cp "$dtbdir"/bcm271*-rpi-*.dtb "$boot"/
+    cp -r "$(dirname "$dtbdir")/overlays/." "$boot/overlays/"
+    staged=$((staged + 1))
+    log "staged Pi boot files for kernel $kv ($kimg)"
+  done
+  [ "$staged" -gt 0 ] || { log "no Raspberry Pi kernel found"; exit 1; }
+
+  cp /usr/lib/roomnode/config.txt "$boot/config.txt"
+  # Slot A cmdline; the RAUC bundle hook rewrites this for slot B.
+  echo "console=tty1 root=/dev/disk/by-partlabel/roomnode-root-a rootfstype=erofs ro rootwait rauc.slot=A systemd.gpt_auto=0 quiet loglevel=3" \
+    >"$boot/cmdline.txt"
+  ;;
+esac

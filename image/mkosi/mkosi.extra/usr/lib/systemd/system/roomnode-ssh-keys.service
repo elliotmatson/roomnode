@@ -1,0 +1,13 @@
+[Unit]
+Description=Generate per-device SSH host keys
+Before=ssh.service
+ConditionPathExists=!/var/lib/roomnode-os/ssh/ssh_host_ed25519_key
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/install -d -m 0755 /var/lib/roomnode-os/ssh /var/lib/roomnode-os/ssh/authorized_keys
+ExecStart=/usr/bin/ssh-keygen -q -t ed25519 -N "" -C "" -f /var/lib/roomnode-os/ssh/ssh_host_ed25519_key
+ExecStart=/usr/bin/ssh-keygen -q -t ecdsa -b 256 -N "" -C "" -f /var/lib/roomnode-os/ssh/ssh_host_ecdsa_key
+
+[Install]
+WantedBy=ssh.service

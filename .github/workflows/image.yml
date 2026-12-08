@@ -1,0 +1,158 @@
+name: image
+
+# Builds flashable disk images and signed RAUC bundles for every target.
+# Tags (v*) also publish a GitHub release.
+#
+# Secrets (repository or "release" environment):
+#   RAUC_SIGNING_CERT  PEM certificate used to sign bundles
+#   RAUC_SIGNING_KEY   PEM private key for RAUC_SIGNING_CERT
+#   RAUC_KEYRING       PEM CA certificate(s) baked into images as the trusted
+#                      keyring (public, but kept next to the key it matches)
+# Without them (forks, pull requests) the job generates throwaway dev keys,
+# and the artifacts are named "-devkeys" so nobody flashes them in a room.
+# Tag builds refuse to run without real keys.
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "image/**"
+      - ".github/workflows/image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: nuc
+            runner: ubuntu-24.04
+            qemu: false
+          # Native arm64 runners. If unavailable, switch runner to
+          # ubuntu-24.04 and set qemu: true (slow: every maintainer script
+          # runs under qemu-user via binfmt).
+          - target: pi4
+            runner: ubuntu-24.04-arm
+            qemu: false
+          - target: pi5
+            runner: ubuntu-24.04-arm
+            qemu: false
+    env:
+      HAVE_KEYS: ${{ secrets.RAUC_SIGNING_KEY != '' && secrets.RAUC_SIGNING_CERT != '' && secrets.RAUC_KEYRING != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe -> image version
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: qemu binfmt (cross-arch builds only)
+        if: matrix.qemu
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - uses: systemd/mkosi@v25.3
+
+      - name: host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rauc xz-utils gnupg
+          # mkosi builds in unprivileged user namespaces, which Ubuntu
+          # 24.04 restricts via AppArmor by default.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: signing keys
+        env:
+          RAUC_SIGNING_CERT: ${{ secrets.RAUC_SIGNING_CERT }}
+          RAUC_SIGNING_KEY: ${{ secrets.RAUC_SIGNING_KEY }}
+          RAUC_KEYRING: ${{ secrets.RAUC_KEYRING }}
+        run: |
+          keys="$RUNNER_TEMP/rauc-keys"
+          mkdir -p "$keys" && chmod 700 "$keys"
+          if [ "$HAVE_KEYS" = "true" ]; then
+            printf '%s\n' "$RAUC_SIGNING_CERT" >"$keys/signing.cert.pem"
+            printf '%s\n' "$RAUC_SIGNING_KEY" >"$keys/signing.key.pem"
+            printf '%s\n' "$RAUC_KEYRING" >"$keys/keyring.pem"
+            echo "SUFFIX=" >>"$GITHUB_ENV"
+          else
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::release tags need RAUC_SIGNING_* and RAUC_KEYRING secrets"
+              exit 1
+            fi
+            echo "::warning::no signing secrets: using throwaway dev keys"
+            image/rauc/gen-dev-keys.sh
+            cp image/rauc/keys/dev/signing.cert.pem "$keys/signing.cert.pem"
+            cp image/rauc/keys/dev/signing.key.pem "$keys/signing.key.pem"
+            cp image/rauc/keys/dev/ca.cert.pem "$keys/keyring.pem"
+            echo "SUFFIX=-devkeys" >>"$GITHUB_ENV"
+          fi
+          chmod 600 "$keys"/*.pem
+          {
+            echo "RAUC_CERT=$keys/signing.cert.pem"
+            echo "RAUC_KEY=$keys/signing.key.pem"
+            echo "RAUC_KEYRING=$keys/keyring.pem"
+          } >>"$GITHUB_ENV"
+
+      - name: version
+        run: |
+          v="$(git describe --tags --always --dirty)"
+          echo "VERSION=${v#v}" >>"$GITHUB_ENV"
+
+      - name: build disk image (mkosi)
+        run: image/build.sh "${{ matrix.target }}"
+
+      - name: build RAUC bundle
+        run: image/rauc/make-bundle.sh "${{ matrix.target }}"
+
+      - name: package
+        run: |
+          out=image/mkosi/mkosi.output
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
+          name="roomnode-${{ matrix.target }}-${VERSION}${SUFFIX}"
+          # Full disk image = the .raw that is not a split partition image.
+          disk="$(ls "$out"/roomnode-${{ matrix.target }}*.raw | grep -vE '\.(root|boot)\.raw$' | head -n1)"
+          xz -T0 -6 -c "$disk" >"$dist/$name.img.xz"
+          cp "$out/roomnode-${{ matrix.target }}-${VERSION}.raucb" "$dist/$name.raucb"
+          (cd "$dist" && sha256sum ./* >"$name.sha256")
+          ls -lh "$dist"
+          echo "DIST=$dist" >>"$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roomnode-${{ matrix.target }}
+          path: ${{ env.DIST }}/*
+          if-no-files-found: error
+          compression-level: 0 # already xz / squashfs
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
