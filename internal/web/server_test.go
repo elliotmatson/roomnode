@@ -159,8 +159,8 @@ func (e *env) postForm(path string, v url.Values) (*http.Response, string) {
 
 func (e *env) setupAndLogin() string {
 	e.t.Helper()
-	resp, _ := e.postForm("/setup", url.Values{"password": {"supersecret"}, "confirm": {"supersecret"}})
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+	resp, _ := e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"supersecret"}, "confirm": {"supersecret"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/display/sources?msg=setup" {
 		e.t.Fatalf("setup: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	_, body := e.do("GET", "/api/session", nil, nil)
@@ -192,11 +192,11 @@ func TestFirstRunSetupFlow(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "Choose an admin password") {
 		t.Fatalf("setup page: %d", resp.StatusCode)
 	}
-	resp, body = e.postForm("/setup", url.Values{"password": {"supersecret"}, "confirm": {"different1"}})
+	resp, body = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"supersecret"}, "confirm": {"different1"}})
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "do not match") {
 		t.Fatalf("mismatch: %d", resp.StatusCode)
 	}
-	resp, _ = e.postForm("/setup", url.Values{"password": {"short"}, "confirm": {"short"}})
+	resp, _ = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"short"}, "confirm": {"short"}})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("short password: %d", resp.StatusCode)
 	}
@@ -215,7 +215,7 @@ func TestFirstRunSetupFlow(t *testing.T) {
 		t.Fatal("hash leaked")
 	}
 	// Setup can't be repeated.
-	resp, _ = e.postForm("/setup", url.Values{"password": {"hijacked1"}, "confirm": {"hijacked1"}})
+	resp, _ = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"hijacked1"}, "confirm": {"hijacked1"}})
 	if resp.Header.Get("Location") != "/login" || !e.auth.CheckPassword("supersecret") {
 		t.Fatal("setup ran twice")
 	}
