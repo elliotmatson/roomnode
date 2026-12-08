@@ -1,0 +1,25 @@
+# When the NUC starts from a roomnode USB stick and has an internal disk,
+# offer to install roomnode on it (cmd/roomnode-installer) before the kiosk
+# takes the screen. Skipping, or nothing to install to, lets greetd start
+# the kiosk from the stick as usual.
+[Unit]
+Description=Offer to install roomnode from the USB stick
+After=systemd-udevd.service local-fs.target roomnode-firstboot.service
+Before=greetd.service display-manager.service getty@tty1.service
+Conflicts=getty@tty1.service
+ConditionKernelCommandLine=!roomnode.noinstall
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/roomnode-installer --check
+ExecStart=/usr/bin/roomnode-installer
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

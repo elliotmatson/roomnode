@@ -22,13 +22,36 @@ case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
 # shellcheck disable=SC2154
 rootmnt=${rootmnt}
 
-DATA_DEV=/dev/disk/by-partlabel/roomnode-data
 DATA=${rootmnt}/data
 VOLATILE=/run/roomnode-volatile
 
+# The data partition on the same disk as the root slot, so a second roomnode
+# disk (e.g. the installer USB stick) is never used by mistake. Falls back
+# to the partition label.
+data_dev() {
+  rdev=$(resolve_device "${ROOT:-}" 2>/dev/null) || rdev=
+  if [ -n "$rdev" ] && [ -b "$rdev" ]; then
+    rname=$(basename "$(readlink -f "$rdev")")
+    disk=$(basename "$(readlink -f "/sys/class/block/$rname/..")")
+    for p in /sys/class/block/"$disk"/"$disk"*; do
+      [ -f "$p/uevent" ] || continue
+      if grep -qx 'PARTNAME=roomnode-data' "$p/uevent"; then
+        echo "/dev/${p##*/}"
+        return 0
+      fi
+    done
+  fi
+  echo /dev/disk/by-partlabel/roomnode-data
+}
+
 mount_data() {
   i=0
-  while [ ! -b "$DATA_DEV" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+  DATA_DEV=$(data_dev)
+  while [ ! -b "$DATA_DEV" ] && [ "$i" -lt 50 ]; do
+    sleep 0.2
+    i=$((i + 1))
+    DATA_DEV=$(data_dev)
+  done
   [ -b "$DATA_DEV" ] || return 1
   fsck.ext4 -p "$DATA_DEV" >/dev/null 2>&1 || true
   mount -t ext4 -o noatime "$DATA_DEV" "$DATA"

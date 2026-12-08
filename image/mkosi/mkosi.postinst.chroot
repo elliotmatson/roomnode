@@ -57,6 +57,8 @@ if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
 # (StateDirectory, persistent via the /var overlay), socket in
 # /run/roomnode-helper (separate from /run/roomnode).
 if unit_exists roomnode-helper.service; then systemctl enable roomnode-helper.service; fi
+# NUC only: install from a USB stick to the internal disk.
+if unit_exists roomnode-installer.service; then systemctl enable roomnode-installer.service; fi
 if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
   systemctl enable greetd.service
   systemctl disable getty@tty1.service || true
@@ -84,7 +86,7 @@ amd64)
   grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$esp/BOOTX64.EFI" \
     part_gpt fat squash4 xzio lzopio ext2 normal linux configfile loadenv test echo \
     regexp search search_fs_uuid search_label efi_gop all_video gzio \
-    cat sleep reboot halt
+    cat sleep reboot halt probe
   cp /usr/lib/roomnode/grub.cfg "$esp/grub.cfg"
   grub-editenv "$esp/grubenv" create
   grub-editenv "$esp/grubenv" set ORDER="A B" A_OK=1 A_TRY=0 B_OK=0 B_TRY=0

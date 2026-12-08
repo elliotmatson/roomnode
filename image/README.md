@@ -69,18 +69,36 @@ other components' files per `deploy-map.txt` and any `deploy/*/rootfs/` trees,
 then runs `mkosi --profile <target>`. `VERSION` (default `git describe`)
 becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
 
-## Flashing
+## Installing
 
-The output `.raw` (CI: `.img.xz`) is a complete GPT disk image.
+- **NUC:** write the image to a USB stick (8 GB or more), for example with
+  balenaEtcher or Raspberry Pi Imager ("Use custom"), or
+  `xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
+  In the NUC's firmware setup (F2) turn off Secure Boot (GRUB is not
+  signed), then start from the stick (F10 boot menu). Plug in a keyboard.
 
-- **NUC:** write to the internal SSD from a live USB
-  (`xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/nvme0n1 bs=4M conv=fsync`),
-  or write it to a USB stick and boot it. Disable Secure Boot (GRUB is not
-  signed). No NVRAM boot entry is needed: GRUB sits on the removable-media path.
+  Before the kiosk starts, the **installer** (`cmd/roomnode-installer`,
+  `roomnode-installer.service`) lists the NUC's internal disks. Type a
+  disk's number, then `ERASE`, and it:
+  1. gives the disk the stick's partition layout (fresh partition UUIDs,
+     data partition filling the disk);
+  2. copies the boot partition and the running system slot, verifying both
+     by reading them back, resets the boot state to slot A and clears slot B;
+  3. creates an empty data partition (the device starts fresh: new
+     machine-id, first-run setup);
+  4. adds a "roomnode" UEFI boot entry first in the boot order;
+  5. waits for the stick to be pulled out, then restarts from the disk.
+
+  Pressing Enter without a number runs roomnode from the stick instead; so
+  does booting with `roomnode.noinstall` on the kernel command line. The
+  installer is only offered when the system started from a USB or removable
+  disk and an internal disk of 8 GB or more exists. A 4K-sector target disk
+  is refused for now.
 - **Pi 4 / Pi 5:** flash the `.img.xz` with Raspberry Pi Imager ("Use custom")
-  or `dd` to an SD card / NVMe. The EEPROM must be recent enough for GPT boot
-  and `tryboot_a_b` (Pi 4: 2023 or later; update with `rpi-eeprom-update` from
-  Raspberry Pi OS first if unsure). Pi 5 ships with a new-enough EEPROM.
+  or `dd` to an SD card / NVMe. There is no installer: the card is the
+  system. The EEPROM must be recent enough for GPT boot and `tryboot_a_b`
+  (Pi 4: 2023 or later; update with `rpi-eeprom-update` from Raspberry Pi OS
+  first if unsure). Pi 5 ships with a new-enough EEPROM.
 
 On first boot the data partition grows to fill the disk, the device names
 itself `roomnode-xxxxxx` (last 6 hex digits of the wired MAC), generates SSH
@@ -99,8 +117,11 @@ any serial console. The idle screen can read the name from
 ## Partition layout
 
 All GPT. Partition *labels* are the stable interface: the kernel command line,
-fstab and RAUC all use `/dev/disk/by-partlabel/...`. (Don't boot a roomnode
-with a second roomnode disk attached: labels would collide.)
+fstab and RAUC use `/dev/disk/by-partlabel/...`. On the NUC, GRUB passes the
+booted slot's `PARTUUID=` instead, and the initramfs picks the data partition
+on the same disk as the root slot, so a second roomnode disk (such as the
+installer stick) doesn't confuse booting. The ESP mount and RAUC still go by
+label: don't install updates while two roomnode disks are attached.
 
 **nuc**
 
@@ -358,7 +379,7 @@ Ordered by how likely they are to bite on first boot:
    Unverified on hardware: `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`;
    GPT with Microsoft-basic-data FAT partitions; `autoboot.txt` on p1; tryboot.
 4. **GRUB:** reading kernel/initrd from the squashfs slot via `squash4`; the
-   `regexp` used to find the boot disk; `save_env` on the FAT ESP.
+   `regexp` used to find the boot disk; `save_env` on the FAT ESP; `probe --part-uuid` giving the slot's PARTUUID.
 5. **initramfs-tools:** `root=/dev/disk/by-partlabel/...` with
    `rootfstype=erofs` (Pi) / `squashfs` (NUC), the local-bottom overlay script (busybox `mount` with
    overlay options, `mountpoint`), and systemd accepting the pre-mounted
@@ -369,6 +390,11 @@ Ordered by how likely they are to bite on first boot:
 7. **RAUC:** hook env (`RAUC_SLOT_NAME`, `RAUC_SLOT_MOUNT_POINT` for a vfat
    slot on `slot-post-install`); `type=raw` slots for EROFS/squashfs images; custom
    backend semantics around `set-state bad` during install.
+9. **USB installer:** the whole flow on hardware (tested only with a
+   simulated disk in `internal/installer`): the unit taking tty1 before
+   greetd, sfdisk recreating the layout, `efibootmgr` on NUC firmware, the
+   locked-in-memory restart after the stick is pulled, and the initramfs
+   finding the data partition on the root's disk.
 8. **Display integration:** greetd/sway/roomnoded and `roomnode-helper` units
    come from `deploy/display` via `deploy-map.txt` and are enabled in the
    image. Nothing has run on an image-built system yet.

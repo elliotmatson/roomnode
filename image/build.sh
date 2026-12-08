@@ -41,6 +41,14 @@ echo "==> roomnode-helper linux/$goarch"
 (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
   -ldflags "-s -w" -o "$stage/usr/bin/roomnode-helper" ./cmd/roomnode-helper)
 
+# NUC only: installs from a USB stick onto the internal disk
+# (roomnode-installer.service in mkosi.conf.d/10-nuc). Pis are flashed directly.
+if [ "$target" = nuc ]; then
+  echo "==> roomnode-installer linux/$goarch"
+  (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+    -ldflags "-s -w -X main.version=$VERSION" -o "$stage/usr/bin/roomnode-installer" ./cmd/roomnode-installer)
+fi
+
 keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
 if [ ! -s "$keyring" ]; then
   echo "error: no RAUC keyring at $keyring" >&2
