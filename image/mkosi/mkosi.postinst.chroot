@@ -53,6 +53,10 @@ done
 # Display stack from deploy/display (see image/deploy-map.txt): greetd owns
 # tty1 and autologins the roomnode user into sway; roomnoded drives it.
 if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
+# Root helper for add-on changes. State in /var/lib/roomnode-addons
+# (StateDirectory, persistent via the /var overlay), socket in
+# /run/roomnode-helper (separate from /run/roomnode).
+if unit_exists roomnode-helper.service; then systemctl enable roomnode-helper.service; fi
 if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
   systemctl enable greetd.service
   systemctl disable getty@tty1.service || true
@@ -105,8 +109,13 @@ arm64)
     esac
     cp "/boot/vmlinuz-$kv" "$boot/$kimg"
     cp "/boot/initrd.img-$kv" "$boot/$iimg"
-    # DTBs and overlays ship with the Raspberry Pi kernel package.
-    dtbdir=$(find /usr/lib -maxdepth 3 -type d -path "*$kv*/broadcom" | head -n1)
+    # DTBs and overlays ship with the Raspberry Pi kernel package: under
+    # /usr/lib/modules/<kv>/dtb/ from 6.18, /usr/lib/linux-image-<kv>/
+    # before that.
+    dtbdir=
+    for d in "/usr/lib/modules/$kv/dtb/broadcom" "/usr/lib/linux-image-$kv/broadcom"; do
+      [ -d "$d" ] && { dtbdir=$d; break; }
+    done
     [ -n "$dtbdir" ] || { log "no DTBs for $kv"; exit 1; }
     cp "$dtbdir"/bcm271*-rpi-*.dtb "$boot"/
     cp -r "$(dirname "$dtbdir")/overlays/." "$boot/overlays/"
