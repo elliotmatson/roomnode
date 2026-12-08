@@ -136,12 +136,13 @@ fi
 
 # Guard against the ways the NUC root partition has gone wrong before: no
 # kernel where grub.cfg loads it, no mount point for the EFI partition (repart
-# leaves /boot out), and file ownership flattened to root.
+# leaves /boot out), no PAM config for greetd's kiosk login, and file
+# ownership flattened to root.
 if [ "$target" = nuc ] && command -v unsquashfs >/dev/null 2>&1; then
   root=$(ls "$here/mkosi/mkosi.output/roomnode-$target"*.root.raw 2>/dev/null | head -n1)
   if [ -n "$root" ]; then
     listing=$(unsquashfs -lln "$root")
-    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data; do
+    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data etc/pam.d/login etc/pam.d/greetd; do
       grep -q " squashfs-root/$f\$" <<<"$listing" || { echo "error: $f missing from the root partition" >&2; exit 1; }
     done
     helper=$(grep " squashfs-root/usr/lib/dbus-1.0/dbus-daemon-launch-helper\$" <<<"$listing" || true)
