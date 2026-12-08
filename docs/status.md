@@ -32,8 +32,9 @@ is green.
   CI (image.yml run 48102567140), but none has been flashed or booted. GRUB
   squashfs boot, Pi tryboot, the initramfs overlays, RAUC install and rollback,
   data-partition growth and first boot are all unverified.
-- **Orchestrator:** the Docker image has not been built. It is tested in-process,
-  including end to end with the device client.
+- **Orchestrator:** tested in-process, including end to end with the device
+  client. CI builds its Docker image and checks `/healthz` in a container;
+  nothing has run against it from a real device yet.
 
 ## Known gaps and stubs
 
@@ -49,13 +50,14 @@ is green.
   and a non-roomnode user was refused at the socket. Still untested: usbipd
   isn't installed on the NUC, Tailscale/NUT/ser2net/Companion haven't been
   enabled through it, and SO_PEERCRED wasn't exercised by a wrong-uid
-  roomnode-group member. The helper logs a WARN for every read of a missing
-  file (noisy). Limits: Companion's container image and binary launcher run
+  roomnode-group member. Limits: Companion's container image and binary launcher run
   as root by design (the launcher must be root-owned), and a Satellite
   `config_path` other than `/home/satellite/satellite-config.json` is refused.
 - **NDI:** the viewer is an external command (`ndi_viewer_cmd`) and none ships
-  yet. The SDK download and license URLs in `internal/addons/ndi` are
-  unverified (TODO(verify)).
+  yet. The SDK download URL answers (HTTP 200, ~67 MB) but the archive's
+  layout is unchecked, because downloading it means accepting NDI's license.
+  NDI has no web page for the SDK license (it ships inside the SDK), so the
+  dashboard links to docs.ndi.video's SDK licensing page.
 - **OIDC** is hand-written on the standard library and supports RS256 ID tokens
   only. It needs a security review before production use.
 - **Orchestrator:** machine-to-machine auth to the device dashboard API is a
