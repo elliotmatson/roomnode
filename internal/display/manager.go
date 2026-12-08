@@ -34,14 +34,25 @@ type Sink interface {
 type PlayerFactory func(kind sources.Kind, s Settings) players.Player
 
 // Options configure a Manager. Zero values are filled with defaults.
+// NDIViewerFile holds the NDI viewer command line when Options doesn't. It
+// is in /etc (root-owned, from the image), not in network-settable config.
+const NDIViewerFile = "/etc/roomnode/ndi-viewer"
+
 type Options struct {
 	Compositor Compositor    // default: &Sway{RuntimeDir: RuntimeDir}
 	Players    PlayerFactory // default: m.DefaultPlayers
 	RuntimeDir string        // Wayland session dir, default $XDG_RUNTIME_DIR or /run/user/<uid>
 	StateDir   string        // browser profiles live here; default /var/lib/roomnode
 	PagesAddr  string        // local pages listener; default 127.0.0.1:6791
-	Log        *slog.Logger
-	Now        func() time.Time
+	// Programs run for the players. They are options, not settings, so the
+	// network-reachable dashboard can't choose what runs.
+	ChromiumPath string // default "chromium"
+	UxPlayPath   string // default "uxplay"
+	// NDIViewerCmd is the NDI viewer command line ({source} is replaced);
+	// default: the first line of /etc/roomnode/ndi-viewer, if it exists.
+	NDIViewerCmd string
+	Log          *slog.Logger
+	Now          func() time.Time
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -108,6 +119,17 @@ func New(opt Options) *Manager {
 	}
 	if opt.Compositor == nil {
 		opt.Compositor = &Sway{RuntimeDir: opt.RuntimeDir, Log: opt.Log}
+	}
+	if opt.ChromiumPath == "" {
+		opt.ChromiumPath = "chromium"
+	}
+	if opt.UxPlayPath == "" {
+		opt.UxPlayPath = "uxplay"
+	}
+	if opt.NDIViewerCmd == "" {
+		if b, err := os.ReadFile(NDIViewerFile); err == nil {
+			opt.NDIViewerCmd = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
+		}
 	}
 	m := &Manager{
 		opt:        opt,
@@ -740,7 +762,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 	}
 	chromium := func(name string) players.ChromiumConfig {
 		return players.ChromiumConfig{
-			Binary:     s.ChromiumPath,
+			Binary:     m.opt.ChromiumPath,
 			ProfileDir: filepath.Join(m.opt.StateDir, "chromium-"+name),
 			AppID:      "roomnode-" + name,
 		}
@@ -755,11 +777,11 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		if i := strings.IndexByte(res, '@'); i > 0 {
 			res = res[:i]
 		}
-		return players.NewUxPlay(players.UxPlayConfig{Binary: s.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
+		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:
-		return players.NewNDI(players.NDIConfig{Command: s.NDIViewerCmd}, common)
+		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd}, common)
 	}
 	return nil
 }

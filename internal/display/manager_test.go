@@ -350,6 +350,7 @@ func TestSetValidation(t *testing.T) {
 
 func TestPages(t *testing.T) {
 	dir := t.TempDir()
+	setMediaRoot(t, filepath.Dir(dir))
 	for _, f := range []string{"b.png", "a.jpg", "notes.txt", ".hidden.png"} {
 		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
 	}
