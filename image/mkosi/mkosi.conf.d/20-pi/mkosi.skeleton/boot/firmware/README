@@ -1,0 +1,4 @@
+Mount point only. Created before packages are installed because the
+Raspberry Pi kernel/firmware package hooks expect /boot/firmware to exist.
+roomnode mounts nothing here; boot files live on the boot-a/boot-b
+partitions (see image/README.md).
