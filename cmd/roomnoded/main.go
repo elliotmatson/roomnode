@@ -26,6 +26,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/fleet"
+	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 	"github.com/elliotmatson/roomnode/internal/web"
@@ -79,7 +80,42 @@ func main() {
 		Store:          fleetStore{cfg},
 		Version:        version,
 		CurrentSource:  func() string { return mgr.Status().Current },
-		Logger:         log,
+		Screen: func() fleetapi.Screen {
+			st := mgr.Status()
+			sc := fleetapi.Screen{Connected: st.Connected, Resolution: st.Resolution, FrameRate: st.FrameRate}
+			if dm != nil {
+				if ds, ok := dm.Status().(display.State); ok {
+					if p, ok := ds.Players["airplay"]; ok {
+						switch {
+						case p.Error != "":
+							sc.AirPlay = "error: " + p.Error
+						case p.Running && p.Connected:
+							sc.AirPlay = "mirroring"
+						case p.Running:
+							sc.AirPlay = "ready"
+						default:
+							sc.AirPlay = "off"
+						}
+					}
+				}
+			}
+			return sc
+		},
+		ListSources: func() []fleetapi.Source {
+			var out []fleetapi.Source
+			for _, s := range mgr.List() {
+				out = append(out, fleetapi.Source{Name: s.Name, Kind: string(s.Kind)})
+			}
+			return out
+		},
+		SelectSource: mgr.Select,
+		// Restart: shut down cleanly; systemd (Restart=always) starts us again.
+		Restart: func() error { stop(); return nil },
+		Reboot:  func() error { return exec.Command("systemctl", "reboot").Run() },
+		// Identify and Snapshot (screen preview) are not implemented on the
+		// device yet; the orchestrator greys those controls out.
+		Sections: cfg,
+		Logger:   log,
 	})
 
 	// Add-ons: adopt already-running units (e.g. an existing satellite.service)
