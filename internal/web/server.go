@@ -101,6 +101,10 @@ type Options struct {
 	RestartDisplay func() error
 	Reboot         func() error
 	RefreshSources func()
+	// AllowedHosts are extra host names the dashboard answers to (besides
+	// IP addresses, local names and this device's hostname); other Host
+	// headers are refused, which stops DNS rebinding.
+	AllowedHosts []string
 	Log            *slog.Logger
 }
 
@@ -175,7 +179,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /api/identify", s.apiIdentify)
 	mux.Handle("/", s.o.Auth.Require(prot))
 
-	return securityHeaders(http.MaxBytesHandler(mux, maxBody))
+	return s.checkHost(securityHeaders(http.MaxBytesHandler(mux, maxBody)))
 }
 
 func securityHeaders(h http.Handler) http.Handler {
