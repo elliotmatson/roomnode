@@ -1,0 +1,48 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · roomnode fleet</title>
+<link rel="stylesheet" href="/ui-static/roomnode.css">
+<link rel="stylesheet" href="/ui/static/orchestrator.css">
+<script src="/ui/static/orchestrator.js" defer></script>
+</head>
+<body class="rn{{if .Plain}} rn-plain{{end}}"{{if .Live}} data-live="{{.Live}}"{{end}}>
+{{- if not .Plain}}
+<aside class="rn-side">
+  <a class="rn-brand" href="/ui/"><b>roomnode</b><span>Fleet manager</span></a>
+  <nav class="rn-nav">
+    <h6>Rooms</h6>
+    <a href="/ui/" class="{{if eq .Nav "devices"}}active{{end}}">All rooms</a>
+    {{- range .Rooms}}
+    <a href="/ui/devices/{{.ID}}" class="{{if eq $.Nav (printf "device:%s" .ID)}}active{{end}}"><span class="rn-dot {{.Dot}}"></span>{{.Name}}</a>
+    {{- end}}
+    <h6>Settings</h6>
+    <a href="/ui/config" class="{{if eq .Nav "config"}}active{{end}}">Every room</a>
+    <a href="/ui/groups" class="{{if eq .Nav "groups"}}active{{end}}">Groups</a>
+    <h6>Manage</h6>
+    <a href="/ui/tokens" class="{{if eq .Nav "tokens"}}active{{end}}">Add a room</a>
+    <a href="/ui/content" class="{{if eq .Nav "content"}}active{{end}}">Content</a>
+    <a href="/ui/releases" class="{{if eq .Nav "releases"}}active{{end}}">Software updates</a>
+  </nav>
+  {{- if .User}}
+  <div class="rn-side-foot">
+    <div class="rn-who">Signed in as {{.User}}</div>
+    <form method="post" action="/ui/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="secondary small">Sign out</button>
+    </form>
+  </div>
+  {{- end}}
+</aside>
+{{- end}}
+<main class="rn-main">
+  {{- if .Notice}}<div class="rn-msg ok" role="status">{{.Notice}}</div>{{end}}
+  {{- if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
+  {{template "content" .}}
+</main>
+<div id="rn-toast" class="rn-msg rn-toast" role="status" hidden></div>
+</body>
+</html>
+{{end}}

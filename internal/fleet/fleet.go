@@ -96,8 +96,29 @@ type Options struct {
 	// Status callbacks; any may be nil.
 	CurrentSource func() string
 	Addons        func() map[string]string
-	IPs           func() []string // default: non-loopback interface addresses
-	Logger        *slog.Logger
+	IPs           func() []string        // default: non-loopback interface addresses
+	Screen        func() fleetapi.Screen // live on-screen detail (connected, resolution, AirPlay)
+	ListSources   func() []fleetapi.Source
+
+	// Remote control from the orchestrator (command channel). Any may be
+	// nil; the device then reports it can't do that and the orchestrator
+	// greys the button out.
+	SelectSource func(name string) error
+	Identify     func() error
+	// Restart restarts roomnoded and Reboot reboots the device. Both are
+	// called after the command has been acknowledged.
+	Restart func() error
+	Reboot  func() error
+	// Snapshot returns a small JPEG of the screen for the orchestrator's
+	// preview. It is only called while someone is looking, or on request.
+	Snapshot func(ctx context.Context) ([]byte, error)
+	// Sections is the device's config store: its sections' schemas are
+	// reported to the orchestrator for settings forms, and set_section
+	// commands go through Set (which validates and persists). *store.Store
+	// satisfies it.
+	Sections SectionStore
+
+	Logger *slog.Logger
 	// Interval is the default heartbeat interval (the server may override). Default 30s.
 	Interval time.Duration
 	// MaxBackoff caps error backoff. Default 5m.
@@ -123,6 +144,21 @@ type Client struct {
 	lastErr  string
 	lastOK   time.Time
 	wake     chan struct{}
+
+	// Command channel state (see commands.go).
+	features     map[string]bool // advertised by the orchestrator in the last heartbeat
+	schemaSent   string          // hash of the last schema report the server acknowledged
+	watchUntil   time.Time       // upload previews until then
+	previewEvery time.Duration
+	cmdWake      chan struct{}
+	previewWake  chan struct{}
+}
+
+// SectionStore is the subset of the device config store the command
+// channel uses.
+type SectionStore interface {
+	Sections() []config.Section
+	Set(name string, raw json.RawMessage) error
 }
 
 // New returns a Client. Call Run to start it.
@@ -145,7 +181,8 @@ func New(opts Options) *Client {
 	if opts.Model == "" {
 		opts.Model = probeModel()
 	}
-	c := &Client{opts: opts, log: opts.Logger.With("component", "fleet"), wake: make(chan struct{}, 1)}
+	c := &Client{opts: opts, log: opts.Logger.With("component", "fleet"), wake: make(chan struct{}, 1),
+		cmdWake: make(chan struct{}, 1), previewWake: make(chan struct{}, 1), previewEvery: 4 * time.Second}
 	c.cred, _ = c.loadCred()
 	return c
 }
@@ -251,6 +288,8 @@ func (c *Client) poke() {
 
 // Run blocks until ctx is done, talking to the orchestrator while enabled.
 func (c *Client) Run(ctx context.Context) {
+	go c.commandLoop(ctx)
+	go c.previewLoop(ctx)
 	backoff := time.Duration(0)
 	select { // settings applied before Run don't need an extra wake-up
 	case <-c.wake:
@@ -328,6 +367,12 @@ func (c *Client) Tick(ctx context.Context) (time.Duration, error) {
 	}
 	if err != nil {
 		return 0, err
+	}
+	c.setFeatures(resp.Features)
+	if c.hasFeature(fleetapi.FeatureSchema) {
+		if err := c.reportSchema(ctx, hc, cred, resp.SchemaHash); err != nil {
+			c.log.Warn("reporting settings schema failed", "err", err)
+		}
 	}
 	if resp.ConfigVersion != "" && resp.ConfigVersion != c.appliedVersion() {
 		if err := c.syncConfig(ctx, hc, cred); err != nil {
@@ -409,6 +454,14 @@ func (c *Client) status() fleetapi.Status {
 	if c.opts.Addons != nil {
 		st.Addons = c.opts.Addons()
 	}
+	if c.opts.Screen != nil {
+		sc := c.opts.Screen()
+		st.Screen = &sc
+	}
+	if c.opts.ListSources != nil {
+		st.Sources = c.opts.ListSources()
+	}
+	st.Capabilities = c.capabilities()
 	return st
 }
 
@@ -429,6 +482,7 @@ func (c *Client) enroll(ctx context.Context, hc *http.Client, s Settings) (*Cred
 	c.mu.Lock()
 	c.cred = cred
 	c.applied = ""
+	c.schemaSent = ""
 	c.mu.Unlock()
 	c.log.Info("enrolled with orchestrator", "device_id", cred.DeviceID)
 	return cred, nil
@@ -437,6 +491,8 @@ func (c *Client) enroll(ctx context.Context, hc *http.Client, s Settings) (*Cred
 func (c *Client) forget() {
 	c.mu.Lock()
 	c.cred = nil
+	c.features = nil
+	c.schemaSent = ""
 	c.mu.Unlock()
 	if c.opts.CredentialPath != "" {
 		os.Remove(c.opts.CredentialPath)
@@ -475,20 +531,24 @@ func (c *Client) saveCred(cr *Credential) error {
 }
 
 func (c *Client) call(ctx context.Context, hc *http.Client, cred *Credential, method, path string, body, out any) error {
-	var rd io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		rd = bytes.NewReader(b)
+	if body == nil {
+		return c.send(ctx, hc, cred, method, path, "", nil, out)
 	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return c.send(ctx, hc, cred, method, path, "application/json", bytes.NewReader(b), out)
+}
+
+// send makes one request; a non-nil out is decoded from a JSON response.
+func (c *Client) send(ctx context.Context, hc *http.Client, cred *Credential, method, path, ctype string, rd io.Reader, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, cred.URL+path, rd)
 	if err != nil {
 		return err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
 	}
 	if cred.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+cred.APIKey)

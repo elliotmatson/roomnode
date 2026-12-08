@@ -1,0 +1,22 @@
+{{define "content"}}
+<div class="rn-login">
+  <div class="rn-brand"><b>roomnode</b><span>Fleet manager</span></div>
+  <div class="rn-card narrow">
+    <h2>Sign in</h2>
+    {{- if .D.SSO}}
+    <p><a class="rn-btn rn-wide" href="/ui/auth/start?next={{.D.Next}}">Sign in with {{or .D.SSOName "single sign-on"}}</a></p>
+    {{- end}}
+    {{- if .D.Password}}
+    {{- if .D.SSO}}<p class="rn-muted rn-center">or use the admin password</p>{{end}}
+    <form method="post" action="/ui/login">
+      <input type="hidden" name="next" value="{{.D.Next}}">
+      <div class="rn-field">
+        <label for="password">Admin password</label>
+        <input type="password" id="password" name="password" autocomplete="current-password"{{if not .D.SSO}} autofocus{{end}} required>
+      </div>
+      <button type="submit" class="{{if .D.SSO}}secondary {{end}}rn-wide">Sign in</button>
+    </form>
+    {{- end}}
+  </div>
+</div>
+{{end}}

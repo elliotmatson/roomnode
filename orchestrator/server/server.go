@@ -4,11 +4,11 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,15 +17,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 )
 
 // Options configure a Server.
 type Options struct {
-	DBPath        string // SQLite file
-	ContentDir    string // uploaded content files
-	AdminPassword string // required; single admin account for v1
-	PollSeconds   int    // heartbeat interval suggested to devices (default 30)
+	DBPath     string // SQLite file
+	ContentDir string // uploaded content files
+	// AdminPassword is the local admin password: the only login without
+	// OIDC, and the break-glass login with it. Required unless OIDC is set.
+	AdminPassword string
+	// PublicURL is how admins reach the orchestrator, e.g.
+	// https://roomnode.example.ts.net. It sets the OIDC callback URL and,
+	// when https, marks cookies Secure even if TLS ends at a proxy.
+	PublicURL     string
+	OIDC          *OIDCConfig // optional single sign-on
+	PollSeconds   int         // heartbeat interval suggested to devices (default 30)
 	AdminTokenTTL time.Duration
 	Logger        *slog.Logger
 	Now           func() time.Time // for tests
@@ -33,16 +41,21 @@ type Options struct {
 
 // Server is the orchestrator.
 type Server struct {
-	db   *sql.DB
-	opts Options
-	log  *slog.Logger
-	now  func() time.Time
+	db      *sql.DB
+	opts    Options
+	log     *slog.Logger
+	now     func() time.Time
+	hub     *hub
+	oidc    *oidcProvider
+	limiter *auth.Limiter
+	pages   map[string]*template.Template
 }
 
 // New opens the database and returns a Server.
 func New(opts Options) (*Server, error) {
-	if opts.AdminPassword == "" {
-		return nil, errors.New("admin password is required")
+	opts.PublicURL = strings.TrimRight(opts.PublicURL, "/")
+	if opts.AdminPassword == "" && opts.OIDC == nil {
+		return nil, errors.New("set an admin password, single sign-on (OIDC), or both")
 	}
 	if opts.PollSeconds <= 0 {
 		opts.PollSeconds = 30
@@ -56,6 +69,22 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	s := &Server{opts: opts, log: opts.Logger, now: opts.Now, hub: newHub(), limiter: auth.NewLimiter(8, 10*time.Minute)}
+	if opts.OIDC != nil {
+		cfg := *opts.OIDC
+		if cfg.RedirectURL == "" && opts.PublicURL != "" {
+			cfg.RedirectURL = opts.PublicURL + "/ui/auth/callback"
+		}
+		var err error
+		if s.oidc, err = newOIDC(cfg, opts.Now); err != nil {
+			return nil, err
+		}
+	}
+	pages, err := parsePages()
+	if err != nil {
+		return nil, err
+	}
+	s.pages = pages
 	if err := os.MkdirAll(opts.ContentDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -63,7 +92,8 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{db: db, opts: opts, log: opts.Logger, now: opts.Now}, nil
+	s.db = db
+	return s, nil
 }
 
 // Close releases the database.
@@ -80,6 +110,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/device/config", s.device(s.deviceConfig))
 	mux.HandleFunc("POST /api/v1/device/config/applied", s.device(s.configApplied))
 	mux.HandleFunc("POST /api/v1/device/update/result", s.device(s.updateResult))
+	mux.HandleFunc("GET /api/v1/device/commands", s.device(s.deviceCommands))
+	mux.HandleFunc("POST /api/v1/device/commands/{id}/result", s.device(s.deviceCommandResult))
+	mux.HandleFunc("POST /api/v1/device/schema", s.device(s.deviceSchema))
+	mux.HandleFunc("PUT /api/v1/device/preview", s.device(s.devicePreview))
 	mux.HandleFunc("GET /content/{name}", s.contentGet)
 
 	// Admin API.
@@ -89,6 +123,11 @@ func (s *Server) Handler() http.Handler {
 	a("GET /api/v1/devices/{id}", s.getDeviceH)
 	a("PATCH /api/v1/devices/{id}", s.patchDevice)
 	a("DELETE /api/v1/devices/{id}", s.deleteDevice)
+	a("GET /api/v1/devices/{id}/schema", s.getSchemaH)
+	a("GET /api/v1/devices/{id}/preview", s.previewGet)
+	a("GET /api/v1/devices/{id}/commands", s.listCommandsH)
+	a("POST /api/v1/devices/{id}/commands", s.postCommandH)
+	a("GET /api/v1/devices/{id}/commands/{cid}", s.getCommandH)
 	a("GET /api/v1/enrollment-tokens", s.listTokens)
 	a("POST /api/v1/enrollment-tokens", s.createToken)
 	a("GET /api/v1/groups", s.listGroupsH)
@@ -175,60 +214,6 @@ func (s *Server) deviceFromKey(ctx context.Context, key string) (string, bool) {
 }
 
 func deviceID(r *http.Request) string { return r.Context().Value(deviceIDKey).(string) }
-
-func (s *Server) isAdmin(r *http.Request) bool {
-	tok := bearer(r)
-	if tok == "" {
-		if c, err := r.Cookie("roomnode_admin"); err == nil {
-			tok = c.Value
-		}
-	}
-	if tok == "" {
-		return false
-	}
-	var exp int64
-	err := s.db.QueryRowContext(r.Context(), `SELECT expires_at FROM admin_tokens WHERE hash=?`, hashSecret(tok)).Scan(&exp)
-	return err == nil && exp > s.now().Unix()
-}
-
-func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.isAdmin(r) {
-			httpErr(w, http.StatusUnauthorized, "admin login required")
-			return
-		}
-		h(w, r)
-	}
-}
-
-func (s *Server) checkPassword(pw string) bool {
-	return subtle.ConstantTimeCompare([]byte(pw), []byte(s.opts.AdminPassword)) == 1
-}
-
-// issueAdminToken creates a bearer token for the admin API.
-func (s *Server) issueAdminToken(ctx context.Context) (string, time.Time, error) {
-	tok := randomToken("rna_")
-	exp := s.now().Add(s.opts.AdminTokenTTL)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO admin_tokens(hash,created_at,expires_at) VALUES(?,?,?)`,
-		hashSecret(tok), s.now().Unix(), exp.Unix())
-	return tok, exp, err
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Password string `json:"password"`
-	}
-	if err := readJSON(r, &req); err != nil || !s.checkPassword(req.Password) {
-		httpErr(w, http.StatusUnauthorized, "bad password")
-		return
-	}
-	tok, exp, err := s.issueAdminToken(r.Context())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_at": exp})
-}
 
 // ---- enrollment ----
 
@@ -372,15 +357,19 @@ func (s *Server) loadDevice(ctx context.Context, id string) (fleetapi.Device, er
 	var d fleetapi.Device
 	var st, g, c string
 	var seen, enr int64
-	err := s.db.QueryRowContext(ctx, `SELECT id,status_json,groups_json,config_json,applied_version,config_error,last_seen,enrolled_at FROM devices WHERE id=?`, id).
-		Scan(&d.ID, &st, &g, &c, &d.AppliedConfigVersion, &d.ConfigError, &seen, &enr)
+	err := s.db.QueryRowContext(ctx, `SELECT id,label,status_json,groups_json,config_json,applied_version,config_error,last_seen,enrolled_at FROM devices WHERE id=?`, id).
+		Scan(&d.ID, &d.Label, &st, &g, &c, &d.AppliedConfigVersion, &d.ConfigError, &seen, &enr)
 	if err != nil {
 		return d, err
 	}
 	json.Unmarshal([]byte(st), &d.Status)
 	json.Unmarshal([]byte(g), &d.Groups)
+	if d.Groups == nil {
+		d.Groups = []string{}
+	}
 	d.Config = json.RawMessage(c)
 	d.LastSeen, d.EnrolledAt = time.Unix(seen, 0), time.Unix(enr, 0)
+	d.Live = s.hub.live(d.ID)
 	return d, nil
 }
 
@@ -441,6 +430,7 @@ func validObject(raw json.RawMessage) bool {
 
 func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Label  *string         `json:"label"`
 		Groups *[]string       `json:"groups"`
 		Config json.RawMessage `json:"config"`
 	}
@@ -453,10 +443,15 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusNotFound, "no such device")
 		return
 	}
+	if req.Label != nil {
+		if err := s.setDeviceLabel(r.Context(), id, *req.Label); err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	if req.Groups != nil {
-		g, _ := json.Marshal(*req.Groups)
-		if _, err := s.db.ExecContext(r.Context(), `UPDATE devices SET groups_json=? WHERE id=?`, string(g), id); err != nil {
-			s.internal(w, err)
+		if err := s.setDeviceGroups(r.Context(), id, *req.Groups); err != nil {
+			httpErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 	}
@@ -474,8 +469,56 @@ func (s *Server) patchDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
-	s.db.ExecContext(r.Context(), `DELETE FROM devices WHERE id=?`, r.PathValue("id"))
+	s.removeDevice(r.Context(), r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// removeDevice revokes a device's credential and forgets it.
+func (s *Server) removeDevice(ctx context.Context, id string) {
+	s.db.ExecContext(ctx, `DELETE FROM devices WHERE id=?`, id)
+	s.db.ExecContext(ctx, `DELETE FROM commands WHERE device_id=?`, id)
+	s.hub.forget(id)
+}
+
+func (s *Server) setDeviceLabel(ctx context.Context, id, label string) error {
+	label = strings.TrimSpace(label)
+	if len(label) > 100 {
+		return errors.New("name is too long (100 characters at most)")
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET label=? WHERE id=?`, label, id)
+	return err
+}
+
+func validGroupName(n string) bool {
+	if n == "" || len(n) > 64 {
+		return false
+	}
+	for _, r := range n {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' || r == ' ') {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Server) setDeviceGroups(ctx context.Context, id string, groups []string) error {
+	seen := map[string]bool{}
+	clean := []string{}
+	for _, g := range groups {
+		g = strings.TrimSpace(g)
+		if g == "" || seen[g] {
+			continue
+		}
+		if !validGroupName(g) {
+			return fmt.Errorf("group name %q: use letters, numbers, spaces, - _ or .", g)
+		}
+		seen[g] = true
+		clean = append(clean, g)
+	}
+	sort.Strings(clean)
+	b, _ := json.Marshal(clean)
+	_, err := s.db.ExecContext(ctx, `UPDATE devices SET groups_json=? WHERE id=?`, string(b), id)
+	return err
 }
 
 // ---- groups & config layering ----
@@ -528,12 +571,35 @@ func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.Name = r.PathValue("name")
-	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO groups(name,priority,config_json) VALUES(?,?,?)
-		ON CONFLICT(name) DO UPDATE SET priority=excluded.priority, config_json=excluded.config_json`, g.Name, g.Priority, string(g.Config)); err != nil {
-		s.internal(w, err)
+	if err := s.saveGroup(r.Context(), g); err != nil {
+		httpErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, g)
+}
+
+func (s *Server) saveGroup(ctx context.Context, g group) error {
+	if !validGroupName(g.Name) {
+		return fmt.Errorf("group name %q: use letters, numbers, spaces, - _ or . (64 at most)", g.Name)
+	}
+	if len(g.Config) == 0 {
+		g.Config = json.RawMessage("{}")
+	}
+	if !validObject(g.Config) {
+		return errors.New("config must be a JSON object")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO groups(name,priority,config_json) VALUES(?,?,?)
+		ON CONFLICT(name) DO UPDATE SET priority=excluded.priority, config_json=excluded.config_json`, g.Name, g.Priority, string(g.Config))
+	return err
+}
+
+func (s *Server) saveGlobal(ctx context.Context, raw json.RawMessage) error {
+	if !validObject(raw) {
+		return errors.New("config must be a JSON object")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('global_config',?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(raw))
+	return err
 }
 
 func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
@@ -636,7 +702,11 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, fleetapi.HeartbeatResponse{ConfigVersion: ver, Update: upd, PollSeconds: s.opts.PollSeconds})
+	writeJSON(w, http.StatusOK, fleetapi.HeartbeatResponse{
+		ConfigVersion: ver, Update: upd, PollSeconds: s.opts.PollSeconds,
+		Features:   []string{fleetapi.FeatureCommands, fleetapi.FeatureSchema},
+		SchemaHash: s.schemaHash(r.Context(), id),
+	})
 }
 
 func (s *Server) deviceConfig(w http.ResponseWriter, r *http.Request) {
