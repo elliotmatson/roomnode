@@ -390,12 +390,12 @@ Ordered by how likely they are to bite on first boot:
 7. **RAUC:** hook env (`RAUC_SLOT_NAME`, `RAUC_SLOT_MOUNT_POINT` for a vfat
    slot on `slot-post-install`); `type=raw` slots for EROFS/squashfs images; custom
    backend semantics around `set-state bad` during install.
-9. **USB installer:** the whole flow on hardware (tested only with a
-   simulated disk in `internal/installer`): the unit taking tty1 before
-   greetd, sfdisk recreating the layout, `efibootmgr` on NUC firmware, the
-   locked-in-memory restart after the stick is pulled, and the initramfs
-   finding the data partition on the root's disk.
 8. **Display integration:** greetd/sway/roomnoded and `roomnode-helper` units
    come from `deploy/display` via `deploy-map.txt` and are enabled in the
    image. Nothing has run on an image-built system yet.
 9. Secure Boot is not supported (unsigned GRUB).
+10. **USB installer:** the whole flow on hardware (tested only with a
+    simulated disk in `internal/installer`): the unit taking tty1 before
+    greetd, sfdisk recreating the layout, `efibootmgr` on NUC firmware, the
+    locked-in-memory restart after the stick is pulled, and the initramfs
+    finding the data partition on the root's disk.
