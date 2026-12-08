@@ -102,6 +102,7 @@
   <h2>Software update</h2>
   <dl class="rn-kv">
     <dt>Installed</dt><dd>roomnode {{if $cur}}{{$cur}}{{else}}(unknown){{end}}</dd>
+    {{if .CanUpdate}}<dt>Automatic updates</dt><dd>{{if .Auto}}On, around {{.AutoAt}} ({{.Channel}} channel){{else}}Off{{end}}</dd>{{end}}
     {{with .Latest}}<dt>Latest {{if .Prerelease}}beta{{else}}release{{end}}</dt><dd>{{.Version}}{{if $.Update.Newer}} <span class="rn-badge">New</span>{{end}}</dd>{{end}}
   </dl>
   <div class="rn-update-job rn-mt-s" data-update-job data-state="{{.Job.State}}" data-current="{{$cur}}"{{if not .Job.Busy}}{{if ne .Job.State "installed"}} hidden{{end}}{{end}}>

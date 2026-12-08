@@ -275,8 +275,8 @@ type page struct {
 	// Setup: offer a name and time zone.
 	SetupName bool
 	Zones     []string
-	Media  *mediaPage
-	Update *osupdate.Info
+	Media     *mediaPage
+	Update    *osupdate.Info
 	// NetPending: new network settings must be confirmed by this time.
 	NetPending string
 }
@@ -343,7 +343,7 @@ func (s *Server) specs() []pageSpec {
 	if _, ok := s.o.Store.Section("system"); ok {
 		dev.Blocks = []blockSpec{
 			{Section: "system", Group: "identity", Title: "Name and time zone"},
-			{Section: "updates", Title: "Update channel"},
+			{Section: "updates", Title: "Update settings"},
 			{Section: "system", Group: "network", Title: "Network settings",
 				Intro: "Most rooms use automatic (DHCP). If you set a fixed address, open the dashboard at the new address within 3 minutes and confirm it, or the old settings come back."},
 		}

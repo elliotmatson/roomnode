@@ -90,4 +90,3 @@ func mustSpec(s *Server, path string) pageSpec {
 	sp, _ := s.spec(path)
 	return sp
 }
-

@@ -173,3 +173,36 @@ func TestJobDownloadsAndInstalls(t *testing.T) {
 		t.Fatalf("failed status %+v", st)
 	}
 }
+
+func TestAutoUpdate(t *testing.T) {
+	srv := ghServer(t)
+	defer srv.Close()
+	inst := &fakeInst{st: Status{State: StateIdle}}
+	now := time.Date(2026, 12, 9, 2, 30, 0, 0, time.UTC) // 2:30
+	m := &Manager{Releases: &Releases{Repo: "o/r", API: srv.URL, Target: "roomnode-nuc"}, Current: "0.9.0",
+		Inst: inst, StateFile: filepath.Join(t.TempDir(), "tried.json"), Now: func() time.Time { return now }}
+	ctx := context.Background()
+	if v := m.autoCheck(ctx); v != "" {
+		t.Fatalf("updated outside the hour: %s", v)
+	}
+	now = now.Add(time.Hour) // 3:30
+	if v := m.autoCheck(ctx); v != "1.0.0" {
+		t.Fatalf("auto update at 3 AM: %q", v)
+	}
+	// Suppose it rolled back: same version isn't tried again tonight.
+	inst.mu.Lock()
+	inst.st = Status{State: StateIdle}
+	inst.mu.Unlock()
+	if v := m.autoCheck(ctx); v != "" {
+		t.Fatalf("retried %s", v)
+	}
+	// Off: nothing.
+	m.Set(json.RawMessage(`{"auto":false}`))
+	now = now.Add(8 * 24 * time.Hour)
+	if v := m.autoCheck(ctx); v != "" {
+		t.Fatalf("auto off but updated %s", v)
+	}
+	if err := m.Set(json.RawMessage(`{"auto_hour":24}`)); err == nil {
+		t.Fatal("hour 24 accepted")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -22,6 +23,28 @@ type Installer interface {
 // Settings is the "updates" config section.
 type Settings struct {
 	Channel string `json:"channel"` // stable or beta
+	// Auto installs the newest version on the channel by itself, during
+	// the hour AutoHour (0-23, the device's time zone). Default: on, 3 AM.
+	Auto     *bool `json:"auto"`
+	AutoHour *int  `json:"auto_hour"`
+}
+
+// DefaultAutoHour is when automatic updates run unless set otherwise.
+const DefaultAutoHour = 3
+
+func (s Settings) normalized() Settings {
+	if s.Channel == "" {
+		s.Channel = Stable
+	}
+	if s.Auto == nil {
+		on := true
+		s.Auto = &on
+	}
+	if s.AutoHour == nil {
+		h := DefaultAutoHour
+		s.AutoHour = &h
+	}
+	return s
 }
 
 // Manager is the "updates" section: the channel setting, the release list
@@ -33,6 +56,12 @@ type Manager struct {
 	Log      *slog.Logger
 	// RebootDelay lets the dashboard show "restarting" before it goes.
 	RebootDelay time.Duration
+	// Zone is the IANA time zone automatic updates follow ("" is local).
+	Zone func() string
+	// StateFile remembers versions automatic updates already tried, so a
+	// version that failed or rolled back isn't tried every night.
+	StateFile string
+	Now       func() time.Time
 
 	mu       sync.Mutex
 	set      Settings
@@ -48,19 +77,21 @@ func (m *Manager) Name() string  { return "updates" }
 func (m *Manager) Title() string { return "Software update" }
 
 func (m *Manager) Fields() []config.Field {
-	return []config.Field{{Key: "channel", Label: "Update channel", Type: "select", Required: true,
-		Choices: []config.Option{{Value: Stable, Label: "Stable releases"}, {Value: Beta, Label: "Beta (test versions too)"}},
-		Help:    "Beta also offers test versions before they are released. You can go back to a stable version below at any time."}}
+	return []config.Field{
+		{Key: "channel", Label: "Update channel", Type: "select", Required: true,
+			Choices: []config.Option{{Value: Stable, Label: "Stable releases"}, {Value: Beta, Label: "Beta (test versions too)"}},
+			Help:    "Beta also offers test versions before they are released. You can go back to a stable version below at any time."},
+		{Key: "auto", Label: "Install updates automatically", Type: "bool",
+			Help: "Once a day, at the hour below, the newest version on the channel is installed and the device restarts (the screen goes blank for a few minutes)."},
+		{Key: "auto_hour", Label: "Update hour", Type: "int", Min: config.Int(0), Max: config.Int(23),
+			Help: "0 to 23 in the device's time zone; 3 is 3 AM. Pick a time the room is empty."},
+	}
 }
 
 func (m *Manager) Get() any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := m.set
-	if s.Channel == "" {
-		s.Channel = Stable
-	}
-	return s
+	return m.set.normalized()
 }
 
 func (m *Manager) Set(raw json.RawMessage) error {
@@ -68,16 +99,98 @@ func (m *Manager) Set(raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return err
 	}
-	if s.Channel == "" {
-		s.Channel = Stable
-	}
+	s = s.normalized()
 	if s.Channel != Stable && s.Channel != Beta {
 		return fmt.Errorf("unknown update channel %q", s.Channel)
+	}
+	if *s.AutoHour < 0 || *s.AutoHour > 23 {
+		return errors.New("update hour must be between 0 and 23")
 	}
 	m.mu.Lock()
 	m.set = s
 	m.mu.Unlock()
 	return nil
+}
+
+// Run installs updates automatically when that is on, until ctx ends.
+func (m *Manager) Run(ctx context.Context) {
+	t := time.NewTicker(15 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.autoCheck(ctx)
+		}
+	}
+}
+
+// autoCheck starts an automatic update if one is due now.
+func (m *Manager) autoCheck(ctx context.Context) (started string) {
+	set := m.Get().(Settings)
+	if !*set.Auto || m.Inst == nil || m.Releases == nil || m.Releases.Target == "" {
+		return ""
+	}
+	now := time.Now()
+	if m.Now != nil {
+		now = m.Now()
+	}
+	if m.Zone != nil {
+		if loc, err := time.LoadLocation(m.Zone()); err == nil {
+			now = now.In(loc)
+		}
+	}
+	if now.Hour() != *set.AutoHour {
+		return ""
+	}
+	if st, err := m.Inst.UpdateStatus(ctx); err != nil || st.Busy() || st.State == StateInstalled {
+		return ""
+	}
+	rel, ok, err := m.Releases.Latest(ctx, set.Channel)
+	if err != nil || !ok || Compare(rel.Version, m.Current) <= 0 {
+		return ""
+	}
+	if m.triedRecently(rel.Version, now) {
+		return ""
+	}
+	m.remember(rel.Version, now)
+	m.log().Info("automatic update", "version", rel.Version, "from", m.Current)
+	if err := m.Install(ctx, rel.Version); err != nil {
+		m.log().Warn("automatic update not started", "version", rel.Version, "err", err)
+		return ""
+	}
+	return rel.Version
+}
+
+type tried struct {
+	Version string    `json:"version"`
+	At      time.Time `json:"at"`
+}
+
+// triedRecently: an automatic attempt at this version in the last week
+// (it failed, or the device went back to the old version).
+func (m *Manager) triedRecently(v string, now time.Time) bool {
+	if m.StateFile == "" {
+		return false
+	}
+	b, err := os.ReadFile(m.StateFile)
+	if err != nil {
+		return false
+	}
+	var t tried
+	return json.Unmarshal(b, &t) == nil && t.Version == v && now.Sub(t.At) < 7*24*time.Hour
+}
+
+func (m *Manager) remember(v string, now time.Time) {
+	if m.StateFile == "" {
+		return
+	}
+	b, _ := json.Marshal(tried{Version: v, At: now})
+	tmp := m.StateFile + ".tmp"
+	if os.WriteFile(tmp, b, 0o644) == nil {
+		os.Rename(tmp, m.StateFile)
+	}
 }
 
 // Channel is the chosen channel.
@@ -93,11 +206,15 @@ type Info struct {
 	Releases  []Release `json:"releases,omitempty"`
 	Job       Status    `json:"job"`
 	Error     string    `json:"error,omitempty"`
+	Auto      bool      `json:"auto"`
+	AutoAt    string    `json:"auto_at,omitempty"` // e.g. "3:00 AM"
 }
 
 // Info lists the releases on the channel and the update in progress.
 func (m *Manager) Info(ctx context.Context, refresh bool) Info {
-	in := Info{Current: m.Current, Channel: m.Channel(), CanUpdate: m.Inst != nil && m.Releases != nil && m.Releases.Target != ""}
+	set := m.Get().(Settings)
+	in := Info{Current: m.Current, Channel: set.Channel, CanUpdate: m.Inst != nil && m.Releases != nil && m.Releases.Target != "",
+		Auto: *set.Auto, AutoAt: time.Date(2000, 1, 1, *set.AutoHour, 0, 0, 0, time.UTC).Format("3:04 PM")}
 	if m.Inst != nil {
 		if st, err := m.Inst.UpdateStatus(ctx); err == nil {
 			in.Job = st

@@ -163,6 +163,8 @@ func main() {
 		Inst:        osInst,
 		Log:         log,
 		RebootDelay: 3 * time.Second,
+		Zone:        idleZone,
+		StateFile:   filepath.Join(*stateDir, "update-tried.json"),
 	}
 	// Identify: the display shows the device's name for a while.
 	var identify func(context.Context, time.Duration) error
@@ -346,6 +348,7 @@ func main() {
 	}
 	go fc.Run(ctx)
 	go disc.Run(ctx)
+	go updMgr.Run(ctx)
 	if dm != nil {
 		cal.Zone = idleZone
 		go cal.Run(ctx)
