@@ -47,7 +47,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
-          for cmd in roomnoded roomnode-helper; do
+          for cmd in roomnoded roomnode-helper roomnode-ndi-view; do
             go build -trimpath -ldflags "-s -w -X main.version=${version}" \
               -o "dist/${cmd}-linux-${GOARCH}" "./cmd/${cmd}"
             file "dist/${cmd}-linux-${GOARCH}"

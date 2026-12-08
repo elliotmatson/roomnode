@@ -169,14 +169,11 @@ func (r *Runtime) Title() string { return "NDI runtime" }
 // Fields implements config.Schema.
 func (r *Runtime) Fields() []config.Field {
 	return []config.Field{
-		{Key: "accept_license", Label: "I accept the NDI SDK license", Type: "bool",
-			Help: "Read the license at " + LicenseURL + ". roomnode downloads the NDI runtime from NDI only after you accept it; it is never bundled."},
-		{Key: "url", Label: "Download URL", Type: "string", Help: "Official NDI SDK for Linux archive (https)"},
-		{Key: "sha256", Label: "Expected SHA-256", Type: "string", Help: "Optional; the download is rejected if it differs"},
-		{Key: "size", Label: "Expected size (bytes)", Type: "int", Help: "Optional"},
-		{Key: "arch_dir", Label: "Library directory", Type: "select",
-			Options: []string{"x86_64-linux-gnu", "aarch64-rpi4-linux-gnueabi", "aarch64-linux-gnu", "arm-rpi4-linux-gnueabihf"},
-			Help:    "SDK lib/ subdirectory for this device"},
+		// The download address, checksum and library folder stay settable
+		// through the API and config file but are not on the page: the
+		// defaults are right for every roomnode device.
+		{Key: "accept_license", Label: "I accept NDI's license", Type: "bool",
+			Help: "Read the license at " + LicenseURL + ". When you accept it and save, roomnode downloads NDI's software (about 70 MB) from NDI. It is never bundled."},
 	}
 }
 

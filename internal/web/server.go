@@ -92,6 +92,10 @@ type Options struct {
 	Device func() DeviceInfo
 	// Identify shows something on the TV so a person can find the box.
 	Identify func() error
+	// NDIReady reports whether NDI's software is installed. Until it is,
+	// picking an NDI source opens the NDI page to accept the license
+	// instead of failing. nil: not checked.
+	NDIReady func() bool
 	// AirPlay reports the AirPlay receiver (name, code, connected device).
 	AirPlay func() display.AirPlayInfo
 	// Screen returns a small JPEG of what is on the TV.
@@ -532,6 +536,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Looking for NDI sources…"
 	case "setup":
 		p.Notice = "Password saved. Now choose what this screen shows."
+	case "ndi-setup":
+		p.Notice = "To show NDI video, roomnode needs NDI's software first. Tick \"I accept NDI's license\" below and save: it downloads (about 70 MB), then you can pick the NDI source again."
 	}
 	p.Error = errorText(r.URL.Query().Get("error"))
 	s.render(w, http.StatusOK, "page", p)
@@ -924,6 +930,20 @@ const noScreenSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 54
 	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
 	`</svg>`
 
+// needsNDI reports whether name is an NDI source that can't show yet
+// because NDI's software isn't installed.
+func (s *Server) needsNDI(name string) bool {
+	if s.o.NDIReady == nil || s.o.NDIReady() {
+		return false
+	}
+	for _, src := range s.o.Sources.List() {
+		if src.Name == name {
+			return src.Kind == sources.KindNDI
+		}
+	}
+	return false
+}
+
 const noPreviewSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
 	`<rect width="960" height="540" fill="#111827"/>` +
 	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available right now</text>` +
@@ -933,6 +953,10 @@ func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 	back := "/"
 	if r.PostFormValue("back") == "sources" {
 		back = "/display/sources"
+	}
+	if s.needsNDI(r.PostFormValue("name")) {
+		http.Redirect(w, r, "/display/ndi?msg=ndi-setup", http.StatusSeeOther)
+		return
 	}
 	if err := s.o.Sources.Select(r.PostFormValue("name")); err != nil {
 		s.log.Warn("switching source failed", "source", r.PostFormValue("name"), "err", err)
@@ -1148,6 +1172,10 @@ func (s *Server) apiSelect(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" {
 		req.Name = req.SourceName
+	}
+	if s.needsNDI(req.Name) {
+		writeErr(w, http.StatusConflict, errors.New("NDI isn't set up on this device yet: accept NDI's license on the NDI page, then try again"))
+		return
 	}
 	if err := s.o.Sources.Select(req.Name); err != nil {
 		status := http.StatusInternalServerError

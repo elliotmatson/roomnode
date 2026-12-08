@@ -1,0 +1,194 @@
+// Command roomnode-ndi-view shows one NDI source full screen. roomnoded's
+// display manager runs it for NDI sources (see /etc/roomnode/ndi-viewer).
+//
+//	roomnode-ndi-view --lib-dir /var/lib/roomnode/addons/ndi/lib --source "STUDIO (Cam 1)"
+//
+// It loads NDI's runtime (libndi.so, downloaded by roomnoded after the
+// license is accepted; never bundled) without cgo, receives the source, and
+// pipes raw frames into GStreamer: one gst-launch-1.0 for video (to
+// waylandsink, full screen) and one for audio. Each pipeline is restarted
+// when the picture size or audio format changes.
+//
+// It prints status lines that the NDI player reads:
+//
+//	roomnode-ndi: video 1920x1080 30000/1001
+//	roomnode-ndi: no video
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+	"unsafe"
+)
+
+// noVideoAfter: report the signal as lost after this long without frames.
+const noVideoAfter = 3 * time.Second
+
+func main() {
+	libDir := flag.String("lib-dir", "/var/lib/roomnode/addons/ndi/lib", "directory holding libndi.so")
+	source := flag.String("source", "", "NDI source name, e.g. \"STUDIO (Cam 1)\"")
+	gst := flag.String("gst", "gst-launch-1.0", "gst-launch program")
+	noAudio := flag.Bool("no-audio", false, "don't play the source's sound")
+	flag.Parse()
+	log.SetFlags(0)
+	log.SetPrefix("roomnode-ndi: ")
+	if *source == "" {
+		log.Fatal("--source is required")
+	}
+	path, err := findLib(*libDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l, err := loadLib(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := run(ctx, l, *source, *gst, !*noAudio); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
+	name, recvName := cstr(source), cstr("roomnode")
+	create := ndiRecvCreate{
+		src:         ndiSource{name: &name[0]},
+		colorFormat: colorUYVYBGRA,
+		bandwidth:   bandwidthHigh,
+		recvName:    &recvName[0],
+	}
+	recv := l.recvCreate(&create)
+	runtime.KeepAlive(name)
+	runtime.KeepAlive(recvName)
+	if recv == 0 {
+		return fmt.Errorf("could not open a receiver for %q", source)
+	}
+	defer l.recvDestroy(recv)
+	log.Printf("connecting to %s", source)
+
+	video := &sink{gst: gst, name: "video"}
+	sound := &sink{gst: gst, name: "audio"}
+	defer video.close()
+	defer sound.close()
+
+	lastVideo, lost := time.Now(), true
+	var v ndiVideoFrame
+	var a ndiAudioFrame
+	var buf []byte
+	for ctx.Err() == nil {
+		switch l.recvCapture(recv, &v, &a, 0, 500) {
+		case frameVideo:
+			lastVideo = time.Now()
+			format, bpp, ok := videoFormat(v.fourCC)
+			if ok && v.xres > 0 && v.yres > 0 && v.data != nil {
+				w, h := int(v.xres), int(v.yres)
+				stride := int(v.stride)
+				if stride <= 0 {
+					stride = w * bpp
+				}
+				src := unsafe.Slice(v.data, stride*h)
+				buf = packRows(buf, src, w*bpp, stride, h)
+				args := videoArgs(format, w, h, int(v.frN), int(v.frD))
+				if video.key != fmt.Sprint(args) || lost {
+					log.Printf("video %dx%d %d/%d", w, h, v.frN, v.frD)
+					lost = false
+				}
+				video.write(args, buf)
+			}
+			l.recvFreeV(recv, &v)
+		case frameAudio:
+			if audio && a.fourCC == fourccFLTP && a.data != nil && a.channels > 0 && a.samples > 0 {
+				ch, n := int(a.channels), int(a.samples)
+				stride := int(a.stride)
+				if stride <= 0 {
+					stride = n * 4
+				}
+				src := unsafe.Slice(a.data, stride*ch)
+				sound.write(audioArgs(int(a.sampleRate), ch), interleave(src, ch, n, stride))
+			}
+			l.recvFreeA(recv, &a)
+		case frameError:
+			return fmt.Errorf("lost the connection to %q", source)
+		}
+		if !lost && time.Since(lastVideo) > noVideoAfter {
+			log.Printf("no video")
+			lost = true
+		}
+	}
+	return nil
+}
+
+// packRows copies h rows of rowBytes from src (rows stride bytes apart)
+// into one tightly packed frame, reusing buf.
+func packRows(buf, src []byte, rowBytes, stride, h int) []byte {
+	if stride == rowBytes {
+		return append(buf[:0], src[:rowBytes*h]...)
+	}
+	buf = buf[:0]
+	for y := 0; y < h; y++ {
+		buf = append(buf, src[y*stride:y*stride+rowBytes]...)
+	}
+	return buf
+}
+
+// interleave turns NDI's planar 32-bit float audio (one plane per
+// channel, stride bytes apart) into interleaved samples.
+func interleave(src []byte, ch, n, stride int) []byte {
+	out := make([]byte, ch*n*4)
+	for i := 0; i < n; i++ {
+		for c := 0; c < ch; c++ {
+			copy(out[(i*ch+c)*4:], src[c*stride+i*4:c*stride+i*4+4])
+		}
+	}
+	return out
+}
+
+// videoArgs is the gst-launch pipeline for raw frames on stdin. The leaky
+// queue drops frames rather than letting a slow screen back up the
+// network receiver.
+func videoArgs(format string, w, h, frN, frD int) []string {
+	if frN <= 0 || frD <= 0 {
+		frN, frD = 30, 1
+	}
+	return []string{"-q",
+		"fdsrc", "fd=0", "!",
+		"rawvideoparse", "format=" + lowerFormat(format), fmt.Sprintf("width=%d", w), fmt.Sprintf("height=%d", h), fmt.Sprintf("framerate=%d/%d", frN, frD), "!",
+		"queue", "max-size-buffers=2", "leaky=downstream", "!",
+		"videoconvert", "!",
+		"waylandsink", "fullscreen=true", "sync=false",
+	}
+}
+
+func audioArgs(rate, ch int) []string {
+	return []string{"-q",
+		"fdsrc", "fd=0", "!",
+		"rawaudioparse", "format=pcm", "pcm-format=f32le", fmt.Sprintf("sample-rate=%d", rate), fmt.Sprintf("num-channels=%d", ch), "interleaved=true", "!",
+		"queue", "max-size-time=200000000", "leaky=downstream", "!",
+		"audioconvert", "!", "audioresample", "!",
+		"autoaudiosink", "sync=false",
+	}
+}
+
+// lowerFormat gives rawvideoparse's enum nick for a GStreamer format.
+func lowerFormat(f string) string {
+	switch f {
+	case "UYVY":
+		return "uyvy"
+	case "BGRA":
+		return "bgra"
+	case "BGRx":
+		return "bgrx"
+	case "RGBA":
+		return "rgba"
+	case "RGBx":
+		return "rgbx"
+	}
+	return f
+}

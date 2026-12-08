@@ -537,3 +537,37 @@ func TestSetRestartsOnlyAffectedPlayers(t *testing.T) {
 		t.Fatal("AirPlay not restarted after its name changed")
 	}
 }
+
+// The NDI viewer's picture is a window of its gst-launch child: it is
+// placed on the NDI workspace like the viewer's own would be.
+func TestChildProcessWindowPlaced(t *testing.T) {
+	r := newRig(t, "")
+	if r.m.opt.ParentPID(1) < 0 {
+		t.Fatal("default ParentPID")
+	}
+	ndi := r.p[sources.KindNDI]
+	r.m.mu.Lock()
+	r.m.opt.ParentPID = func(pid int) int {
+		if pid == 4242 {
+			return ndi.pid
+		}
+		return 1
+	}
+	r.m.mu.Unlock()
+	if err := r.src.Select("CAM1"); err != nil {
+		t.Fatal(err)
+	}
+	r.comp.addWindow(Window{ID: 88, PID: 4242})
+	r.m.nudge()
+	eventually(t, func() bool {
+		return strings.Contains(r.comp.all(), "[con_id=88] move container to workspace rn-ndi; [con_id=88] fullscreen enable")
+	})
+}
+
+func TestDescends(t *testing.T) {
+	tree := map[int]int{30: 20, 20: 10, 10: 1}
+	parent := func(pid int) int { return tree[pid] }
+	if !descends(parent, 30, 10) || !descends(parent, 20, 10) || descends(parent, 10, 30) || descends(parent, 30, 99) {
+		t.Fatal("descends wrong")
+	}
+}

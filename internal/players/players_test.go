@@ -303,3 +303,26 @@ func TestUxPlayStdbuf(t *testing.T) {
 	}
 	u.Stop()
 }
+
+func TestNDIViewerStatusLines(t *testing.T) {
+	l := newLauncher()
+	n := NewNDI(NDIConfig{Command: `/usr/bin/roomnode-ndi-view --source {source}`}, Common{Start: l.start})
+	if err := n.Start(context.Background(), "CAM 1"); err != nil {
+		t.Fatal(err)
+	}
+	p := l.next(t)
+	eventually(t, func() bool { return n.Status().Running })
+	if !n.Status().Connected {
+		t.Fatal("a running viewer that has said nothing yet counts as connected")
+	}
+	io.WriteString(p.out, "roomnode-ndi: connecting to CAM 1\nroomnode-ndi: no video\n")
+	eventually(t, func() bool { return !n.Status().Connected })
+	io.WriteString(p.out, "roomnode-ndi: video 1920x1080 30000/1001\n")
+	eventually(t, func() bool { return n.Status().Connected })
+	if st := n.Status(); st.Resolution != "1920x1080" || st.FrameRate != "29.97" {
+		t.Fatalf("%+v", st)
+	}
+	io.WriteString(p.out, "roomnode-ndi: video 1280x720 50/1\n")
+	eventually(t, func() bool { return n.Status().Resolution == "1280x720" && n.Status().FrameRate == "50" })
+	n.Stop()
+}

@@ -467,15 +467,70 @@ type NDIConfig struct {
 
 // NDI runs an external NDI viewer. The NDI runtime and viewer come from the
 // NDI add-on; without a configured command Start returns ErrNotConfigured.
-// Connected currently means "viewer process running" (TODO: parse the
-// viewer's output for real signal state once the viewer exists).
+// Connected means the viewer reports video (roomnode-ndi-view prints
+// "roomnode-ndi: video WxH N/D" and "roomnode-ndi: no video"). A viewer
+// that prints no such lines counts as connected while it runs.
 type NDI struct {
 	*proc
+
+	smu      sync.Mutex
+	reported bool // the viewer has printed a status line
+	video    bool
+	res, fps string
+}
+
+var ndiVideoLine = regexp.MustCompile(`^roomnode-ndi: video (\d+)x(\d+) (\d+)/(\d+)\s*$`)
+
+func (n *NDI) parseLine(line string) {
+	n.smu.Lock()
+	changed := false
+	if m := ndiVideoLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+		fps := ""
+		if num, _ := strconv.Atoi(m[3]); num > 0 {
+			if den, _ := strconv.Atoi(m[4]); den > 0 {
+				fps = strconv.FormatFloat(float64(num)/float64(den), 'f', -1, 64)
+				if f, err := strconv.ParseFloat(fps, 64); err == nil && f != float64(int(f)) {
+					fps = strconv.FormatFloat(f, 'f', 2, 64)
+				}
+			}
+		}
+		res := m[1] + "x" + m[2]
+		changed = !n.video || n.res != res || n.fps != fps || !n.reported
+		n.reported, n.video, n.res, n.fps = true, true, res, fps
+	} else if strings.TrimSpace(line) == "roomnode-ndi: no video" {
+		changed = n.video || !n.reported
+		n.reported, n.video, n.res, n.fps = true, false, "", ""
+	}
+	n.smu.Unlock()
+	if changed {
+		n.changed()
+	}
+}
+
+// Status implements Player.
+func (n *NDI) Status() Status {
+	s := n.baseStatus()
+	n.smu.Lock()
+	defer n.smu.Unlock()
+	s.Connected = s.Running && (!n.reported || n.video)
+	if s.Running && n.video {
+		s.Resolution, s.FrameRate = n.res, n.fps
+	}
+	return s
 }
 
 // NewNDI returns an NDI player.
 func NewNDI(cfg NDIConfig, c Common) *NDI {
 	n := &NDI{proc: newProc(sources.KindNDI, cfg.AppID, c)}
+	n.line = n.parseLine
+	n.sup.OnChange = func() {
+		if !n.sup.State().Running {
+			n.smu.Lock()
+			n.reported, n.video, n.res, n.fps = false, false, "", ""
+			n.smu.Unlock()
+		}
+		n.changed()
+	}
 	n.build = func(src string) (Cmd, error) {
 		if strings.TrimSpace(cfg.Command) == "" {
 			return Cmd{}, fmt.Errorf("NDI viewer command not set (display.ndi_viewer_cmd; install the NDI add-on): %w", ErrNotConfigured)

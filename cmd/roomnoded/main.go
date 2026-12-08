@@ -64,7 +64,7 @@ func main() {
 		mgr *sources.Manager
 	)
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir)})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
@@ -225,6 +225,10 @@ func main() {
 		webOpts.AirPlay = dm.AirPlay
 		webOpts.Screen = snapshot
 	}
+	webOpts.NDIReady = func() bool {
+		st, _ := ndiRuntime.Status().(ndi.Status)
+		return st.State == ndi.StateInstalled
+	}
 	if identify != nil {
 		webOpts.Identify = func() error { return identify(ctx, 15*time.Second) }
 	}
@@ -334,4 +338,21 @@ func (f fleetStore) Import(raw json.RawMessage) error {
 		return err
 	}
 	return f.s.Import(doc)
+}
+
+// NDIViewer is roomnode's NDI viewer (cmd/roomnode-ndi-view).
+const NDIViewer = "/usr/bin/roomnode-ndi-view"
+
+// ndiViewerCmd is the NDI viewer command line: /etc/roomnode/ndi-viewer if
+// present (display.NDIViewerFile, a site's own viewer), else roomnode's own
+// viewer reading the NDI runtime from where the ndi section installs it.
+func ndiViewerCmd(addonDir string) string {
+	if _, err := os.Stat(display.NDIViewerFile); err == nil {
+		return "" // the display manager reads the file
+	}
+	if _, err := os.Stat(NDIViewer); err != nil {
+		return ""
+	}
+	lib := filepath.Join(addonDir, "ndi", "lib")
+	return NDIViewer + " --lib-dir '" + strings.ReplaceAll(lib, "'", "") + "' --source {source}"
 }

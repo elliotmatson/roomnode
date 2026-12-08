@@ -102,6 +102,8 @@ type env struct {
 	restarts int
 	shots    int
 	noScreen bool
+	ndiOK    bool
+	src      *sources.Manager
 }
 
 func newEnv(t *testing.T) *env {
@@ -112,10 +114,12 @@ func newEnv(t *testing.T) *env {
 	if err := e.store.Register(e.auth, e.disp, &rawSection{v: json.RawMessage(`{"port":3493}`)}); err != nil {
 		t.Fatal(err)
 	}
+	e.src = sources.NewManager(e.sw)
 	s, err := New(Options{
 		Store:    e.store,
 		Auth:     e.auth,
-		Sources:  sources.NewManager(e.sw),
+		Sources:  e.src,
+		NDIReady: func() bool { return e.ndiOK },
 		Device:   func() DeviceInfo { return DeviceInfo{Hostname: "room-101", Rows: []InfoRow{{"Version", "dev"}}} },
 		Identify: func() error { e.identify++; return nil },
 		Screen: func(context.Context) ([]byte, error) {
@@ -652,5 +656,27 @@ func TestDisplayGroupPages(t *testing.T) {
 		"rotation": {"0"}, "resolution": {"big"}})
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t valid") {
 		t.Fatalf("bad resolution: %d", resp.StatusCode)
+	}
+}
+
+// Picking an NDI source before NDI's software is installed opens the NDI
+// page to accept the license, instead of failing with a vague error.
+func TestSelectNDINeedsSetup(t *testing.T) {
+	e := newEnv(t)
+	csrf := e.setupAndLogin()
+	e.src.SetNDISources([]string{"CAM1"})
+	n := len(e.sw.shown)
+	resp, _ := e.postForm("/select", url.Values{"csrf_token": {csrf}, "name": {"CAM1"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/display/ndi?msg=ndi-setup" || len(e.sw.shown) != n {
+		t.Fatalf("%d %s %v", resp.StatusCode, resp.Header.Get("Location"), e.sw.shown)
+	}
+	resp, body := e.do("POST", "/api/select", strings.NewReader(`{"name":"CAM1"}`), map[string]string{"X-CSRF-Token": csrf})
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "license") {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	e.ndiOK = true
+	resp, _ = e.postForm("/select", url.Values{"csrf_token": {csrf}, "name": {"CAM1"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" || e.sw.shown[len(e.sw.shown)-1] != "CAM1" {
+		t.Fatalf("%d %s %v", resp.StatusCode, resp.Header.Get("Location"), e.sw.shown)
 	}
 }

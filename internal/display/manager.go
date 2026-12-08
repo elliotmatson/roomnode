@@ -52,8 +52,11 @@ type Options struct {
 	// NDIViewerCmd is the NDI viewer command line ({source} is replaced);
 	// default: the first line of /etc/roomnode/ndi-viewer, if it exists.
 	NDIViewerCmd string
-	Log          *slog.Logger
-	Now          func() time.Time
+	// ParentPID returns a process's parent PID (default: from /proc), to
+	// find windows that belong to a player's child process.
+	ParentPID func(pid int) int
+	Log       *slog.Logger
+	Now       func() time.Time
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -115,6 +118,9 @@ func New(opt Options) *Manager {
 	}
 	if opt.Now == nil {
 		opt.Now = time.Now
+	}
+	if opt.ParentPID == nil {
+		opt.ParentPID = procParentPID
 	}
 	if opt.StateDir == "" {
 		opt.StateDir = "/var/lib/roomnode"
@@ -509,6 +515,37 @@ func (m *Manager) reconcile() error {
 	return nil
 }
 
+// procParentPID returns a process's parent from /proc, or 0.
+func procParentPID(pid int) int {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0
+	}
+	// pid (comm) state ppid ...; comm may contain spaces and parentheses.
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return 0
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 2 {
+		return 0
+	}
+	ppid, _ := strconv.Atoi(f[1])
+	return ppid
+}
+
+// descends reports whether pid is a child or grandchild (up to a few
+// levels) of ancestor, using parent to look up a process's parent.
+func descends(parent func(int) int, pid, ancestor int) bool {
+	for i := 0; i < 4 && pid > 1; i++ {
+		pid = parent(pid)
+		if pid == ancestor {
+			return true
+		}
+	}
+	return false
+}
+
 func workspace(k sources.Kind) string { return "rn-" + string(k) }
 
 // layout puts every player window full screen on its kind's workspace and
@@ -534,7 +571,9 @@ func (m *Manager) layout() {
 		st := p.Status()
 		present := false
 		for _, w := range wins {
-			if !(st.PID > 0 && w.PID == st.PID) && !(p.AppID() != "" && w.AppID == p.AppID()) {
+			// A player's window may belong to a child process: the NDI
+			// viewer shows video through a gst-launch it starts.
+			if !(st.PID > 0 && (w.PID == st.PID || descends(m.opt.ParentPID, w.PID, st.PID))) && !(p.AppID() != "" && w.AppID == p.AppID()) {
 				continue
 			}
 			present = true

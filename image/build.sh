@@ -42,6 +42,12 @@ echo "==> roomnode-helper linux/$goarch"
 (cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
   -ldflags "-s -w" -o "$stage/usr/bin/roomnode-helper" ./cmd/roomnode-helper)
 
+# NDI viewer (cmd/roomnode-ndi-view): loads NDI's runtime, which roomnoded
+# downloads only after the license is accepted.
+echo "==> roomnode-ndi-view linux/$goarch"
+(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+  -ldflags "-s -w" -o "$stage/usr/bin/roomnode-ndi-view" ./cmd/roomnode-ndi-view)
+
 # NUC only: installs from a USB stick onto the internal disk
 # (roomnode-installer.service in mkosi.conf.d/10-nuc). Pis are flashed directly.
 if [ "$target" = nuc ]; then
@@ -152,7 +158,7 @@ if [ "$target" = nuc ] && command -v unsquashfs >/dev/null 2>&1; then
   root=$(ls "$here/mkosi/mkosi.output/roomnode-$target"*.root.raw 2>/dev/null | head -n1)
   if [ -n "$root" ]; then
     listing=$(unsquashfs -lln "$root")
-    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data etc/pam.d/login etc/pam.d/greetd usr/bin/grim usr/local/bin/uxplay; do
+    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data etc/pam.d/login etc/pam.d/greetd usr/bin/grim usr/local/bin/uxplay usr/bin/roomnode-ndi-view; do
       grep -q " squashfs-root/$f\$" <<<"$listing" || { echo "error: $f missing from the root partition" >&2; exit 1; }
     done
     helper=$(grep " squashfs-root/usr/lib/dbus-1.0/dbus-daemon-launch-helper\$" <<<"$listing" || true)
