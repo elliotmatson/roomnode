@@ -18,6 +18,9 @@ prereqs() { echo "$PREREQ"; }
 case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
 
 . /scripts/functions
+# rootmnt is set by the initramfs-tools init script.
+# shellcheck disable=SC2154
+rootmnt=${rootmnt}
 
 DATA_DEV=/dev/disk/by-partlabel/roomnode-data
 DATA=${rootmnt}/data

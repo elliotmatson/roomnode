@@ -19,7 +19,7 @@ check() { # description expected actual
 }
 boot() { # slot tryboot(0|1)   -- simulate what the firmware would do
   echo "console=tty1 root=/dev/disk/by-partlabel/roomnode-root-x rauc.slot=$1" >"$CMDLINE"
-  printf "\000\000\000\00$2" >"$TRYBOOT_DT"
+  if [ "$2" = 1 ]; then printf '\000\000\000\001'; else printf '\000\000\000\000'; fi >"$TRYBOOT_DT"
   rm -f "$REBOOT_PARAM" # /run is a tmpfs
 }
 # Which slot the firmware picks for the next boot, given autoboot.txt and

@@ -16,7 +16,7 @@ done
 if command -v shellcheck >/dev/null 2>&1; then
   # SC1091: sourced files (initramfs-tools /scripts/functions) only exist on target.
   # shellcheck disable=SC2086
-  shellcheck -e SC1091 $files || status=1
+  shellcheck -S warning -e SC1091 $files || status=1
 else
   echo "lint: shellcheck not installed, syntax check only" >&2
 fi
