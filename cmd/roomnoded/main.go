@@ -196,8 +196,11 @@ func main() {
 		log.Error("config register", "err", err)
 		os.Exit(1)
 	}
-	if err := cfg.Load(); err != nil {
-		log.Warn("config load", "err", err)
+	// A settings file that can't be read, or a rejected auth section, stops
+	// the device: starting on defaults would reopen first-run setup.
+	if err := web.LoadOrFail(cfg); err != nil {
+		log.Error("config load", "err", err)
+		os.Exit(1)
 	}
 
 	webOpts := web.Options{
@@ -217,6 +220,8 @@ func main() {
 		// Before the admin password is set, the idle screen shows how to
 		// reach this dashboard.
 		dm.SetSetup(authn.NeedsSetup, portOf(*webAddr))
+		// The first-run page asks for the code the TV shows.
+		dm.SetSetupCode(authn.SetupCode)
 		webOpts.AirPlay = dm.AirPlay
 		webOpts.Screen = snapshot
 	}
@@ -310,7 +315,7 @@ func primaryNetwork() (ip, mac string) {
 func serve(log *slog.Logger, what, addr string, h http.Handler) {
 	go func() {
 		log.Info(what+" listening", "addr", addr)
-		if err := http.ListenAndServe(addr, h); err != nil {
+		if err := web.NewHTTPServer(addr, h).ListenAndServe(); err != nil {
 			log.Error(what+" stopped", "err", err)
 			os.Exit(1)
 		}

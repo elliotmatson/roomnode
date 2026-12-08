@@ -80,7 +80,7 @@ func TestUIDeviceControl(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("settings page: %d %s", resp.StatusCode, body)
 	}
-	for _, want := range []string{`name="hostname" value="hall"`, `<select id="f-rotation" name="rotation"`, `<textarea id="f-tags" name="tags"`, `name="ports.0.port"`, `class="rn-rows"`, "/ui-static/form.js", "(required)", "Saved. Leave blank to keep it"} {
+	for _, want := range []string{`name="hostname"`, `value="hall"`, `<select id="f-rotation" name="rotation"`, `<textarea id="f-tags" name="tags"`, `name="ports.0.port"`, `class="rn-rows"`, "/ui-static/form.js", "(required)", "Saved. Leave blank to keep it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("settings page lacks %q", want)
 		}

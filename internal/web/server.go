@@ -105,7 +105,7 @@ type Options struct {
 	// IP addresses, local names and this device's hostname); other Host
 	// headers are refused, which stops DNS rebinding.
 	AllowedHosts []string
-	Log            *slog.Logger
+	Log          *slog.Logger
 }
 
 // Server is the dashboard.
