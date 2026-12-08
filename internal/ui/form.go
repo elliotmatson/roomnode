@@ -366,33 +366,39 @@ const FormTemplates = `
 {{define "rn-field"}}<div class="rn-field{{if .Error}} rn-invalid{{end}}">
 {{- if eq .Type "bool"}}
 <label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}}><span></span> {{.Label}}</label>
-{{- else}}
-<label for="{{.ID}}">{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</label>
-{{- if eq .Type "table"}}{{template "rn-table" .}}{{else if eq .Type "checklist"}}{{template "rn-checks" .}}{{else}}{{template "rn-input" .}}{{end}}
-{{- end}}
+{{- else if or (eq .Type "table") (eq .Type "checklist")}}
+<fieldset><legend>{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</legend>
+{{- if eq .Type "table"}}{{template "rn-table" .}}{{else}}{{template "rn-checks" .}}{{end}}
 {{if .Error}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
 {{if .Help}}<small>{{.Help}}</small>{{end}}
+</fieldset>
+{{- else}}
+<label for="{{.ID}}">{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</label>
+{{- template "rn-input" .}}
+{{- end}}
+{{if and .Error (ne .Type "table") (ne .Type "checklist")}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
+{{if and .Help (ne .Type "table") (ne .Type "checklist")}}<small>{{.Help}}</small>{{end}}
 </div>{{end}}
 
 {{define "rn-input"}}
 {{- if eq .Type "bool"}}<label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}} aria-label="{{.Label}}"><span></span></label>
-{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if not .Required}}{{if eq $v ""}}<option value="" selected>Choose…</option>{{end}}{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if not .Required}}{{if eq $v ""}}<option value="" selected>Choose…</option>{{end}}{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
 {{- else if eq .Type "text"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "list"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>{{.Value}}</textarea>
-{{- else if eq .Type "password"}}<input id="{{.ID}}" type="password" name="{{.Name}}" autocomplete="new-password" placeholder="{{if .HasSecret}}Saved. Leave blank to keep it{{else if .Placeholder}}{{.Placeholder}}{{else}}Not set{{end}}">
-{{- else if eq .Type "int"}}<input id="{{.ID}}" type="number" inputmode="numeric" name="{{.Name}}" value="{{.Value}}"{{if .MinS}} min="{{.MinS}}"{{end}}{{if .MaxS}} max="{{.MaxS}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
-{{- else}}<input id="{{.ID}}" type="text" name="{{.Name}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
+{{- else if eq .Type "password"}}<input id="{{.ID}}" type="password" name="{{.Name}}" aria-label="{{.Label}}" autocomplete="new-password" placeholder="{{if .HasSecret}}Saved. Leave blank to keep it{{else if .Placeholder}}{{.Placeholder}}{{else}}Not set{{end}}">
+{{- else if eq .Type "int"}}<input id="{{.ID}}" type="number" inputmode="numeric" name="{{.Name}}" aria-label="{{.Label}}" value="{{.Value}}"{{if .MinS}} min="{{.MinS}}"{{end}}{{if .MaxS}} max="{{.MaxS}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
+{{- else}}<input id="{{.ID}}" type="text" name="{{.Name}}" aria-label="{{.Label}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
 {{- end}}{{end}}
 
-{{define "rn-checks"}}<div class="rn-checks" id="{{.ID}}" role="group">{{$n := .Name}}
+{{define "rn-checks"}}<div class="rn-checks" id="{{.ID}}">{{$n := .Name}}
 {{range .Checks}}<label class="rn-check"><input type="checkbox" id="{{.ID}}" name="{{$n}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>
 {{else}}<p class="rn-muted">Nothing detected. Plug something in and reload this page.</p>{{end}}
 <input type="hidden" name="{{$n}}" value=""></div>{{end}}
 
 {{define "rn-table"}}<div class="rn-rows" id="{{.ID}}">
-<table class="rn-table"><thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}<th></th></tr></thead>
+<div class="rn-scroll"><table class="rn-table"><thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}<th></th></tr></thead>
 <tbody>{{range .Rows}}<tr>{{range .}}<td>{{template "rn-input" .}}</td>{{end}}<td><button type="button" class="secondary small" data-rn-remove>Remove</button></td></tr>{{end}}
-<tr data-rn-blank>{{range .Blank}}<td>{{template "rn-input" .}}</td>{{end}}<td></td></tr></tbody></table>
+<tr data-rn-blank>{{range .Blank}}<td>{{template "rn-input" .}}</td>{{end}}<td></td></tr></tbody></table></div>
 <button type="button" class="secondary small" data-rn-add hidden>Add another</button>
 </div>{{end}}
 `
