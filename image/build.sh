@@ -85,4 +85,4 @@ echo "==> mkosi --profile $target ($VERSION)"
   build
 
 echo "==> outputs in $here/mkosi/mkosi.output:"
-ls -lh "$here/mkosi/mkosi.output/"roomnode-"$target"* 2>/dev/null || true
+ls -lh "$here/mkosi/mkosi.output/roomnode-$target"* 2>/dev/null || true
