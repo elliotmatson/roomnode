@@ -10,10 +10,14 @@
 package screen
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +83,9 @@ func (c *Capturer) capture(ctx context.Context) ([]byte, error) {
 	if quality <= 0 || quality > 100 {
 		quality = 70
 	}
-	args := []string{"-t", "jpeg", "-q", strconv.Itoa(quality)}
+	// grim writes raw PPM and Go encodes the JPEG: Debian's grim is built
+	// without JPEG support, and PPM is the cheapest format for grim anyway.
+	args := []string{"-t", "ppm"}
 	outputs := c.Outputs
 	if outputs == nil {
 		outputs = swayOutputs
@@ -117,10 +123,77 @@ func (c *Capturer) capture(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("screen: %w", err)
 	}
-	if len(out) < 3 || out[0] != 0xff || out[1] != 0xd8 {
-		return nil, errors.New("screen: grim did not return a JPEG")
+	img, err := decodePPM(out)
+	if err != nil {
+		return nil, fmt.Errorf("screen: %w", err)
 	}
-	return out, nil
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, fmt.Errorf("screen: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// decodePPM reads a binary (P6, 8-bit) PPM image, as grim -t ppm writes.
+func decodePPM(b []byte) (image.Image, error) {
+	r := bufio.NewReader(bytes.NewReader(b))
+	magic, err := ppmToken(r)
+	if err != nil || magic != "P6" {
+		return nil, errors.New("grim did not return a PPM image")
+	}
+	var n [3]int // width, height, maxval
+	for i := range n {
+		tok, err := ppmToken(r)
+		if err != nil {
+			return nil, errors.New("bad PPM header")
+		}
+		if n[i], err = strconv.Atoi(tok); err != nil || n[i] <= 0 {
+			return nil, errors.New("bad PPM header")
+		}
+	}
+	w, h, maxval := n[0], n[1], n[2]
+	if maxval != 255 || w > 16384 || h > 16384 {
+		return nil, errors.New("unsupported PPM image")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	px := make([]byte, 3*w)
+	for y := 0; y < h; y++ {
+		if _, err := io.ReadFull(r, px); err != nil {
+			return nil, errors.New("short PPM image")
+		}
+		row := img.Pix[y*img.Stride:]
+		for x := 0; x < w; x++ {
+			row[4*x], row[4*x+1], row[4*x+2], row[4*x+3] = px[3*x], px[3*x+1], px[3*x+2], 0xff
+		}
+	}
+	return img, nil
+}
+
+// ppmToken reads one whitespace-separated header token, skipping
+// comments, and consumes the single whitespace byte after it.
+func ppmToken(r *bufio.Reader) (string, error) {
+	var tok []byte
+	for {
+		c, err := r.ReadByte()
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case c == '#' && len(tok) == 0:
+			if _, err := r.ReadString('\n'); err != nil {
+				return "", err
+			}
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if len(tok) > 0 {
+				return string(tok), nil
+			}
+		default:
+			tok = append(tok, c)
+			if len(tok) > 16 {
+				return "", errors.New("bad PPM header")
+			}
+		}
+	}
 }
 
 func (c *Capturer) runtimeDir() string {

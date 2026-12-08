@@ -755,7 +755,7 @@ type overviewJSON struct {
 	Memory     string               `json:"memory,omitempty"`
 	Selected   string               `json:"selected"`
 	Showing    string               `json:"showing"`
-	Reason     string               `json:"reason,omitempty"`
+	Reason     string               `json:"reason"`
 	Connected  bool                 `json:"connected"`
 	SignalText string               `json:"signal"`
 	Resolution string               `json:"resolution,omitempty"`
@@ -785,7 +785,11 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 		if v := str(m["showing"]); v != "" {
 			o.Showing = v
 		}
-		o.Reason = str(m["reason"])
+		// "selected" is the normal case; only say why when something
+		// else (AirPlay, a lost signal, a code) decided the screen.
+		if r := str(m["reason"]); r != "selected" {
+			o.Reason = sentence(r)
+		}
 	}
 	o.SignalText = "No signal"
 	if o.Connected {

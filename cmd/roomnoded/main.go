@@ -45,6 +45,7 @@ func main() {
 		configPath    = flag.String("config", store.DefaultPath, "device config file (writable data partition)")
 		stateDir      = flag.String("state", "/var/lib/roomnode", "writable state directory")
 		secureCookies = flag.Bool("secure-cookies", false, "mark session cookies Secure (set when TLS terminates at a proxy)")
+		pagesAddr     = flag.String("pages", "127.0.0.1:6791", "local listen address for the on-screen pages (idle and setup screens)")
 		switchCmd     = flag.String("switch", "native", `"native" for the sway display manager, or a switch script path (prototype)`)
 		ndiSources    = flag.String("ndi", "", "comma-separated static NDI source names, listed alongside discovered ones")
 		addonDir      = flag.String("addon-dir", "/var/lib/roomnode/addons", "writable dir for add-on config (and the NDI runtime)")
@@ -62,7 +63,7 @@ func main() {
 		mgr *sources.Manager
 	)
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})

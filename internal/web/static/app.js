@@ -88,7 +88,10 @@
       var k = el.getAttribute('data-dot');
       var cls;
       if (k === 'connected') cls = d.connected ? 'ok' : 'warn';
-      else if (k.indexOf('svc.') === 0) cls = (svc[k.slice(4)] || {}).dot;
+      else if (k.indexOf('svc.') === 0) {
+        if (!d.services) return; // light poll: keep the last service dots
+        cls = (svc[k.slice(4)] || {}).dot;
+      }
       else cls = get(d, k);
       setDot(el, cls || '');
     });

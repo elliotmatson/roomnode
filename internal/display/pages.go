@@ -151,9 +151,11 @@ main{height:100%;display:flex;flex-direction:column;align-items:center;justify-c
 #code{font-size:30vh;font-weight:600;letter-spacing:.12em;font-variant-numeric:tabular-nums;line-height:1}
 #setup h1{font-size:6vh;font-weight:500;margin:0}
 #setup .row{display:flex;align-items:center;gap:6vw}
-#setup .url{font-size:7vh;font-weight:600;color:#8ab4ff;line-height:1.2}
-#setup .steps{font-size:3.2vh;opacity:.85;line-height:1.6;text-align:left}
-#qr{width:34vh;height:34vh;background:#fff;padding:1.5vh;border-radius:1.5vh;display:none}
+#setup .url{font-size:7vh;font-weight:600;color:#8ab4ff;line-height:1.2;overflow-wrap:anywhere}
+#setup .url.alt{font-size:3.2vh;font-weight:500;opacity:.8}
+#setup .row>div{max-width:60vw;text-align:left}
+#setup .steps{margin-top:2.5vh;font-size:3.2vh;opacity:.85;line-height:1.6;text-align:left}
+#qr{flex:none;width:34vh;height:34vh;background:#fff;padding:1.5vh;border-radius:1.5vh;display:none}
 </style></head><body><main>
 <img id="logo" src="/idle/logo" alt="">
 <div id="clock"></div><div id="date"></div><div id="msg"></div>
@@ -184,7 +186,7 @@ $('pin').classList.toggle('on',!!i.code);
 if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirPlay code for '+i.client):'AirPlay code';}
 $('setup').classList.toggle('on',!!i.setup&&!i.code);
 if(i.setup){$('s-host').textContent=i.hostname;
-const box=$('s-urls');box.textContent='';(i.urls||[]).slice(0,3).forEach(u=>{const d=document.createElement('div');d.className='url';d.textContent=u;box.appendChild(d);});
+const box=$('s-urls');box.textContent='';let us=i.urls||[];if(us.some(u=>!u.includes('[')))us=us.filter(u=>!u.includes('['));us.slice(0,3).forEach((u,n)=>{const d=document.createElement('div');d.className=n?'url alt':'url';d.textContent=n?'or '+u:u;box.appendChild(d);});
 if(!(i.urls||[]).length){const d=document.createElement('div');d.className='url';d.textContent='Waiting for a network connection\u2026';box.appendChild(d);}
 const key=(i.urls||[])[0]||'';if(i.qr&&key!==qrFor){qrFor=key;$('qr').src='/idle/qr.svg?u='+encodeURIComponent(key);}
 $('qr').style.display=i.qr?'block':'none';}
