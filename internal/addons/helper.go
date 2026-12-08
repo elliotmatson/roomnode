@@ -198,7 +198,9 @@ func (h *Helper) serveConn(ctx context.Context, c net.Conn) {
 	ctx, cancel := context.WithTimeout(ctx, helperOpTimeout)
 	defer cancel()
 	resp := h.handle(ctx, req)
-	if resp.Err != "" {
+	if resp.Err != "" && !(req.Op == "read" && resp.NotExist) {
+		// A read of a file that doesn't exist yet is normal (add-ons check
+		// for their previous output), so only real failures and refusals warn.
 		h.Log.Warn("addon helper", "op", req.Op, "unit", req.Unit, "name", req.Name, "path", req.Path, "err", resp.Err)
 	}
 	_ = json.NewEncoder(c).Encode(resp)

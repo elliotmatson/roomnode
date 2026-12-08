@@ -33,11 +33,17 @@ import (
 )
 
 // LicenseURL is shown in the dashboard next to the acceptance checkbox.
-// TODO(verify): confirm the canonical NDI SDK license URL with Vizrt/NDI.
-const LicenseURL = "https://ndi.video/sdk-license-agreement/"
+// NDI publishes no web page for the SDK license agreement: it ships as a
+// file in the root of the SDK, and this docs page describes it (checked
+// 2026-12-08; the old ndi.video/sdk-license-agreement/ URL is a 404).
+const LicenseURL = "https://docs.ndi.video/all/developing-with-ndi/sdk/licensing"
 
 // DefaultURL is the official NDI SDK for Linux download.
-// TODO(verify): confirm the URL on hardware; it is configurable in the section.
+// Reachable as of 2026-12-08 (HTTP 200, ~67 MB, application/x-gzip); it is
+// not linked from ndi.video, which gates the SDK behind a form, so it is
+// configurable in the section. TODO(verify): archive layout (the
+// self-extracting .sh and lib/<arch> names) has not been checked, because
+// downloading it means accepting NDI's license.
 const DefaultURL = "https://downloads.ndi.tv/SDK/NDI_SDK_Linux/Install_NDI_SDK_v6_Linux.tar.gz"
 
 // MaxDownload caps the download size.
