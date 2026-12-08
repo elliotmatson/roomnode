@@ -1,10 +1,11 @@
 {{define "content"}}
 <div class="rn-head">
   <h1>Content</h1>
-  <p>Files that rooms can show, such as slides and holding images. Rooms download them from here.</p>
+  <p>Files that rooms can show, such as slides and pictures. Rooms download them from here.</p>
 </div>
 <div class="rn-card">
   {{- if .D}}
+  <div class="rn-scroll">
   <table class="rn-table">
     <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
     <tbody>
@@ -14,12 +15,13 @@
       <td>{{.ContentType}}</td>
       <td>{{bytes .Size}}</td>
       <td>{{when .UploadedAt}}</td>
-      <td><form class="inline" method="post" action="/ui/content/{{.Name}}/delete" data-confirm="Delete {{.Name}}?">
+      <td><form class="inline" method="post" action="/ui/content/{{pathesc .Name}}/delete" data-confirm="Delete {{.Name}}? Rooms showing it will need another file.">
         <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger small">Delete</button></form></td>
     </tr>
     {{- end}}
     </tbody>
   </table>
+  </div>
   {{- else}}<p class="rn-muted">No files yet.</p>{{end}}
 </div>
 <div class="rn-card narrow">
@@ -27,7 +29,7 @@
   <form method="post" action="/ui/content" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="rn-field"><label for="file">File</label><input type="file" id="file" name="file" required></div>
-    <div class="rn-field"><label for="name">Save as</label><input type="text" id="name" name="name" placeholder="Same as the file"><small>Uploading a name that exists replaces it.</small></div>
+    <div class="rn-field"><label for="name">Save as</label><input type="text" id="name" name="name" placeholder="Same as the file" aria-describedby="name-help"><small id="name-help">A file with the same name is replaced.</small></div>
     <button type="submit">Upload</button>
   </form>
 </div>

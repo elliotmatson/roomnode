@@ -91,6 +91,9 @@ var funcs = template.FuncMap{
 	"asset": assetURL,
 	"kind":  sourceKind,
 	"inc":   func(n int) int { return n + 1 },
+	// navItem says whether a sidebar link is the current page.
+	"navItem": func(cur, want string) struct{ On bool } { return struct{ On bool }{cur == want} },
+	"pathesc": url.PathEscape,
 }
 
 // assetURL adds a content hash to a stylesheet or script URL so browsers

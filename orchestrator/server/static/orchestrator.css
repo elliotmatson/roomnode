@@ -1,5 +1,51 @@
 /* Orchestrator-only additions to the shared roomnode.css. */
 
+/* Contrast (WCAG AA) for the light theme and dark buttons. These can go
+   once roomnode.css has the same values. */
+:root { --ok:#047857; --warn:#b45309; --info:#0369a1; --muted:#4b5563; }
+@media (prefers-color-scheme: dark) { :root { --ok:#10b981; --warn:#f59e0b; --info:#38bdf8; --muted:#9ca3af; --accent:#2563eb; }
+  button.danger, .rn-btn.danger { background:#dc2626; } }
+input[type=text], input[type=password], input[type=number], input[type=url], input[type=email], select, textarea { border-color:#9ca3af; }
+.rn-switch span { box-shadow:inset 0 0 0 1px #9ca3af; }
+.rn-nav h6 { color:#9ca3af; }
+
+/* One visible focus ring for everything you can tab to. */
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.rn-nav a:focus-visible { outline-color:#fff; }
+
+/* Narrow screens: two-column grids fold to one instead of overflowing,
+   and wide tables scroll inside their card. */
+.rn-grid.two { grid-template-columns:repeat(auto-fill, minmax(min(26rem, 100%), 1fr)); }
+.rn-scroll { overflow-x:auto; max-width:100%; }
+.rn-scroll > .rn-table { min-width:32rem; }
+.rn-menu-btn { display:none; }
+@media (max-width: 760px) {
+  .rn-menu-btn { display:inline-flex; margin-left:auto; }
+  .rn-side .rn-nav { flex-direction:column; flex-wrap:nowrap; width:100%; }
+  .rn-nav h6 { display:block; }
+  html.js .rn-side:not(.open) .rn-nav, html.js .rn-side:not(.open) .rn-side-foot { display:none; }
+  .rn-side-foot { margin:0; width:100%; }
+}
+
+/* Notices sit under the page title, as on the device dashboard. */
+.rn-main { display:flex; flex-direction:column; }
+.rn-main > .rn-head { order:-1; }
+.rn-notice { margin-bottom:1rem; }
+body.rn-stale .rn-dot { background:var(--muted) !important; }
+
+/* Add a room: steps with Copy buttons. */
+.rn-steps ol { padding-left:1.25rem; margin:.25rem 0 .75rem; }
+.rn-steps li { margin-bottom:.6rem; }
+.rn-copyrow { display:flex; gap:.5rem; align-items:center; flex-wrap:wrap; margin-top:.3rem; }
+.rn-copyrow code { overflow-wrap:anywhere; }
+
+/* Sign-in: password with Show/Hide. */
+.rn-pwrow { display:flex; gap:.5rem; }
+.rn-pwrow input { flex:1; min-width:0; }
+.rn-forgot { margin-top:1rem; }
+.rn-side-foot form + form { margin-top:.4rem; }
+.rn-side-foot button.rn-linkish { border:0; background:none; text-decoration:underline; padding:.2rem 0; }
+
 /* Sign-in page: no sidebar, centred card. */
 body.rn.rn-plain { display:block; }
 body.rn-plain .rn-main { max-width:26rem; margin:10vh auto 0; }

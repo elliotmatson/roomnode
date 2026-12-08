@@ -38,9 +38,9 @@
 {{- if .D.NoSchema}}
 <div class="rn-msg info">Connect a room first, then come back here to set things for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}.</div>
 {{- else}}
-<form method="post" action="{{$t.Action}}" autocomplete="off">
+<form method="post" action="{{$t.Action}}" autocomplete="off" data-warn-off="L.tailscale.enabled" data-warn-on="on.tailscale.enabled" data-warn-text="Turn off Tailscale for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}every room in this group{{else}}every room{{end}}? If you reach rooms through Tailscale, you lose access to them until someone turns Tailscale back on in each room.">
   <input type="hidden" name="csrf" value="{{$csrf}}">
-  <p class="rn-help">Tick "Set for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}" next to a setting to control it from here. Unticked settings are left as {{if eq $t.Kind "global"}}each room has them{{else}}they are{{end}}.</p>
+  <p class="rn-help">Tick "Set for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}" next to a setting to control it from here. Unticked settings are left as {{if eq $t.Kind "global"}}each room has them{{else if eq $t.Kind "group"}}every-room settings or each room has them{{else}}groups, every-room settings or the room itself have them{{end}}.</p>
   {{- range .D.Sections}}
   <details class="rn-card rn-layer"{{if .Open}} open{{end}}>
     <summary><h2>{{.Title}}{{if .SetCount}} <span class="rn-pill info">{{.SetCount}} controlled from here</span>{{end}}</h2></summary>

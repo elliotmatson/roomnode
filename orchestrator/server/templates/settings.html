@@ -8,7 +8,8 @@
 <div class="rn-msg warn">The orchestrator's settings also control {{join .D.Managed ", "}} for this room. A change made here to those is put back the next time the room picks up its settings; change them under <a href="/ui/devices/{{$d.ID}}/layer">this room's settings in the orchestrator</a> instead.</div>
 {{- end}}
 <div class="rn-card">
-  <form method="post" action="/ui/devices/{{$d.ID}}/settings/{{.D.Sec.Name}}" autocomplete="off">
+  <form method="post" action="/ui/devices/{{$d.ID}}/settings/{{.D.Sec.Name}}" autocomplete="off"
+    {{- if eq .D.Sec.Name "tailscale"}} data-warn-off="enabled" data-warn-text="Turn off Tailscale in {{$d.Name}}? If you reach this room through Tailscale, you lose access to it until someone turns Tailscale back on in the room."{{end}}>
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{- if .D.Fields}}
     {{template "rn-fields" .D.Fields}}

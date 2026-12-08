@@ -5,12 +5,13 @@
 </div>
 <div class="rn-card">
   {{- if .D}}
+  <div class="rn-scroll">
   <table class="rn-table">
-    <thead><tr><th>Group</th><th>Rooms</th><th>Priority</th><th>Sets</th></tr></thead>
+    <thead><tr><th>Group</th><th>Rooms</th><th>Wins ties</th><th>Controls</th></tr></thead>
     <tbody>
     {{- range .D}}
     <tr>
-      <td><a href="/ui/groups/{{.Name}}"><b>{{.Name}}</b></a></td>
+      <td><a href="/ui/groups/{{pathesc .Name}}"><b>{{.Name}}</b></a></td>
       <td>{{.Members}}</td>
       <td>{{.Priority}}</td>
       <td>{{if .Keys}}{{join .Keys ", "}}{{else}}<span class="rn-muted">nothing yet</span>{{end}}</td>
@@ -18,6 +19,7 @@
     {{- end}}
     </tbody>
   </table>
+  </div>
   {{- else}}
   <p class="rn-muted">No groups yet.</p>
   {{- end}}
@@ -27,7 +29,7 @@
   <form method="post" action="/ui/groups">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" required maxlength="64" placeholder="e.g. North campus"></div>
-    <div class="rn-field"><label for="priority">Priority</label><input type="number" id="priority" name="priority" value="0"><small>When a room is in several groups, the higher priority wins.</small></div>
+    <div class="rn-field"><label for="priority">Wins ties (higher number wins)</label><input type="number" id="priority" name="priority" value="0" class="rn-short" aria-describedby="prio-help"><small id="prio-help">When a room is in several groups that set the same thing, the group with the higher number wins.</small></div>
     <button type="submit">Create</button>
   </form>
 </div>

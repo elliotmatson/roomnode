@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="rn-head">
   <h1>Rooms</h1>
-  <p>Every room that has joined this fleet. Click one to see its screen and control it.</p>
+  <p>Every room connected to this orchestrator. Choose one to see its screen and control it.</p>
 </div>
 <div id="live" data-live-id="fleet">
 <div class="rn-grid rn-stats">
@@ -12,8 +12,9 @@
 </div>
 <div class="rn-card">
   {{- if .D.Devices}}
+  <div class="rn-scroll">
   <table class="rn-table">
-    <thead><tr><th>Room</th><th>Status</th><th>Showing</th><th>Last seen</th><th>Groups</th><th>Version</th><th>Settings</th></tr></thead>
+    <thead><tr><th>Room</th><th>Status</th><th>On screen</th><th>Last seen</th><th>Groups</th><th>Software</th><th>Settings</th></tr></thead>
     <tbody>
     {{- range .D.Devices}}
     <tr>
@@ -28,8 +29,9 @@
     {{- end}}
     </tbody>
   </table>
+  </div>
   {{- else}}
-  <p>No rooms yet. <a href="/ui/tokens">Make an enrollment token</a> and enter it on a room's own dashboard (Settings → Fleet) to add it.</p>
+  <p>No rooms yet. <a href="/ui/tokens">Add a room</a>: make a joining code here and type it into the room's own dashboard (System → Orchestrator).</p>
   {{- end}}
 </div>
 </div>
