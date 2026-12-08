@@ -11,12 +11,12 @@ Builds flashable disk images and signed A/B update bundles for:
 Base: Debian 13 (trixie), built with [mkosi](https://github.com/systemd/mkosi)
 (CI pins v25.3). Updates: [RAUC](https://rauc.io) verity bundles.
 
-> **Status: unverified.** Nothing here has been built or booted yet. The
-> configs were written against the mkosi, systemd-repart, RAUC, GRUB and
-> Raspberry Pi firmware documentation as remembered, then checked only
-> statically (see [What is verified](#what-is-verified)). Expect the first CI
-> run to need fixes. Each risky assumption is listed under
-> [Unverified assumptions](#unverified-assumptions).
+> **Status: builds in CI, not yet booted.** The `image` workflow builds the
+> disk image and a dev-key-signed RAUC bundle for every target (run
+> [48102567140](https://github.com/elliotmatson/roomnode/actions/runs/48102567140)).
+> Nothing has been flashed or booted on hardware yet. Boot-time behaviour
+> (GRUB/tryboot, the initramfs overlays, RAUC install and rollback) is still
+> unverified; see [Unverified assumptions](#unverified-assumptions).
 
 ## Layout
 
@@ -312,7 +312,22 @@ license acceptance and never baked in.
 
 ## What is verified
 
-On macOS, without building anything:
+In CI (`image` workflow, run
+[48102567140](https://github.com/elliotmatson/roomnode/actions/runs/48102567140)):
+
+- mkosi v25.3 with the Fedora 43 tools tree builds the full disk image for
+  each target: Debian packages install (including Tailscale on all targets and,
+  on the Pi, the Raspberry Pi repo's 6.18 kernel), and `mkosi.postinst.chroot`
+  succeeds. That includes the GRUB EFI image with `squash4` on the NUC and Pi
+  firmware/kernel/DTB staging on the Pi.
+- systemd-repart lays out every partition. `SplitArtifacts=partitions` writes
+  `roomnode-<target>.root.raw` (3.0G); the NUC disk image is 6.5G sparse and
+  uses about 0.8G.
+- `make-bundle.sh` builds and verifies a `.raucb` for each target with the dev
+  keys (NUC 788M, pi4 818M), and the workflow uploads image, bundle and checksums.
+- `ci.yml`: shellcheck, `go vet`, `go test`, and `roomnoded` cross-builds pass.
+
+On macOS:
 
 - `go test ./...` and `go vet ./...` pass; workflows parse (`yamllint`).
 - Every script passes `sh -n` / `bash -n` (`image/scripts/lint.sh`;
@@ -326,31 +341,22 @@ On macOS, without building anything:
 
 ## Unverified assumptions
 
-Ordered by how likely they are to bite on the first real build:
+Ordered by how likely they are to bite on first boot:
 
-1. **mkosi details** (v25.3): profile directories in `mkosi.conf.d/<dir>/`
-   pick up their own `mkosi.extra`/`mkosi.repart`/`mkosi.sandbox`/`mkosi.skeleton`
-   (confirmed by reading mkosi v25.3 `config.py`; matching a list of profiles
-   needs one `Profiles=|name` line per profile — a single `Profiles=pi4 pi5`
-   matched nothing, which is why the Raspberry Pi repo was missing in the
-   first CI run);
-   `SplitArtifacts=partitions` + repart `SplitName=` producing
-   `roomnode-<target>*.root.raw` / `.boot.raw` (make-bundle globs for these);
-   output naming with `--output` + `--image-version`; `IMAGE_VERSION` landing
-   in `/usr/lib/os-release`; `Repositories=` enabling Debian components.
-2. **Package names:** now checked against the live trixie indexes (Debian
-   main/contrib/non-free/non-free-firmware for amd64 and arm64, and
-   archive.raspberrypi.com trixie arm64): every listed package exists,
-   including `linux-image-rpi-v8` / `linux-image-rpi-2712` (RPi repo). The
-   apt key fingerprints in `fetch-apt-keys.sh` matched the downloaded keys in
-   CI (Tailscale `2596A99E…5868`, Raspberry Pi `CF8A1AF5…303E`).
-3. **Pi boot files:** paths are confirmed from the RPi repo's
-   `Contents-arm64` (firmware in `/usr/lib/raspi-firmware`, DTBs in
-   `/usr/lib/modules/<kver>/dtb/broadcom/` for the 6.18 kernels, or
-   `/usr/lib/linux-image-<kver>/broadcom/` before; `overlays/` beside it). Still
-   unverified: kernel package hooks (`raspi-firmware`'s `/boot/firmware` hooks) not failing inside
-   mkosi; `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`; GPT +
-   Microsoft-basic-data type for the FAT partitions; `autoboot.txt` on p1.
+1. **mkosi details** (v25.3), now settled by CI: profile directories pick up
+   their own trees; matching several profiles needs one `Profiles=|name` line
+   per profile (a single `Profiles=pi4 pi5` matched nothing, which is why the
+   first CI run had no Raspberry Pi repo); split-artifact naming matches what
+   `make-bundle.sh` globs. Still unchecked: `IMAGE_VERSION` in
+   `/usr/lib/os-release` on a booted system.
+2. **Package names:** all install in CI. The apt key fingerprints in
+   `fetch-apt-keys.sh` matched the downloaded keys (Tailscale `2596A99E…5868`,
+   Raspberry Pi `CF8A1AF5…303E`).
+3. **Pi boot files:** staging works in CI. The 6.18 RPi kernels keep DTBs in
+   `/usr/lib/modules/<kver>/dtb/broadcom/` (older ones in
+   `/usr/lib/linux-image-<kver>/broadcom/`), and the postinst checks both.
+   Unverified on hardware: `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`;
+   GPT with Microsoft-basic-data FAT partitions; `autoboot.txt` on p1; tryboot.
 4. **GRUB:** reading kernel/initrd from the squashfs slot via `squash4`; the
    `regexp` used to find the boot disk; `save_env` on the FAT ESP.
 5. **initramfs-tools:** `root=/dev/disk/by-partlabel/...` with
@@ -363,7 +369,7 @@ Ordered by how likely they are to bite on the first real build:
 7. **RAUC:** hook env (`RAUC_SLOT_NAME`, `RAUC_SLOT_MOUNT_POINT` for a vfat
    slot on `slot-post-install`); `type=raw` slots for EROFS/squashfs images; custom
    backend semantics around `set-state bad` during install.
-8. **Display integration:** greetd/sway/roomnoded wiring comes from
-   `deploy/display` (another branch) via `deploy-map.txt`; paths there may
-   still change.
+8. **Display integration:** greetd/sway/roomnoded and `roomnode-helper` units
+   come from `deploy/display` via `deploy-map.txt` and are enabled in the
+   image. Nothing has run on an image-built system yet.
 9. Secure Boot is not supported (unsigned GRUB).
