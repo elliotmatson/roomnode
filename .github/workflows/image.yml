@@ -144,8 +144,17 @@ jobs:
             cp "$out/roomnode-${{ matrix.target }}.iso" "$dist/$name.iso"
           fi
           (cd "$dist" && sha256sum ./* >"$name.sha256")
-          ls -lh "$dist"
+          # The ISO is its own artifact, so it can be downloaded without the
+          # disk image and bundle (GitHub zips each artifact as a whole).
+          isodist="$RUNNER_TEMP/isodist"
+          mkdir -p "$isodist"
+          if [ -f "$dist/$name.iso" ]; then
+            mv "$dist/$name.iso" "$isodist/"
+            cp "$dist/$name.sha256" "$isodist/"
+          fi
+          ls -lh "$dist" "$isodist"
           echo "DIST=$dist" >>"$GITHUB_ENV"
+          echo "ISODIST=$isodist" >>"$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -153,6 +162,14 @@ jobs:
           path: ${{ env.DIST }}/*
           if-no-files-found: error
           compression-level: 0 # already xz / squashfs
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'nuc'
+        with:
+          name: roomnode-nuc-iso
+          path: ${{ env.ISODIST }}/*
+          if-no-files-found: error
+          compression-level: 0
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

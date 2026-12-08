@@ -88,13 +88,14 @@ jobs:
               --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
           echo "testing image run $RUN_ID"
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc -D /mnt/work/dl
-          ls -lh /mnt/work/dl
           if [ "${{ matrix.mode }}" = img ]; then
+            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc -D /mnt/work/dl
             echo "IMAGE=$(ls /mnt/work/dl/*.img.xz | head -n1)" >>"$GITHUB_ENV"
           else
+            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc-iso -D /mnt/work/dl
             echo "IMAGE=$(ls /mnt/work/dl/*.iso | head -n1)" >>"$GITHUB_ENV"
           fi
+          ls -lh /mnt/work/dl
 
       - name: install from USB in QEMU
         env:
