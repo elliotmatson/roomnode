@@ -27,6 +27,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
 	"github.com/elliotmatson/roomnode/internal/config"
+	"github.com/elliotmatson/roomnode/internal/calendar"
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/fleet"
@@ -77,6 +78,19 @@ func main() {
 		}
 		return out
 	}
+	cal := &calendar.Feed{Log: log, URL: func() string {
+		if dm == nil {
+			return ""
+		}
+		return dm.CalendarURL()
+	}}
+	idleEvents := func() []display.IdleEvent {
+		var out []display.IdleEvent
+		for _, e := range cal.Upcoming(6) {
+			out = append(out, display.IdleEvent{Title: e.Title, Start: e.Start, End: e.End, AllDay: e.AllDay, Location: e.Location})
+		}
+		return out
+	}
 	idleZone := func() string {
 		if sysSec == nil {
 			return ""
@@ -84,7 +98,7 @@ func main() {
 		return sysSec.Zone()
 	}
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
@@ -301,6 +315,18 @@ func main() {
 	}
 	go fc.Run(ctx)
 	go disc.Run(ctx)
+	if dm != nil {
+		cal.Zone = idleZone
+		go cal.Run(ctx)
+		changes, _ := cfg.Subscribe()
+		go func() {
+			for c := range changes {
+				if c.Section == "display" {
+					cal.Changed()
+				}
+			}
+		}()
+	}
 	serve(log, "dashboard", *webAddr, dash.Handler())
 	serve(log, "status websocket", *wsAddr, srv.Status())
 	serve(log, "BirdDog-compatible API", *apiAddr, srv.API())

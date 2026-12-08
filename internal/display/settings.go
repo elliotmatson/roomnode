@@ -40,7 +40,11 @@ type Settings struct {
 	IdleLogo       string `json:"idle_logo"`       // path to an image file under MediaRoot
 	IdleBackground string `json:"idle_background"` // likewise, shown behind the clock
 	IdleMessage    string `json:"idle_message"`
-	IdleShowInfo   bool   `json:"idle_show_info"` // device name and addresses at the bottom
+	// IdleCalendar is an iCal (.ics) address whose upcoming events are
+	// listed beside the clock; IdleCalendarTitle heads the list.
+	IdleCalendar      string `json:"idle_calendar"`
+	IdleCalendarTitle string `json:"idle_calendar_title"`
+	IdleShowInfo      bool   `json:"idle_show_info"` // device name and addresses at the bottom
 }
 
 // MediaRoot is the only directory the slides folder and the idle logo may
@@ -103,6 +107,16 @@ func (s Settings) Validate() error {
 	}
 	if s.IdleBackground != "" && (!underMediaRoot(s.IdleBackground) || !imageExtRE.MatchString(s.IdleBackground)) {
 		errs = append(errs, fmt.Errorf("background must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
+	}
+	if s.IdleCalendar != "" {
+		u, err := url.Parse(s.IdleCalendar)
+		if err != nil || u.Host == "" || strings.ContainsAny(s.IdleCalendar, " \n\r\t") ||
+			(u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "webcal" && u.Scheme != "webcals") {
+			errs = append(errs, errors.New("calendar address isn't valid: copy the calendar's iCal (.ics) link, starting with https:// or webcal://"))
+		}
+	}
+	if len(s.IdleCalendarTitle) > 60 {
+		errs = append(errs, errors.New("calendar heading can be at most 60 characters"))
 	}
 	if s.SlidesInterval < 1 || s.SlidesInterval > 86400 {
 		errs = append(errs, errors.New("seconds per slide must be between 1 and 86400"))
@@ -174,6 +188,9 @@ const (
 	GroupOutput  = "output"
 )
 
+// CalendarURL is the idle screen's calendar address ("" when none).
+func (m *Manager) CalendarURL() string { return m.settings().IdleCalendar }
+
 // pictureField is a choice of the pictures uploaded on the Media page.
 func (m *Manager) pictureField(key, label, help string) config.Field {
 	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "select", Help: help,
@@ -220,6 +237,9 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
 			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
 		m.pictureField("idle_logo", "Logo", "Shown above the clock. Upload pictures on the Media page."),
+		{Group: GroupIdle, Key: "idle_calendar", Label: "Calendar", Type: "string", Placeholder: "https://calendar.google.com/…/basic.ics",
+			Help: "Optional. An iCal (.ics) link, like a room's public Google, Outlook or Planning Center calendar. The next events show beside the clock."},
+		{Group: GroupIdle, Key: "idle_calendar_title", Label: "Calendar heading", Type: "string", Placeholder: "Coming up"},
 		m.pictureField("idle_background", "Background", "Shown behind the clock, darkened so the text stays readable."),
 
 		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,

@@ -58,7 +58,7 @@ type Options struct {
 	// Timezone returns the IANA time zone the idle clock shows ("" for
 	// the system's). Calendar returns upcoming events for the idle screen.
 	Timezone func() string
-	Calendar func() (title string, events []IdleEvent)
+	Calendar func() []IdleEvent
 	// Pictures lists the uploaded pictures (paths) offered as logo and
 	// background.
 	Pictures func() []string

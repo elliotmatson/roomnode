@@ -3,13 +3,15 @@ module github.com/elliotmatson/roomnode
 go 1.26.0
 
 require (
+	github.com/apognu/gocal v0.9.1
+	github.com/ebitengine/purego v0.11.3
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.64.0
 )
 
 require (
+	github.com/ChannelMeter/iso8601duration v0.0.0-20150204201828-8da3af7a2a61 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect

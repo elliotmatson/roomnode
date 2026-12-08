@@ -146,8 +146,9 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	if m.opt.Timezone != nil {
 		in.Timezone = m.opt.Timezone()
 	}
-	if m.opt.Calendar != nil {
-		in.CalendarTitle, in.Calendar = m.opt.Calendar()
+	if m.opt.Calendar != nil && s.IdleCalendar != "" {
+		in.Calendar = m.opt.Calendar()
+		in.CalendarTitle = s.IdleCalendarTitle
 	}
 	return in
 }
