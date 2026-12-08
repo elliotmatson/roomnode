@@ -45,13 +45,20 @@ func NewNUT(env Env) *Addon[NUTSettings] {
 		Name: "nut", Title: "UPS server (NUT)", Unit: NUTUnit,
 		Defaults: NUTSettings{UPSName: "ups", Driver: "usbhid-ups", Port: "auto", Listen: StringList{"0.0.0.0"}, Users: NUTUsers{}},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "ups_name", Label: "UPS name", Type: "string", Help: "Clients monitor <ups_name>@<this host>"},
-			{Key: "driver", Label: "Driver", Type: "string", Help: "e.g. usbhid-ups, blazer_usb, nutdrv_qx"},
-			{Key: "port", Label: "Driver port", Type: "string", Help: "auto for USB, or a /dev path"},
-			{Key: "description", Label: "Description", Type: "string"},
-			{Key: "listen", Label: "Listen addresses", Type: "text", Help: "One per line, addr or addr:port (default port 3493)"},
-			{Key: "users", Label: "Users", Type: "text", Help: `JSON list: [{"name":"monuser","password":"...","role":"secondary"}]`},
+			{Key: "enabled", Label: "Share the UPS on the network", Type: "bool", Help: "Other computers can watch this UPS and shut down safely when the power fails."},
+			{Key: "ups_name", Label: "UPS name", Type: "string", Placeholder: "ups", Help: "Other computers watch <UPS name>@<this device>."},
+			{Key: "driver", Label: "Driver", Type: "string", Placeholder: "usbhid-ups", Help: "usbhid-ups works for most USB UPSes (APC, CyberPower, Eaton)."},
+			{Key: "port", Label: "Connection", Type: "string", Placeholder: "auto", Advanced: true, Help: "auto for USB, or a /dev path for a serial cable."},
+			{Key: "description", Label: "Description", Type: "string", Advanced: true},
+			{Key: "listen", Label: "Listen on", Type: "list", Placeholder: "0.0.0.0", Advanced: true,
+				Help: "IP addresses, one per line. 0.0.0.0 means every network. Add :port for a port other than 3493."},
+			{Key: "users", Label: "Logins for other computers", Type: "table",
+				Help: "Each computer that watches the UPS logs in with one of these. Primary may turn the UPS off; most should be Secondary.",
+				Columns: []config.Field{
+					{Key: "name", Label: "Name", Type: "string", Placeholder: "monuser"},
+					{Key: "password", Label: "Password", Type: "password"},
+					{Key: "role", Label: "Role", Type: "select", Choices: []config.Option{{Value: "secondary", Label: "Secondary"}, {Value: "primary", Label: "Primary"}}},
+				}},
 		},
 		Validate: func(s *NUTSettings) error {
 			if !nutNameRe.MatchString(s.UPSName) {

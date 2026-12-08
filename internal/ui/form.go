@@ -287,7 +287,9 @@ func parseTable(name string, f config.Field, cur any, form url.Values) (any, boo
 		row := map[string]any{}
 		empty := true
 		for _, c := range f.Columns {
-			if c.Type != "bool" && c.Type != "password" && strings.TrimSpace(form.Get(prefix+c.Key)) != "" {
+			// Toggles, secrets and drop-downs always have a value, so only
+			// typed-in columns decide whether a row is blank.
+			if c.Type != "bool" && c.Type != "password" && c.Type != "select" && strings.TrimSpace(form.Get(prefix+c.Key)) != "" {
 				empty = false
 			}
 		}

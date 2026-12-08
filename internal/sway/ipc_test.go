@@ -163,3 +163,25 @@ func TestSocketPath(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+// Stale sockets from a crashed sway are skipped for the live one, even
+// when the stale one is newer or sorts last.
+func TestSocketPathSkipsStale(t *testing.T) {
+	t.Setenv("SWAYSOCK", "")
+	dir, err := os.MkdirTemp("/tmp", "rn-sway")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer os.RemoveAll(dir)
+	live := filepath.Join(dir, "sway-ipc.997.8210.sock")
+	l, err := net.Listen("unix", live)
+	if err != nil {
+		t.Skip(err)
+	}
+	defer l.Close()
+	stale := filepath.Join(dir, "sway-ipc.997.9402.sock")
+	os.WriteFile(stale, nil, 0o600)
+	if p, err := SocketPath(dir); err != nil || p != live {
+		t.Fatalf("got %s %v, want %s", p, err, live)
+	}
+}

@@ -19,8 +19,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Message types.
@@ -79,8 +81,9 @@ func ReadMessage(r io.Reader) (typ uint32, payload []byte, err error) {
 	return typ, payload, nil
 }
 
-// SocketPath returns $SWAYSOCK, or the newest-named sway socket under
-// runtimeDir (e.g. /run/user/1000) when SWAYSOCK is unset.
+// SocketPath returns $SWAYSOCK, or a sway socket under runtimeDir (e.g.
+// /run/user/1000) when SWAYSOCK is unset. Sway leaves stale sockets behind
+// when it crashes, so the newest one that accepts a connection is chosen.
 func SocketPath(runtimeDir string) (string, error) {
 	if p := os.Getenv("SWAYSOCK"); p != "" {
 		return p, nil
@@ -92,7 +95,21 @@ func SocketPath(runtimeDir string) (string, error) {
 	if len(m) == 0 {
 		return "", fmt.Errorf("sway ipc: no SWAYSOCK and no sway-ipc.*.sock in %q (is sway running?)", runtimeDir)
 	}
-	return m[len(m)-1], nil
+	sort.SliceStable(m, func(i, j int) bool { return modTime(m[i]).After(modTime(m[j])) })
+	for _, p := range m {
+		if c, err := net.DialTimeout("unix", p, 250*time.Millisecond); err == nil {
+			c.Close()
+			return p, nil
+		}
+	}
+	return m[0], nil
+}
+
+func modTime(p string) time.Time {
+	if fi, err := os.Stat(p); err == nil {
+		return fi.ModTime()
+	}
+	return time.Time{}
 }
 
 // Client is a request/response connection to sway. Safe for concurrent use.

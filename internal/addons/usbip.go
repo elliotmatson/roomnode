@@ -42,8 +42,9 @@ func NewUSBIP(env Env) *Addon[USBIPSettings] {
 		Name: "usbip", Title: "USB/IP", Unit: USBIPUnit, GeneratedUnit: true,
 		Defaults: USBIPSettings{Devices: StringList{}},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "devices", Label: "Exported devices", Type: "text", Help: "USB bus IDs, one per line (e.g. 1-1.2; see `usbip list -l`)"},
+			{Key: "enabled", Label: "Share USB devices over the network", Type: "bool"},
+			{Key: "devices", Label: "USB devices to share", Type: "list", Placeholder: "1-1.2",
+				Help: "One USB bus ID per line, like 1-1.2. Run `usbip list -l` on the device to see them."},
 		},
 		Validate: func(s *USBIPSettings) error {
 			seen := map[string]bool{}
