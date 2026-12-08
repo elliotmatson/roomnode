@@ -1,0 +1,13 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>Welcome to roomnode</h1>
+  <p>Choose an admin password for this device's dashboard. You can add single sign-on later.</p>
+  <form method="post" action="/setup">
+    <label for="pw">Admin password</label>
+    <input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required autofocus>
+    <label for="pw2">Confirm password</label>
+    <input id="pw2" type="password" name="confirm" autocomplete="new-password" minlength="{{.MinPassword}}" required>
+    <button type="submit">Set password</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,41 @@
+{{define "content"}}
+<section class="card">
+  <h1>{{.Device.Hostname}}</h1>
+  <dl class="info">
+    {{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+  </dl>
+  {{if .CanIdentify}}
+  <form method="post" action="/identify">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit">Identify</button>
+  </form>
+  {{end}}
+</section>
+
+<section class="card">
+  <h2>On screen</h2>
+  <p class="now"><strong>{{.Status.Current}}</strong>
+    {{if .Status.Connected}}<span class="pill on">connected</span>{{end}}
+    {{if .Status.Resolution}}<span class="pill">{{.Status.Resolution}}{{if .Status.FrameRate}} @ {{.Status.FrameRate}}{{end}}</span>{{end}}
+  </p>
+  <ul class="sources">
+  {{range .Sources}}
+    <li class="{{if eq .Name $.Status.Current}}current{{end}}">
+      <form method="post" action="/select">
+        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit" {{if eq .Name $.Status.Current}}disabled{{end}}>{{.Name}}</button>
+        <span class="kind">{{.Kind}}</span>
+      </form>
+    </li>
+  {{end}}
+  </ul>
+</section>
+
+<section class="card">
+  <h2>Settings</h2>
+  <ul class="sections">
+  {{range .Sections}}<li><a href="/sections/{{.Name}}">{{.Title}}</a>{{if .LoadError}} <span class="pill bad" title="{{.LoadError}}">stored value rejected</span>{{end}}</li>{{end}}
+  </ul>
+</section>
+{{end}}

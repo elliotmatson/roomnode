@@ -1,0 +1,31 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · {{.Device.Hostname}} · roomnode</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <a class="brand" href="/">roomnode</a>
+  <span class="host">{{.Device.Hostname}}</span>
+  {{if .Session}}
+  <nav>
+    <a href="/">Overview</a>
+    {{range .Sections}}<a href="/sections/{{.Name}}">{{.Title}}</a>{{end}}
+  </nav>
+  <form method="post" action="/logout" class="logout">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <span class="user">{{.Session.User}}</span>
+    <button type="submit">Log out</button>
+  </form>
+  {{end}}
+</header>
+<main>
+{{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p class="msg ok" role="status">{{.Notice}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>{{end}}
