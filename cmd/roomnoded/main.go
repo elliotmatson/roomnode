@@ -87,10 +87,34 @@ func main() {
 		snapshot = (&screen.Capturer{}).Capture
 	}
 
+	reboot := func() error {
+		if out, err := exec.Command("systemctl", "reboot").CombinedOutput(); err != nil {
+			log.Error("reboot failed", "err", err, "output", strings.TrimSpace(string(out)))
+			return err
+		}
+		return nil
+	}
+	// OS updates only on image installs, where RAUC is configured; other
+	// devices don't advertise them and the orchestrator leaves them out.
+	var updater fleet.Updater
+	if _, err := os.Stat("/etc/rauc/system.conf"); err == nil {
+		updater = fleet.RAUCUpdater{Reboot: func() { _ = reboot() }}
+	}
+	// Identify: the display shows the device's name for a while.
+	var identify func(context.Context, time.Duration) error
+	if dm != nil {
+		if id, ok := any(dm).(interface {
+			Identify(context.Context, time.Duration) error
+		}); ok {
+			identify = id.Identify
+		}
+	}
+
 	fc := fleet.New(fleet.Options{
 		CredentialPath: filepath.Join(*stateDir, "fleet-credential.json"),
 		Store:          fleetStore{cfg},
 		Version:        version,
+		Updater:        updater,
 		CurrentSource:  func() string { return mgr.Status().Current },
 		Addons: func() map[string]string {
 			out := map[string]string{}
@@ -141,12 +165,11 @@ func main() {
 			return out
 		},
 		SelectSource: mgr.Select,
+		Identify:     identify,
 		// Restart: shut down cleanly; systemd (Restart=always) starts us again.
 		Restart:  func() error { stop(); return nil },
-		Reboot:   func() error { return exec.Command("systemctl", "reboot").Run() },
+		Reboot:   reboot,
 		Snapshot: snapshot,
-		// Identify is not implemented on the device yet; the orchestrator
-		// greys that control out.
 		Sections: cfg,
 		Logger:   log,
 	})
@@ -177,13 +200,6 @@ func main() {
 		log.Warn("config load", "err", err)
 	}
 
-	reboot := func() error {
-		if out, err := exec.Command("systemctl", "reboot").CombinedOutput(); err != nil {
-			log.Error("reboot failed", "err", err, "output", strings.TrimSpace(string(out)))
-			return err
-		}
-		return nil
-	}
 	webOpts := web.Options{
 		Store:   cfg,
 		Auth:    authn,
@@ -203,6 +219,9 @@ func main() {
 		dm.SetSetup(authn.NeedsSetup, portOf(*webAddr))
 		webOpts.AirPlay = dm.AirPlay
 		webOpts.Screen = snapshot
+	}
+	if identify != nil {
+		webOpts.Identify = func() error { return identify(ctx, 15*time.Second) }
 	}
 	dash, err := web.New(webOpts)
 	if err != nil {
