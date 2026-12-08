@@ -23,14 +23,16 @@ sudo apt install \
   uxplay avahi-daemon libnss-mdns \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
   gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-vaapi \
-  intel-media-va-driver vainfo \
+  intel-media-va-driver i965-va-driver vainfo \
   pipewire pipewire-pulse wireplumber gstreamer1.0-pipewire \
   polkitd
 ```
 
 `gstreamer1.0-plugins-bad` provides `waylandsink`, which UxPlay uses
 (`-vs waylandsink`). `intel-media-va-driver` gives hardware H.264/HEVC decode
-on Intel NUCs (`vainfo` should list VAProfileH264*). The NDI runtime and
+on Intel NUCs from Broadwell (5th generation) on, and `i965-va-driver` on
+older ones such as Haswell (H.264 only); libva picks whichever works
+(`vainfo` should list VAProfileH264*). The NDI runtime and
 viewer are installed by the NDI add-on, not here.
 
 ## Install

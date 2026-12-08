@@ -3,6 +3,8 @@
 # (mode 0755). Run by greetd as the "roomnode" user on tty1.
 export XDG_SESSION_TYPE=wayland
 export XDG_CURRENT_DESKTOP=sway
-# Intel NUCs: prefer the iHD VA-API driver for hardware video decode.
-export LIBVA_DRIVER_NAME="${LIBVA_DRIVER_NAME:-iHD}"
+# VA-API driver: not forced. On Intel graphics libva tries iHD (Broadwell,
+# 5th generation, and newer) and then i965 (older NUCs, e.g. Haswell), so
+# each NUC gets the driver that supports it. Set LIBVA_DRIVER_NAME in the
+# environment to override.
 exec systemd-cat --identifier=sway sway --config /etc/roomnode/sway.conf
