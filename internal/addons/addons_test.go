@@ -17,11 +17,14 @@ type rig struct {
 	run *FakeRunner
 	fs  *MemFS
 	env Env
+
+	unitEnv map[string]string
 }
 
 func newRig() *rig {
 	r := &rig{svc: NewFakeServices(), run: NewFakeRunner(), fs: NewMemFS()}
-	r.env = Env{BaseDir: "/var/lib/roomnode/addons", UnitDir: "/run/systemd/system", Services: r.svc, Run: r.run, FS: r.fs}
+	r.env = Env{BaseDir: "/var/lib/roomnode/addons", UnitDir: "/run/systemd/system", Services: r.svc, Run: r.run, FS: r.fs,
+		UnitEnv: func(context.Context, string) (map[string]string, error) { return r.unitEnv, nil }}
 	return r
 }
 
@@ -428,6 +431,59 @@ func TestBeszelManagedEnvFileAndRevert(t *testing.T) {
 	}
 	if want := []string{"daemon-reload", "restart beszel-agent.service"}; !slices.Equal(r.svc.Calls, want) {
 		t.Errorf("calls = %v, want %v", r.svc.Calls, want)
+	}
+}
+
+func TestSatelliteReadsInExistingSettings(t *testing.T) {
+	r := newRig()
+	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	const cfgPath = "/home/satellite/satellite-config.json"
+	orig := `{"remoteIp":"127.0.0.1","remotePort":16622,"installationName":"Hall","restEnabled":true}`
+	r.fs.Files[cfgPath] = []byte(orig)
+	a := NewSatellite(r.env)
+	a.Adopt(context.Background())
+	// Settings stored before they were read in (no host, not managed).
+	set(t, a, `{"enabled":true,"manage_config":false,"port":16622,"config_path":"`+cfgPath+`"}`)
+	got := a.Get().(SatelliteSettings)
+	if got.Host != "127.0.0.1" || got.DeviceName != "Hall" || got.ManageConfig {
+		t.Fatalf("after load: %+v", got)
+	}
+	if string(r.fs.Files[cfgPath]) != orig || hasCall(r.svc.Calls, "restart satellite.service") {
+		t.Fatalf("existing setup touched: %q %v", r.fs.Files[cfgPath], r.svc.Calls)
+	}
+	// Changing a setting from the dashboard (which keeps hidden keys) manages it.
+	set(t, a, `{"enabled":true,"manage_config":false,"host":"10.0.0.9","port":16622,"device_name":"Hall","config_path":"`+cfgPath+`"}`)
+	if !a.Get().(SatelliteSettings).ManageConfig || !strings.Contains(string(r.fs.Files[cfgPath]), `"remoteIp": "10.0.0.9"`) ||
+		!strings.Contains(string(r.fs.Files[cfgPath]), `"restEnabled": true`) {
+		t.Fatalf("change not applied: %q", r.fs.Files[cfgPath])
+	}
+}
+
+func TestBeszelReadsInExistingSettings(t *testing.T) {
+	r := newRig()
+	r.svc.States[BeszelUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	r.unitEnv = ParseUnitEnv(`PORT=45876 "KEY=ssh-ed25519 AAAAold" TOKEN=tok HUB_URL=https://hub.example`)
+	a := NewBeszel(r.env)
+	a.Adopt(context.Background())
+	set(t, a, `{"enabled":true,"manage_config":false,"port":45876}`)
+	got := a.Get().(BeszelSettings)
+	if got.Key != "ssh-ed25519 AAAAold" || got.Token != "tok" || got.HubURL != "https://hub.example" || got.ManageConfig {
+		t.Fatalf("after load: %+v", got)
+	}
+	if _, ok := r.fs.Files["/var/lib/roomnode/addons/beszel/beszel-agent.env"]; ok || hasCall(r.svc.Calls, "restart beszel-agent.service") {
+		t.Fatalf("existing setup touched: %v", r.svc.Calls)
+	}
+	set(t, a, `{"enabled":true,"manage_config":false,"port":45876,"key":"ssh-ed25519 AAAAnew","token":"********","hub_url":"https://hub.example"}`)
+	env := string(r.fs.Files["/var/lib/roomnode/addons/beszel/beszel-agent.env"])
+	if !strings.Contains(env, `KEY="ssh-ed25519 AAAAnew"`) || !strings.Contains(env, `TOKEN="tok"`) {
+		t.Fatalf("env = %q", env)
+	}
+}
+
+func TestParseUnitEnv(t *testing.T) {
+	m := ParseUnitEnv(`PORT=45876 "KEY=ssh-ed25519 AAAA x" TOKEN=a-b HUB_URL=https://h` + "\n")
+	if m["PORT"] != "45876" || m["KEY"] != "ssh-ed25519 AAAA x" || m["TOKEN"] != "a-b" || m["HUB_URL"] != "https://h" {
+		t.Fatalf("%v", m)
 	}
 }
 

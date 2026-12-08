@@ -1,8 +1,10 @@
 package addons
 
 import (
+	"context"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -11,8 +13,9 @@ import (
 // BeszelSettings configures the Beszel monitoring agent.
 type BeszelSettings struct {
 	Base
-	// ManageConfig: when false (default for an adopted install) roomnode only
-	// starts/stops beszel-agent.service and leaves its Environment= alone.
+	// ManageConfig lets roomnode override the unit's Environment=. Hidden
+	// in the dashboard: an existing agent's settings are read in at startup
+	// and it turns on by itself once any of them is changed.
 	ManageConfig bool   `json:"manage_config"`
 	Key          string `json:"key"` // hub public key, "ssh-ed25519 AAAA..."
 	Port         int    `json:"port"`
@@ -28,11 +31,9 @@ const BeszelUnit = "beszel-agent.service"
 func NewBeszel(env Env) *Addon[BeszelSettings] {
 	return New(Spec[BeszelSettings]{
 		Name: "beszel", Title: "Beszel agent", Unit: BeszelUnit,
-		Defaults: BeszelSettings{Port: 45876},
+		Defaults: BeszelSettings{ManageConfig: true, Port: 45876},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Send system stats to Beszel", Type: "bool", Help: "Beszel is a small monitoring dashboard for CPU, memory and temperature."},
-			{Key: "manage_config", Label: "Let roomnode manage the settings below", Type: "bool",
-				Help: "Off: roomnode only starts and stops the service that was already set up here, and leaves its own settings alone."},
 			{Key: "key", Label: "Hub public key", Type: "string", Placeholder: "ssh-ed25519 …", Help: "Copy it from the Beszel hub's Add System window."},
 			{Key: "port", Label: "Port", Type: "int", Placeholder: "45876", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "hub_url", Label: "Hub address", Type: "string", Placeholder: "https://beszel.example.com", Advanced: true, Help: "Optional: lets the agent connect to the hub itself."},
@@ -73,8 +74,20 @@ func NewBeszel(env Env) *Addon[BeszelSettings] {
 				DropIns: map[string]string{BeszelUnit: beszelDropIn(envFile)},
 			}, nil
 		},
-		Adopt: func(s BeszelSettings) BeszelSettings {
+		Adopt: func(ctx context.Context, env Env, s BeszelSettings) BeszelSettings {
 			s.Enabled, s.ManageConfig = true, false
+			if env.UnitEnv == nil {
+				return s
+			}
+			if m, err := env.UnitEnv(ctx, BeszelUnit); err == nil {
+				s.Key, s.HubURL, s.Token = m["KEY"], m["HUB_URL"], m["TOKEN"]
+				for _, k := range []string{"LISTEN", "PORT"} {
+					if p, err := strconv.Atoi(m[k]); err == nil && p > 0 {
+						s.Port = p
+						break
+					}
+				}
+			}
 			return s
 		},
 		Redact: func(s BeszelSettings) BeszelSettings {
@@ -87,6 +100,24 @@ func NewBeszel(env Env) *Addon[BeszelSettings] {
 			if n.Token == Redacted {
 				n.Token = prev.Token
 			}
+			if n.ManageConfig {
+				return
+			}
+			// Settings saved before they were read in: keep the existing ones.
+			if n.Key == "" {
+				n.Key = prev.Key
+			}
+			if n.HubURL == "" {
+				n.HubURL = prev.HubURL
+			}
+			if n.Token == "" {
+				n.Token = prev.Token
+			}
+			if n.Port == 0 {
+				n.Port = prev.Port
+			}
+			n.ManageConfig = n.Key != prev.Key || n.Port != prev.Port ||
+				n.HubURL != prev.HubURL || n.Token != prev.Token
 		},
 	}, env)
 }

@@ -86,7 +86,7 @@ type Spec[T Settings] struct {
 	Version []string
 	// Adopt, if set, is applied to Defaults when the unit already exists and
 	// is enabled or running before roomnode has been configured for it.
-	Adopt func(T) T
+	Adopt func(ctx context.Context, env Env, s T) T
 	// Redact hides secrets in Get; KeepSecrets restores them on Set when the
 	// incoming value still holds the Redacted placeholder.
 	Redact      func(T) T
@@ -200,8 +200,10 @@ func (a *Addon[T]) Adopt(ctx context.Context) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if !a.applied {
-			a.cur = a.spec.Adopt(a.cur)
-			a.spec.Defaults = a.spec.Adopt(a.spec.Defaults)
+			// Read the existing setup in (e.g. Satellite's server address)
+			// so stored settings that lack it don't blank it out.
+			imp := a.spec.Adopt(ctx, a.env, a.cur)
+			a.cur, a.spec.Defaults = imp, imp
 			a.adopted = true
 		}
 	}

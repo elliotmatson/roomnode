@@ -201,6 +201,9 @@ type Env struct {
 	Run      Runner
 	FS       FS
 	Log      *slog.Logger
+	// UnitEnv returns a unit's Environment= variables (systemctl show; no
+	// root needed). Used to read in an existing Beszel agent's settings.
+	UnitEnv func(ctx context.Context, unit string) (map[string]string, error)
 }
 
 // DefaultEnv returns the production environment.
@@ -212,7 +215,49 @@ func DefaultEnv() Env {
 		Run:      ExecRunner{},
 		FS:       OSFS{},
 		Log:      slog.Default(),
+		UnitEnv:  systemdUnitEnv,
 	}
+}
+
+func systemdUnitEnv(ctx context.Context, unit string) (map[string]string, error) {
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "-p", "Environment", "--value", unit).Output()
+	if err != nil {
+		return nil, err
+	}
+	return ParseUnitEnv(string(out)), nil
+}
+
+// ParseUnitEnv parses `systemctl show -p Environment --value` output:
+// space-separated KEY=value words, a word may be double-quoted.
+func ParseUnitEnv(s string) map[string]string {
+	out := map[string]string{}
+	var words []string
+	var cur strings.Builder
+	inQ, have := false, false
+	for _, r := range strings.TrimSpace(s) {
+		switch {
+		case r == '"':
+			inQ, have = !inQ, true
+		case (r == ' ' || r == '\n' || r == '\t') && !inQ:
+			if have {
+				words = append(words, cur.String())
+				cur.Reset()
+				have = false
+			}
+		default:
+			cur.WriteRune(r)
+			have = true
+		}
+	}
+	if have {
+		words = append(words, cur.String())
+	}
+	for _, w := range words {
+		if k, v, ok := strings.Cut(w, "="); ok && k != "" {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (e Env) withDefaults() Env {
@@ -234,6 +279,9 @@ func (e Env) withDefaults() Env {
 	}
 	if e.Log == nil {
 		e.Log = d.Log
+	}
+	if e.UnitEnv == nil {
+		e.UnitEnv = d.UnitEnv
 	}
 	return e
 }

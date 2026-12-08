@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,8 +13,10 @@ import (
 // SatelliteSettings configures Companion Satellite.
 type SatelliteSettings struct {
 	Base
-	// ManageConfig lets roomnode write the Satellite config file. When false
-	// (the default for an adopted install) roomnode only starts/stops the unit.
+	// ManageConfig lets roomnode write the Satellite config file. It isn't
+	// shown in the dashboard: an existing install's settings are read in at
+	// startup, and it turns on by itself once any of them is changed, so a
+	// working setup is never rewritten (or restarted) just by starting up.
 	ManageConfig bool   `json:"manage_config"`
 	Host         string `json:"host"`
 	Port         int    `json:"port"`
@@ -32,13 +35,12 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 	return New(Spec[SatelliteSettings]{
 		Name: "satellite", Title: "Companion Satellite", Unit: SatelliteUnit,
 		Defaults: SatelliteSettings{
-			Port:       16622,
-			ConfigPath: SatelliteDefaultConfig,
+			ManageConfig: true,
+			Port:         16622,
+			ConfigPath:   SatelliteDefaultConfig,
 		},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Run Companion Satellite", Type: "bool", Help: "Connects Stream Decks plugged into this device to a Companion server."},
-			{Key: "manage_config", Label: "Let roomnode manage the settings below", Type: "bool",
-				Help: "Off: roomnode only starts and stops the service that was already set up here, and leaves its own settings alone."},
 			{Key: "host", Label: "Companion server", Type: "string", Placeholder: "192.168.1.20", Help: "Address of the computer running Companion."},
 			{Key: "port", Label: "Companion port", Type: "int", Placeholder: "16622", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Same as the device name"},
@@ -82,9 +84,42 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 			b, _ := json.MarshalIndent(cfg, "", "  ")
 			return Plan{Files: []File{{Path: s.ConfigPath, Data: append(b, '\n')}}}, nil
 		},
-		Adopt: func(s SatelliteSettings) SatelliteSettings {
+		Adopt: func(_ context.Context, env Env, s SatelliteSettings) SatelliteSettings {
 			s.Enabled, s.ManageConfig = true, false
+			if b, err := env.FS.ReadFile(s.ConfigPath); err == nil {
+				var c struct {
+					RemoteIP         string `json:"remoteIp"`
+					RemotePort       int    `json:"remotePort"`
+					InstallationName string `json:"installationName"`
+				}
+				if json.Unmarshal(b, &c) == nil {
+					s.Host, s.DeviceName = c.RemoteIP, c.InstallationName
+					if c.RemotePort != 0 {
+						s.Port = c.RemotePort
+					}
+				}
+			}
 			return s
+		},
+		KeepSecrets: func(n *SatelliteSettings, prev SatelliteSettings) {
+			if n.ManageConfig {
+				return
+			}
+			// Settings saved before they were read in: keep the existing ones.
+			if n.Host == "" {
+				n.Host = prev.Host
+			}
+			if n.DeviceName == "" {
+				n.DeviceName = prev.DeviceName
+			}
+			if n.Port == 0 {
+				n.Port = prev.Port
+			}
+			if n.ConfigPath == "" {
+				n.ConfigPath = prev.ConfigPath
+			}
+			n.ManageConfig = n.Host != prev.Host || n.Port != prev.Port ||
+				n.DeviceName != prev.DeviceName || n.ConfigPath != prev.ConfigPath
 		},
 	}, env)
 }

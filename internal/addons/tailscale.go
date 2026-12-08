@@ -105,7 +105,7 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		},
 		// A tailscaled that was already set up before roomnode counts as
 		// on, so saving other settings never turns it off.
-		Adopt: func(s TailscaleSettings) TailscaleSettings {
+		Adopt: func(_ context.Context, _ Env, s TailscaleSettings) TailscaleSettings {
 			s.Enabled = true
 			return s
 		},
