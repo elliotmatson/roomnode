@@ -61,7 +61,8 @@ sudo install -m 0644 deploy/display/50-roomnode.rules /etc/polkit-1/rules.d/50-r
 sudo install -m 0644 deploy/display/roomnoded.service /etc/systemd/system/roomnoded.service
 sudo install -m 0644 deploy/display/roomnode-helper.service /etc/systemd/system/roomnode-helper.service
 
-# 4. slides folder (any jpg/png/webp/gif/svg, shown in name order)
+# 4. slides folder (any jpg/png/webp/gif/svg, shown in name order; the
+#    dashboard's Display → Media page uploads into it)
 sudo install -d -o roomnode -g roomnode /var/lib/roomnode/slides
 
 # 5. enable and go
@@ -145,7 +146,8 @@ Things to verify on real hardware (not covered by unit tests):
 All under the `display` config section (see `internal/display/settings.go`):
 mode (`auto`/`manual`), priority rules, output/resolution/rotation, web URL,
 slides dir/interval/transition, AirPlay name/PIN/fps, NDI viewer command,
-idle message/logo. Default rules:
+idle message, logo, background and calendar (iCal link). Pictures are
+uploaded on Display → Media (/var/lib/roomnode/slides and /media). Default rules:
 
 ```
 AirPlay overrides web, slides, idle
