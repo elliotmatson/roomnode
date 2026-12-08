@@ -33,7 +33,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 		Name: "satellite", Title: "Companion Satellite", Unit: SatelliteUnit,
 		Defaults: SatelliteSettings{
 			Port:       16622,
-			ConfigPath: "/home/satellite/satellite-config.json",
+			ConfigPath: SatelliteDefaultConfig,
 		},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Enabled", Type: "bool"},

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/addons"
 	"github.com/elliotmatson/roomnode/internal/addons/ndi"
@@ -42,8 +43,9 @@ func main() {
 		secureCookies = flag.Bool("secure-cookies", false, "mark session cookies Secure (set when TLS terminates at a proxy)")
 		switchCmd     = flag.String("switch", "native", `"native" for the sway display manager, or a switch script path (prototype)`)
 		ndiSources    = flag.String("ndi", "", "comma-separated static NDI source names, listed alongside discovered ones")
-		addonDir      = flag.String("addon-dir", "/var/lib/roomnode/addons", "writable dir for add-on config")
+		addonDir      = flag.String("addon-dir", "/var/lib/roomnode/addons", "writable dir for add-on config (and the NDI runtime)")
 		unitDir       = flag.String("unit-dir", "/run/systemd/system", "where generated units and drop-ins go")
+		addonHelper   = flag.String("addon-helper", "", "unix socket of roomnode-helper (e.g. "+addons.DefaultHelperSocket+"); add-on changes go through it. Empty: apply directly (needs root)")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -83,7 +85,11 @@ func main() {
 	// Add-ons: adopt already-running units (e.g. an existing satellite.service)
 	// read-only BEFORE stored settings are applied, so they are never disturbed.
 	env := addons.DefaultEnv()
-	env.BaseDir, env.UnitDir, env.Log = *addonDir, *unitDir, log
+	env.BaseDir, env.UnitDir = *addonDir, *unitDir
+	if *addonHelper != "" {
+		env = helperEnv(ctx, log, *addonHelper)
+	}
+	env.Log = log
 	addonSections := addons.All(env)
 	addons.AdoptAll(ctx, addonSections)
 	ndiRuntime := ndi.New(filepath.Join(*addonDir, "ndi"), nil)
@@ -144,6 +150,30 @@ func main() {
 	serve(log, "BirdDog-compatible API", *apiAddr, srv.API())
 	log.Info("roomnoded started", "version", version)
 	<-ctx.Done()
+}
+
+// helperEnv sends add-on side effects to roomnode-helper. The helper keeps
+// add-on config in its own root-owned directory, so its paths are used; if
+// it can't be reached in time, its defaults are used and each add-on change
+// reports the connection error until it is up.
+func helperEnv(ctx context.Context, log *slog.Logger, socket string) addons.Env {
+	var (
+		env addons.Env
+		err error
+	)
+	for i := 0; i < 10; i++ {
+		if env, err = addons.HelperEnv(ctx, socket); err == nil {
+			log.Info("add-on changes go through roomnode-helper", "socket", socket, "addon_dir", env.BaseDir, "unit_dir", env.UnitDir)
+			return env
+		}
+		select {
+		case <-ctx.Done():
+			return env
+		case <-time.After(time.Second):
+		}
+	}
+	log.Error("roomnode-helper unreachable; add-on changes will fail until it is running", "socket", socket, "err", err)
+	return env
 }
 
 func serve(log *slog.Logger, what, addr string, h http.Handler) {
