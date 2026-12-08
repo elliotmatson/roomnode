@@ -40,6 +40,9 @@ func ExecStart(cmd Cmd, out io.Writer) (Proc, error) {
 	c.Env = append(os.Environ(), cmd.Env...)
 	c.Stdout, c.Stderr = out, out
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A child left holding the output pipe (Chromium helpers) must not
+	// keep Wait from returning after the process itself exits.
+	c.WaitDelay = 5 * time.Second
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
