@@ -18,6 +18,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 )
@@ -100,6 +101,7 @@ type env struct {
 	reboots  int
 	restarts int
 	shots    int
+	noScreen bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -118,6 +120,9 @@ func newEnv(t *testing.T) *env {
 		Identify: func() error { e.identify++; return nil },
 		Screen: func(context.Context) ([]byte, error) {
 			e.shots++
+			if e.noScreen {
+				return nil, screen.ErrNoScreen
+			}
 			return []byte("\xff\xd8fake-jpeg"), nil
 		},
 		RestartDisplay: func() error { e.restarts++; return nil },
@@ -501,6 +506,16 @@ func TestScreenshotNeedsLogin(t *testing.T) {
 	resp, _ = e.do("GET", "/api/screen.jpg", nil, nil)
 	if resp.StatusCode != http.StatusUnauthorized || e.shots != 1 {
 		t.Fatalf("screen without login: %d (captures %d)", resp.StatusCode, e.shots)
+	}
+}
+
+func TestScreenshotNoScreen(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	e.noScreen = true
+	resp, body := e.do("GET", "/api/screen.jpg", nil, nil)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(body, "No screen connected") {
+		t.Fatalf("no screen: %d %s %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
 	}
 }
 

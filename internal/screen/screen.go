@@ -47,14 +47,18 @@ type Capturer struct {
 	mu   sync.Mutex
 	last []byte
 	at   time.Time
-	err  error
 }
 
-// ErrNoScreen is returned when there is no sway session to capture.
-var ErrNoScreen = errors.New("screen: no display session")
+// ErrNoScreen is returned when there is nothing to capture: no sway
+// session, or sway reports no active output (no TV plugged in or on).
+// It is returned as is, not wrapped, so its text stays exactly
+// "no screen connected" for callers that match on it.
+var ErrNoScreen = errors.New("no screen connected")
 
 // Capture returns a JPEG of the screen. It is safe for concurrent use;
-// callers within TTL of a capture get the same picture (or error).
+// callers within TTL of a capture get the same picture. Errors are not
+// cached: one caller's cancelled request or a TV just plugged in must not
+// show as an error to the next viewer.
 func (c *Capturer) Capture(ctx context.Context) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -63,11 +67,14 @@ func (c *Capturer) Capture(ctx context.Context) ([]byte, error) {
 		ttl = 2 * time.Second
 	}
 	if !c.at.IsZero() && time.Since(c.at) < ttl {
-		return c.last, c.err
+		return c.last, nil
 	}
-	c.last, c.err = c.capture(ctx)
-	c.at = time.Now()
-	return c.last, c.err
+	b, err := c.capture(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.last, c.at = b, time.Now()
+	return b, nil
 }
 
 func (c *Capturer) capture(ctx context.Context) ([]byte, error) {
@@ -92,6 +99,7 @@ func (c *Capturer) capture(ctx context.Context) ([]byte, error) {
 	}
 	scale := 0.5
 	if outs, err := outputs(dir); err == nil {
+		found := false
 		for _, o := range outs {
 			if !o.Active || o.CurrentMode.Width == 0 {
 				continue
@@ -102,7 +110,11 @@ func (c *Capturer) capture(ctx context.Context) ([]byte, error) {
 			}
 			scale = float64(width) / float64(w)
 			args = append(args, "-o", o.Name)
+			found = true
 			break
+		}
+		if !found {
+			return nil, ErrNoScreen
 		}
 	}
 	if scale > 1 {

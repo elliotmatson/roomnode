@@ -91,6 +91,43 @@ func TestCapture(t *testing.T) {
 	if _, err := c2.Capture(context.Background()); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v", err)
 	}
+	// Errors are not cached: the next capture runs grim again.
+	if _, err := c2.Capture(context.Background()); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("second err = %v", err)
+	}
+}
+
+func TestNoOutputs(t *testing.T) {
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("SWAYSOCK", "")
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "wayland-1"), nil, 0o600)
+	os.WriteFile(filepath.Join(dir, "wayland-1.lock"), nil, 0o600)
+	plugged := false
+	runs := 0
+	c := &Capturer{RuntimeDir: dir, TTL: time.Hour,
+		Outputs: func(string) ([]sway.Output, error) {
+			if !plugged {
+				return []sway.Output{{Name: "HDMI-A-1", Active: false}}, nil
+			}
+			return []sway.Output{{Name: "HDMI-A-1", Active: true, CurrentMode: sway.Mode{Width: 1920, Height: 1080}}}, nil
+		},
+		Run: func(context.Context, []string, string, ...string) ([]byte, error) {
+			runs++
+			return testPPM, nil
+		},
+	}
+	_, err := c.Capture(context.Background())
+	if err != ErrNoScreen || err.Error() != "no screen connected" {
+		t.Fatalf("err = %v, want ErrNoScreen as is", err)
+	}
+	if runs != 0 {
+		t.Fatal("grim ran with no output")
+	}
+	plugged = true
+	if _, err := c.Capture(context.Background()); err != nil || runs != 1 {
+		t.Fatalf("after plugging in: err=%v runs=%d", err, runs)
+	}
 }
 
 func TestNoSession(t *testing.T) {

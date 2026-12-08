@@ -53,6 +53,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 	"github.com/elliotmatson/roomnode/internal/ui"
@@ -858,6 +859,13 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	b, err := s.o.Screen(ctx)
+	if errors.Is(err, screen.ErrNoScreen) {
+		// A picture that says so, so the preview needs no script to explain.
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, noScreenSVG)
+		return
+	}
 	if err != nil {
 		s.log.Debug("screen capture failed", "err", err)
 		http.Error(w, "screen preview unavailable", http.StatusServiceUnavailable)
@@ -866,6 +874,11 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Write(b)
 }
+
+const noScreenSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
+	`<rect width="960" height="540" fill="#111827"/>` +
+	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
+	`</svg>`
 
 func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 	back := "/"
