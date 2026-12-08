@@ -579,3 +579,14 @@ func TestNoScreen(t *testing.T) {
 		t.Fatal("display reported without a snapshot function")
 	}
 }
+
+func TestEnrollNonceStablePerToken(t *testing.T) {
+	c := &Client{}
+	a, b := c.enrollNonceFor("tok1"), c.enrollNonceFor("tok1")
+	if a != b || len(a) < 16 || len(a) > 200 {
+		t.Fatalf("nonce %q then %q", a, b)
+	}
+	if c.enrollNonceFor("tok2") == a {
+		t.Fatal("a new token kept the old nonce")
+	}
+}

@@ -39,6 +39,10 @@ type EnrollRequest struct {
 	Model    string `json:"model,omitempty"`
 	Arch     string `json:"arch,omitempty"`
 	Version  string `json:"version,omitempty"`
+	// Nonce makes enrolling retry-safe: repeating a request with the same
+	// token and nonce (say, after a lost response) returns a new key for
+	// the same device instead of spending a single-use token. 16–200 chars.
+	Nonce string `json:"nonce,omitempty"`
 }
 
 // EnrollResponse carries the device credential. APIKey is shown once; the

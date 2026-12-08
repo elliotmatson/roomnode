@@ -7,6 +7,7 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -158,10 +159,12 @@ type Client struct {
 	mu       sync.Mutex
 	settings Settings
 	cred     *Credential
-	applied  string // applied config version
-	lastErr  string
-	lastOK   time.Time
-	wake     chan struct{}
+	// nonce is sent with every enrollment attempt for nonceToken.
+	nonce, nonceToken string
+	applied           string // applied config version
+	lastErr           string
+	lastOK            time.Time
+	wake              chan struct{}
 
 	// stale is a credential the orchestrator rejected. Its file is kept
 	// until a new enrollment succeeds, and it is tried again meanwhile.
@@ -624,7 +627,8 @@ func (c *Client) enroll(ctx context.Context, hc *http.Client, s Settings) (*Cred
 		return nil, errors.New("fleet: not enrolled and no enrollment token set")
 	}
 	st := c.status()
-	req := fleetapi.EnrollRequest{Token: s.EnrollmentToken, Hostname: st.Hostname, Model: st.Model, Arch: st.Arch, Version: st.Version}
+	req := fleetapi.EnrollRequest{Token: s.EnrollmentToken, Hostname: st.Hostname, Model: st.Model, Arch: st.Arch, Version: st.Version,
+		Nonce: c.enrollNonceFor(s.EnrollmentToken)}
 	var resp fleetapi.EnrollResponse
 	if err := c.call(ctx, hc, &Credential{URL: s.URL}, "POST", "/api/v1/enroll", req, &resp); err != nil {
 		return nil, fmt.Errorf("enroll: %w", err)
@@ -643,6 +647,19 @@ func (c *Client) enroll(ctx context.Context, hc *http.Client, s Settings) (*Cred
 	c.log.Info("enrolled with orchestrator", "device_id", cred.DeviceID)
 	c.clearToken()
 	return cred, nil
+}
+
+// enrollNonceFor returns the nonce used for every enrollment attempt with
+// this token, so a retry after a lost response is recognised.
+func (c *Client) enrollNonceFor(token string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.nonceToken != token || c.nonce == "" {
+		b := make([]byte, 24)
+		_, _ = rand.Read(b)
+		c.nonce, c.nonceToken = hex.EncodeToString(b), token
+	}
+	return c.nonce
 }
 
 // clearToken removes the enrollment token once it has been used, so a
