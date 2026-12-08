@@ -164,6 +164,21 @@ func (c *Client) Get() any {
 	return c.settings
 }
 
+// redacted stands in for the enrollment token in the public view.
+const redacted = "********"
+
+// Public is Get with the enrollment token masked, for the dashboard and API.
+// roomnoded's masked wrapper uses it; Get stays the persisted value.
+func (c *Client) Public() any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.settings
+	if s.EnrollmentToken != "" {
+		s.EnrollmentToken = redacted
+	}
+	return s
+}
+
 func (c *Client) Set(raw json.RawMessage) error {
 	var s Settings
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -187,6 +202,9 @@ func (c *Client) Set(raw json.RawMessage) error {
 		}
 	}
 	c.mu.Lock()
+	if s.EnrollmentToken == redacted { // the masked value sent back unchanged
+		s.EnrollmentToken = c.settings.EnrollmentToken
+	}
 	c.settings = s
 	c.mu.Unlock()
 	c.poke()

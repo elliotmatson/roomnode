@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -138,5 +139,21 @@ func TestRunBacksOffAndStops(t *testing.T) {
 	}
 	if st := c.Status().(map[string]any); st["last_error"] == "" {
 		t.Fatal("error not surfaced in Status")
+	}
+}
+
+func TestPublicMasksEnrollmentToken(t *testing.T) {
+	c := New(Options{CredentialPath: filepath.Join(t.TempDir(), "cred.json")})
+	if err := c.Set(json.RawMessage(`{"enabled":false,"enrollment_token":"rne_secret"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(c.Public()); strings.Contains(string(b), "rne_secret") {
+		t.Fatalf("Public leaked token: %s", b)
+	}
+	if err := c.Set(json.RawMessage(`{"enabled":false,"enrollment_token":"********"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Get().(Settings).EnrollmentToken; got != "rne_secret" {
+		t.Fatalf("token after resubmit = %q", got)
 	}
 }
