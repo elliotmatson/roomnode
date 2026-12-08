@@ -8,6 +8,12 @@ orchestrator manages a whole fleet.
 
 > **Status:** early prototype. Nothing here is ready to deploy.
 
+## Guides
+
+Setting up or looking after roomnode devices? Start with the
+[guides](docs/guide/README.md): installing on a NUC or Raspberry Pi, first
+setup, add-ons, managing many rooms, and troubleshooting.
+
 ## Goals
 
 **Sources (what's on screen):** NDI · AirPlay mirroring · web page · static or

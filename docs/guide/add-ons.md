@@ -1,0 +1,101 @@
+# Add-ons
+
+Add-ons are optional extras. Each has its own page in the dashboard, and all
+of them are off until you turn them on. Settings marked *Advanced* can
+usually be left alone.
+
+## Bitfocus Companion
+
+**Run Bitfocus Companion on this device.** Companion is the button-panel
+software for Elgato Stream Decks. With this add-on, the device runs Companion
+itself, and Stream Decks plugged into it work straight away.
+
+- Companion is downloaded the first time you turn it on, so the device needs
+  internet access then. The page shows the download's progress.
+  <!-- TODO: confirm after merge (download on enable, progress wording) -->
+- Open Companion's own page at the address shown on the add-on page
+  (**Companion port**, normally 8000).
+
+Companion and Satellite can't both be on; see below.
+
+## Companion Satellite
+
+**Run Companion Satellite.** Use this when Companion runs somewhere else, for
+example on a central server. Satellite connects the Stream Decks plugged into
+*this* device to that Companion.
+
+- **Companion server**: the address of the computer running Companion.
+- **Name in Companion**: how this device's buttons are labelled there.
+
+Satellite is downloaded the first time you turn it on.
+<!-- TODO: confirm after merge -->
+
+**Companion or Satellite, not both.** Both want the same Stream Decks, so
+roomnode only lets one of them be on. Turn the other one off first.
+<!-- TODO: confirm after merge (exact message and where it's shown) -->
+
+## USB/IP: share USB devices over the network
+
+**Share USB devices over the network.** This lets another computer use a USB
+device plugged into this one as if it were plugged in there, for example a
+wireless presenter receiver or a USB control panel.
+
+1. Plug the device in.
+2. On the **USB/IP** page, under **USB ports to share**, tick the port it's
+   in. Each port shows what's plugged in, e.g. *USB port 2-2: Logitech USB
+   Receiver*.
+3. Save. On the other computer, attach it with a USB/IP client.
+
+You share a **port**, not a particular gadget. Whatever is plugged into a
+ticked port is shared, including a replacement plugged in later. After a
+device is unplugged and plugged back in, the other computer may need to
+attach it again.
+
+## Network serial (ser2net)
+
+**Share serial ports on the network.** This makes a USB serial adapter (for a
+projector, a video switcher or similar) reachable over the network, so
+control software elsewhere can talk to it.
+
+1. Plug the adapter in.
+2. Under **Serial ports**, add a row. Pick the **Serial adapter** from the
+   list, then choose a **Network port** and the device's serial settings:
+   **Speed (baud)**, **Data bits**, **Parity**, **Stop bits**. The serial
+   settings are in the equipment's manual.
+3. Save.
+
+Adapters are listed by the USB socket they're in. A replacement adapter
+plugged into the same socket keeps working with the same settings.
+
+## UPS server (NUT)
+
+**Share the UPS on the network.** If a UPS (battery backup) is connected to
+this device by USB, roomnode can report its status. Other computers can then
+shut down safely during a power cut.
+
+- **UPS name**: any short name.
+- **Driver**: usually the USB HID driver for most UPS brands.
+- **Logins for other computers**: give each computer that should watch the
+  UPS a login. Set one as **Primary** if it decides when to shut down.
+
+## Beszel agent
+
+**Send system stats to Beszel.** Beszel is a monitoring dashboard. This sends
+the device's CPU, memory, disk and temperature figures to your Beszel hub.
+
+- **Hub address** and **Hub public key** come from your Beszel hub, when you
+  add a new system there.
+- **Token**: if your hub gives you one, paste it here.
+
+## NDI support
+
+NDI is a way to send video over the network, used by many production tools.
+To show NDI sources on the screen, roomnode needs the NDI runtime from
+Vizrt. Because of its licence, it isn't included: on the **NDI support**
+page, accept the licence and the device downloads it.
+
+Once it's installed, NDI streams on the network can be picked as sources.
+
+## Tailscale
+
+See [First setup](first-setup.md#7-remote-access-with-tailscale-optional).
