@@ -478,6 +478,9 @@ func (h *Helper) checkWrite(p string, data []byte, mode fs.FileMode, group strin
 			return err
 		}
 	case "base":
+		if err := checkGeneratedConfig(key, data); err != nil {
+			return err
+		}
 		if key == "beszel/beszel-agent.env" {
 			for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
 				if !beszelEnvLineRe.MatchString(l) {
@@ -508,7 +511,7 @@ func (h *Helper) checkDropIn(unit, body string) error {
 }
 
 var (
-	companionContainerRe = regexp.MustCompile(`(?m)^ExecStart=/usr/bin/(docker|podman) run --rm --name roomnode-companion --network host -v \S+:/companion (\S+)$`)
+	companionContainerRe = regexp.MustCompile(`(?m)^ExecStart=/usr/bin/(docker|podman) run --rm --name roomnode-companion .* (\S+)$`)
 	companionBinaryRe    = regexp.MustCompile(`(?m)^ExecStart=(\S+) --admin-port ([0-9]+) --admin-address (\S+) --config-dir \S+$`)
 )
 
@@ -533,6 +536,11 @@ func (h *Helper) checkUnitBody(unit, body string) error {
 			s := CompanionSettings{Runtime: "binary", Binary: m[1], AdminPort: port, AdminAddress: m[3]}
 			if validAbsPath("binary", s.Binary) == nil && validPort("admin_port", port) == nil &&
 				validHost("admin_address", s.AdminAddress) == nil && companionUnit(s, data) == body {
+				// Never trust a launcher under the add-on dir: the Companion
+				// container writes there as root.
+				if rel, err := filepath.Rel(h.BaseDir, s.Binary); err == nil && !strings.HasPrefix(rel, "..") {
+					return fmt.Errorf("companion binary must not be under %s", h.BaseDir)
+				}
 				if err := h.TrustedBinary(s.Binary); err != nil {
 					return fmt.Errorf("companion binary: %w", err)
 				}

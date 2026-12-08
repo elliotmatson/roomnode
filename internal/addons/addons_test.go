@@ -253,8 +253,14 @@ func TestCompanionGeneratedUnit(t *testing.T) {
 	a := NewCompanion(r.env)
 	set(t, a, `{"enabled":true}`)
 	unit := string(r.fs.Files["/run/systemd/system/roomnode-companion.service"])
-	if !strings.Contains(unit, "ExecStart=/usr/bin/docker run --rm --name roomnode-companion --network host -v /var/lib/roomnode/addons/companion/data:/companion ghcr.io/bitfocus/companion/companion:latest") {
-		t.Errorf("unit:\n%s", unit)
+	for _, want := range []string{
+		"ExecStartPre=/bin/chmod 0700 /var/lib/roomnode/addons/companion/data\n",
+		"ExecStart=/usr/bin/docker run --rm --name roomnode-companion --network host --security-opt no-new-privileges --cap-drop ALL ",
+		" -v /var/lib/roomnode/addons/companion/data:/companion ghcr.io/bitfocus/companion/companion:latest\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit lacks %q:\n%s", want, unit)
+		}
 	}
 	if want := []string{"daemon-reload", "start roomnode-companion.service"}; !slices.Equal(r.svc.Calls, want) {
 		t.Errorf("calls = %v", r.svc.Calls)
@@ -267,6 +273,14 @@ func TestCompanionGeneratedUnit(t *testing.T) {
 	if !strings.Contains(string(r.fs.Files["/run/systemd/system/roomnode-companion.service"]), "--admin-port 8888") {
 		t.Error("binary unit not rendered")
 	}
+	// Only the official image, by tag or digest.
+	for _, img := range []string{"evil.example/companion:latest", "ghcr.io/bitfocus/companion/companion:latest --privileged", "ghcr.io/bitfocus/companion/companion-evil", "ghcr.io/bitfocus/companion/companion:../x"} {
+		raw, _ := json.Marshal(map[string]any{"image": img})
+		if err := a.Set(raw); err == nil {
+			t.Errorf("image %q accepted", img)
+		}
+	}
+	set(t, a, `{"image":"ghcr.io/bitfocus/companion/companion@sha256:`+strings.Repeat("ab", 32)+`"}`)
 	r.svc.Reset()
 	set(t, a, `{"enabled":false}`)
 	if want := []string{"stop roomnode-companion.service", "daemon-reload"}; !slices.Equal(r.svc.Calls, want) {
