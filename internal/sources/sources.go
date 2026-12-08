@@ -1,0 +1,165 @@
+// Package sources tracks what a roomnode can show and what it is showing now.
+package sources
+
+import (
+	"errors"
+	"sort"
+	"sync"
+)
+
+// Kind is the type of a source.
+type Kind string
+
+const (
+	KindNDI     Kind = "ndi"
+	KindAirPlay Kind = "airplay"
+	KindWeb     Kind = "web"
+	KindSlides  Kind = "slides"
+	KindIdle    Kind = "idle"
+)
+
+// Source is one thing the display can show.
+type Source struct {
+	Name string `json:"name"` // unique, shown in Companion's source list
+	Kind Kind   `json:"kind"`
+	// Target is kind-specific: an NDI source name, a URL, a playlist ID.
+	Target string `json:"target,omitempty"`
+}
+
+// Status describes what is on screen.
+type Status struct {
+	Current    string // source name
+	Connected  bool   // source is delivering video
+	Resolution string // e.g. "1920x1080"
+	FrameRate  string // e.g. "30"
+}
+
+// Switcher changes what the screen shows. The real one drives sway;
+// tests use a fake.
+type Switcher interface {
+	Show(Source) error
+	Restart() error
+}
+
+// ErrUnknownSource is returned when a name isn't in the registry.
+var ErrUnknownSource = errors.New("unknown source")
+
+// Manager holds the source list and the current selection.
+type Manager struct {
+	mu        sync.RWMutex
+	sw        Switcher
+	sources   map[string]Source
+	status    Status
+	listeners []chan Status
+}
+
+// NewManager returns a Manager with the built-in local sources.
+func NewManager(sw Switcher) *Manager {
+	m := &Manager{sw: sw, sources: map[string]Source{}}
+	for _, s := range []Source{
+		{Name: "Idle", Kind: KindIdle},
+		{Name: "AirPlay", Kind: KindAirPlay},
+		{Name: "Web", Kind: KindWeb},
+		{Name: "Slides", Kind: KindSlides},
+	} {
+		m.sources[s.Name] = s
+	}
+	m.status.Current = "Idle"
+	return m
+}
+
+// SetNDISources replaces the discovered NDI sources, keeping local ones.
+func (m *Manager) SetNDISources(names []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for n, s := range m.sources {
+		if s.Kind == KindNDI {
+			delete(m.sources, n)
+		}
+	}
+	for _, n := range names {
+		if _, taken := m.sources[n]; !taken {
+			m.sources[n] = Source{Name: n, Kind: KindNDI, Target: n}
+		}
+	}
+}
+
+// List returns all sources sorted by name.
+func (m *Manager) List() []Source {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]Source, 0, len(m.sources))
+	for _, s := range m.sources {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Status returns what's on screen.
+func (m *Manager) Status() Status {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.status
+}
+
+// Select switches the display to the named source.
+func (m *Manager) Select(name string) error {
+	m.mu.Lock()
+	src, ok := m.sources[name]
+	if !ok {
+		m.mu.Unlock()
+		return ErrUnknownSource
+	}
+	if err := m.sw.Show(src); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	m.status = Status{Current: name}
+	st := m.status
+	m.mu.Unlock()
+	m.notify(st)
+	return nil
+}
+
+// Restart restarts the display stack.
+func (m *Manager) Restart() error { return m.sw.Restart() }
+
+// UpdateStatus records live details from the active player.
+func (m *Manager) UpdateStatus(connected bool, res, fps string) {
+	m.mu.Lock()
+	m.status.Connected, m.status.Resolution, m.status.FrameRate = connected, res, fps
+	st := m.status
+	m.mu.Unlock()
+	m.notify(st)
+}
+
+// Subscribe returns a channel that receives every status change.
+func (m *Manager) Subscribe() (<-chan Status, func()) {
+	ch := make(chan Status, 8)
+	m.mu.Lock()
+	m.listeners = append(m.listeners, ch)
+	m.mu.Unlock()
+	return ch, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for i, l := range m.listeners {
+			if l == ch {
+				m.listeners = append(m.listeners[:i], m.listeners[i+1:]...)
+				close(ch)
+				return
+			}
+		}
+	}
+}
+
+func (m *Manager) notify(st Status) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, l := range m.listeners {
+		select {
+		case l <- st:
+		default: // slow listener: drop rather than block the display
+		}
+	}
+}
