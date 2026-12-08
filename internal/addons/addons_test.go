@@ -1,0 +1,396 @@
+package addons
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/elliotmatson/roomnode/internal/config"
+)
+
+type rig struct {
+	svc *FakeServices
+	run *FakeRunner
+	fs  *MemFS
+	env Env
+}
+
+func newRig() *rig {
+	r := &rig{svc: NewFakeServices(), run: NewFakeRunner(), fs: NewMemFS()}
+	r.env = Env{BaseDir: "/var/lib/roomnode/addons", UnitDir: "/run/systemd/system", Services: r.svc, Run: r.run, FS: r.fs}
+	return r
+}
+
+func set(t *testing.T, s interface{ Set(json.RawMessage) error }, js string) {
+	t.Helper()
+	if err := s.Set(json.RawMessage(js)); err != nil {
+		t.Fatalf("Set(%s): %v", js, err)
+	}
+}
+
+func hasCall(calls []string, want string) bool { return slices.Contains(calls, want) }
+
+func TestSatelliteAdoptsExistingUnitWithoutTouchingIt(t *testing.T) {
+	r := newRig()
+	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	r.fs.Files["/home/satellite/satellite-config.json"] = []byte(`{"remoteIp":"10.0.0.5"}`)
+	a := NewSatellite(r.env)
+	AdoptAll(context.Background(), []config.Section{a})
+
+	got := a.Settings()
+	if !got.Enabled || got.ManageConfig {
+		t.Fatalf("adopted settings = %+v, want enabled and unmanaged", got)
+	}
+	// Store has nothing for satellite yet; even an empty Set must not
+	// restart, disable or rewrite the existing install.
+	set(t, a, `{}`)
+	for _, c := range r.svc.Calls {
+		if c != "" && !strings.HasPrefix(c, "state") {
+			t.Errorf("unexpected service call %q on adopted unit", c)
+		}
+	}
+	if string(r.fs.Files["/home/satellite/satellite-config.json"]) != `{"remoteIp":"10.0.0.5"}` {
+		t.Error("adopted config was rewritten")
+	}
+	st := a.Status().(Status)
+	if !st.Adopted || st.State.ActiveState != "active" {
+		t.Errorf("status = %+v", st)
+	}
+}
+
+// any2 lets the test pass a typed addon to AdoptAll.
+type any2 = interface {
+	Name() string
+	Title() string
+	Get() any
+	Set(json.RawMessage) error
+	Status() any
+}
+
+func TestSatelliteManagedConfigMergesAndRestarts(t *testing.T) {
+	r := newRig()
+	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	r.fs.Files["/home/satellite/satellite-config.json"] = []byte(`{"remoteIp":"old","restEnabled":true}`)
+	a := NewSatellite(r.env)
+	set(t, a, `{"enabled":true,"manage_config":true,"host":"10.1.2.3","port":16622,"device_name":"Room 101"}`)
+
+	var cfg map[string]any
+	if err := json.Unmarshal(r.fs.Files["/home/satellite/satellite-config.json"], &cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"remoteIp": "10.1.2.3", "remotePort": float64(16622), "installationName": "Room 101", "restEnabled": true}
+	if !reflect.DeepEqual(cfg, want) {
+		t.Errorf("config = %v, want %v", cfg, want)
+	}
+	if !hasCall(r.svc.Calls, "restart satellite.service") {
+		t.Errorf("calls = %v, want restart", r.svc.Calls)
+	}
+	// Same value again: no-op.
+	r.svc.Reset()
+	set(t, a, `{"host":"10.1.2.3"}`)
+	if len(r.svc.Calls) != 0 {
+		t.Errorf("repeat Set made calls %v", r.svc.Calls)
+	}
+}
+
+func TestValidationRejectsWithoutChangingState(t *testing.T) {
+	cases := []struct {
+		name string
+		mk   func(Env) any2
+		good string
+		bad  []string
+	}{
+		{"ser2net", func(e Env) any2 { return NewSer2net(e) },
+			`{"enabled":true,"ports":"/dev/ttyUSB0 2000"}`,
+			[]string{
+				`{"ports":"/dev/ttyUSB0 2000 12345"}`,                 // bad baud
+				`{"ports":"/dev/ttyUSB0 2000\n/dev/ttyUSB1 2000"}`,    // dup port
+				`{"ports":"/etc/passwd 2000"}`,                        // not /dev
+				`{"ports":[{"device":"/dev/ttyS0","tcp_port":70000}]}`, // port range
+				`{"bogus":1}`, // unknown field
+			}},
+		{"tailscale", func(e Env) any2 { return NewTailscale(e) },
+			`{"enabled":true,"hostname":"room1"}`,
+			[]string{`{"advertise_tags":"roomnode"}`, `{"hostname":"a b"}`, `{"auth_key":"x\ny"}`}},
+		{"nut", func(e Env) any2 { return NewNUT(e) },
+			`{"enabled":true}`,
+			[]string{`{"driver":"rm -rf"}`, `{"users":[{"name":"a","password":""}]}`, `{"listen":"not-an-ip"}`, `{"users":[{"name":"a","password":"p","role":"boss"}]}`}},
+		{"usbip", func(e Env) any2 { return NewUSBIP(e) },
+			`{"enabled":true,"devices":["1-1"]}`,
+			[]string{`{"devices":"1-1\n1-1"}`, `{"devices":["usb1"]}`}},
+		{"companion", func(e Env) any2 { return NewCompanion(e) },
+			`{"enabled":true}`,
+			[]string{`{"runtime":"vm"}`, `{"image":"evil; rm"}`, `{"runtime":"binary","binary":"relative"}`}},
+		{"beszel", func(e Env) any2 { return NewBeszel(e) },
+			`{"enabled":true,"manage_config":true,"key":"ssh-ed25519 AAAA"}`,
+			[]string{`{"key":"ssh-rsa AAAA"}`, `{"port":0}`}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig()
+			a := c.mk(r.env)
+			set(t, a, c.good)
+			before, _ := json.Marshal(a.Get())
+			files := r.fs.Names()
+			for _, bad := range c.bad {
+				r.svc.Reset()
+				r.run.Calls = nil
+				if err := a.Set(json.RawMessage(bad)); err == nil {
+					t.Errorf("Set(%s) succeeded, want error", bad)
+				}
+				after, _ := json.Marshal(a.Get())
+				if string(after) != string(before) {
+					t.Errorf("Set(%s) changed settings:\n%s\n%s", bad, before, after)
+				}
+				if len(r.svc.Calls)+len(r.run.Calls) != 0 || !slices.Equal(files, r.fs.Names()) {
+					t.Errorf("Set(%s) had side effects: %v %v", bad, r.svc.Calls, r.run.Calls)
+				}
+			}
+		})
+	}
+}
+
+func TestSer2netRenderAndDropIn(t *testing.T) {
+	r := newRig()
+	a := NewSer2net(r.env)
+	set(t, a, `{"enabled":true,"ports":"/dev/ttyUSB0 2000\n/dev/serial/by-id/usb-FTDI 2001 115200 7E2"}`)
+	want := `%YAML 1.1
+---
+# Generated by roomnode. Do not edit.
+
+connection: &port2000
+  accepter: tcp,2000
+  enable: on
+  options:
+    kickolduser: true
+  connector: serialdev,/dev/ttyUSB0,9600n81,local
+
+connection: &port2001
+  accepter: tcp,2001
+  enable: on
+  options:
+    kickolduser: true
+  connector: serialdev,/dev/serial/by-id/usb-FTDI,115200e72,local
+`
+	if got := string(r.fs.Files["/var/lib/roomnode/addons/ser2net/ser2net.yaml"]); got != want {
+		t.Errorf("ser2net.yaml:\n%s\nwant:\n%s", got, want)
+	}
+	dropIn := string(r.fs.Files["/run/systemd/system/ser2net.service.d/roomnode.conf"])
+	if !strings.Contains(dropIn, "ExecStart=\nExecStart=/usr/sbin/ser2net -n -c /var/lib/roomnode/addons/ser2net/ser2net.yaml") {
+		t.Errorf("drop-in = %q", dropIn)
+	}
+	if want := []string{"daemon-reload", "enable ser2net.service"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v, want %v", r.svc.Calls, want)
+	}
+
+	// Disable: unit disabled, drop-in removed, daemon reloaded.
+	r.svc.Reset()
+	set(t, a, `{"enabled":false}`)
+	if want := []string{"disable ser2net.service", "daemon-reload"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("disable calls = %v, want %v", r.svc.Calls, want)
+	}
+	if _, ok := r.fs.Files["/run/systemd/system/ser2net.service.d/roomnode.conf"]; ok {
+		t.Error("drop-in not removed on disable")
+	}
+	// Get returns structured ports, which round-trip through Set.
+	b, _ := json.Marshal(a.Get())
+	if !strings.Contains(string(b), `"baud":115200`) {
+		t.Errorf("Get = %s", b)
+	}
+	r.svc.Reset()
+	if err := a.Set(b); err != nil || len(r.svc.Calls) != 0 {
+		t.Errorf("round-trip Set: err=%v calls=%v", err, r.svc.Calls)
+	}
+}
+
+func TestNUTRenderAndSecrets(t *testing.T) {
+	r := newRig()
+	a := NewNUT(r.env)
+	set(t, a, `{"enabled":true,"description":"Rack UPS","listen":"0.0.0.0\n127.0.0.1:3494","users":[{"name":"monuser","password":"s3cret"}]}`)
+	dir := "/var/lib/roomnode/addons/nut/"
+	checks := map[string]string{
+		"nut.conf":   "MODE=netserver\n",
+		"ups.conf":   "[ups]\n  driver = usbhid-ups\n  port = auto\n  desc = \"Rack UPS\"\n",
+		"upsd.conf":  "LISTEN 0.0.0.0 3493\nLISTEN 127.0.0.1 3494\n",
+		"upsd.users": "[monuser]\n  password = \"s3cret\"\n  upsmon secondary\n",
+	}
+	for f, want := range checks {
+		if got := string(r.fs.Files[dir+f]); !strings.Contains(got, want) {
+			t.Errorf("%s = %q, want it to contain %q", f, got, want)
+		}
+	}
+	if r.fs.Modes[dir+"upsd.users"] != 0o640 || r.fs.Group[dir+"upsd.users"] != "nut" {
+		t.Errorf("upsd.users mode %v group %q", r.fs.Modes[dir+"upsd.users"], r.fs.Group[dir+"upsd.users"])
+	}
+	if !strings.Contains(string(r.fs.Files["/run/systemd/system/nut-server.service.d/roomnode.conf"]), "NUT_CONFPATH="+strings.TrimSuffix(dir, "/")) {
+		t.Error("missing NUT_CONFPATH drop-in")
+	}
+	// Get hides the password; sending it back keeps the stored one.
+	b, _ := json.Marshal(a.Get())
+	if strings.Contains(string(b), "s3cret") {
+		t.Fatalf("Get leaked password: %s", b)
+	}
+	r.svc.Reset()
+	set(t, a, string(b))
+	if len(r.svc.Calls) != 0 || a.Settings().Users[0].Password != "s3cret" {
+		t.Errorf("redacted round trip changed things: %v %+v", r.svc.Calls, a.Settings().Users)
+	}
+}
+
+func TestCompanionGeneratedUnit(t *testing.T) {
+	r := newRig()
+	a := NewCompanion(r.env)
+	set(t, a, `{"enabled":true}`)
+	unit := string(r.fs.Files["/run/systemd/system/roomnode-companion.service"])
+	if !strings.Contains(unit, "ExecStart=/usr/bin/docker run --rm --name roomnode-companion --network host -v /var/lib/roomnode/addons/companion/data:/companion ghcr.io/bitfocus/companion/companion:latest") {
+		t.Errorf("unit:\n%s", unit)
+	}
+	if want := []string{"daemon-reload", "start roomnode-companion.service"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	r.svc.Reset()
+	set(t, a, `{"runtime":"binary","admin_port":8888}`)
+	if want := []string{"daemon-reload", "restart roomnode-companion.service"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	if !strings.Contains(string(r.fs.Files["/run/systemd/system/roomnode-companion.service"]), "--admin-port 8888") {
+		t.Error("binary unit not rendered")
+	}
+	r.svc.Reset()
+	set(t, a, `{"enabled":false}`)
+	if want := []string{"stop roomnode-companion.service", "daemon-reload"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	if len(r.fs.Names()) != 0 {
+		t.Errorf("files left: %v", r.fs.Names())
+	}
+}
+
+func TestDisabledUninstalledUnitIsNoop(t *testing.T) {
+	r := newRig()
+	a := NewTailscale(r.env)
+	set(t, a, `{"enabled":false}`)
+	if len(r.svc.Calls) != 0 || len(r.run.Calls) != 0 {
+		t.Errorf("calls on missing unit: %v %v", r.svc.Calls, r.run.Calls)
+	}
+}
+
+func TestUSBIPBindUnbind(t *testing.T) {
+	r := newRig()
+	a := NewUSBIP(r.env)
+	set(t, a, `{"enabled":true,"devices":"1-1\n1-2"}`)
+	if want := []string{"usbip bind -b 1-1", "usbip bind -b 1-2"}; !slices.Equal(r.run.Calls, want) {
+		t.Errorf("run = %v", r.run.Calls)
+	}
+	r.run.Calls = nil
+	set(t, a, `{"devices":["1-2","2-1.4"]}`)
+	if want := []string{"usbip unbind -b 1-1", "usbip bind -b 2-1.4"}; !slices.Equal(r.run.Calls, want) {
+		t.Errorf("run = %v", r.run.Calls)
+	}
+	r.run.Calls = nil
+	set(t, a, `{"enabled":false}`)
+	if want := []string{"usbip unbind -b 1-2", "usbip unbind -b 2-1.4"}; !slices.Equal(r.run.Calls, want) {
+		t.Errorf("run = %v", r.run.Calls)
+	}
+	if !hasCall(r.svc.Calls, "stop roomnode-usbipd.service") {
+		t.Errorf("svc = %v", r.svc.Calls)
+	}
+}
+
+func TestBindFailureReportedAndRetried(t *testing.T) {
+	r := newRig()
+	r.run.Err["usbip bind -b 1-1"] = errors.New("device not found")
+	a := NewUSBIP(r.env)
+	if err := a.Set(json.RawMessage(`{"enabled":true,"devices":["1-1"]}`)); err == nil {
+		t.Fatal("want error")
+	}
+	if st := a.Status().(Status); !strings.Contains(st.Error, "device not found") {
+		t.Errorf("status error = %q", st.Error)
+	}
+	// Same value again retries because the last apply failed.
+	delete(r.run.Err, "usbip bind -b 1-1")
+	r.run.Calls = nil
+	set(t, a, `{"enabled":true,"devices":["1-1"]}`)
+	if st := a.Status().(Status); st.Error != "" {
+		t.Errorf("error not cleared: %q", st.Error)
+	}
+}
+
+func TestTailscaleUp(t *testing.T) {
+	r := newRig()
+	r.run.Out["tailscale version"] = "1.90.0\n  tailscale commit: x\n"
+	a := NewTailscale(r.env)
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","hostname":"room1","advertise_tags":"tag:roomnode\ntag:av","accept_routes":true}`)
+	key := "/var/lib/roomnode/addons/tailscale/authkey"
+	if string(r.fs.Files[key]) != "tskey-auth-abc" || r.fs.Modes[key] != 0o600 {
+		t.Errorf("auth key file %q mode %v", r.fs.Files[key], r.fs.Modes[key])
+	}
+	want := "tailscale up --reset --timeout=60s --accept-routes=true --hostname=room1 --advertise-tags=tag:roomnode,tag:av --auth-key=file:" + key
+	if !hasCall(r.run.Calls, want) {
+		t.Errorf("run = %v\nwant %s", r.run.Calls, want)
+	}
+	for _, c := range r.run.Calls {
+		if strings.Contains(c, "tskey-auth-abc") {
+			t.Error("auth key on command line")
+		}
+	}
+	if !hasCall(r.svc.Calls, "enable tailscaled.service") {
+		t.Errorf("svc = %v", r.svc.Calls)
+	}
+	if b, _ := json.Marshal(a.Get()); strings.Contains(string(b), "tskey") {
+		t.Errorf("Get leaked key: %s", b)
+	}
+	if st := a.Status().(Status); st.Version != "1.90.0" {
+		t.Errorf("version = %q", st.Version)
+	}
+	r.run.Calls = nil
+	set(t, a, `{"enabled":false}`)
+	if !hasCall(r.run.Calls, "tailscale down") || !hasCall(r.svc.Calls, "disable tailscaled.service") {
+		t.Errorf("disable: run=%v svc=%v", r.run.Calls, r.svc.Calls)
+	}
+}
+
+func TestBeszelManagedEnvFileAndRevert(t *testing.T) {
+	r := newRig()
+	r.svc.States[BeszelUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	a := NewBeszel(r.env)
+	a.Adopt(context.Background())
+	set(t, a, `{"manage_config":true,"key":"ssh-ed25519 AAAAkey","token":"tok"}`)
+	env := string(r.fs.Files["/var/lib/roomnode/addons/beszel/beszel-agent.env"])
+	if env != "# Generated by roomnode. Do not edit.\nKEY=\"ssh-ed25519 AAAAkey\"\nLISTEN=45876\nTOKEN=\"tok\"\n" {
+		t.Errorf("env = %q", env)
+	}
+	if !hasCall(r.svc.Calls, "restart beszel-agent.service") {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	// Turning management off removes the drop-in so the original unit config is back.
+	r.svc.Reset()
+	set(t, a, `{"manage_config":false}`)
+	if _, ok := r.fs.Files["/run/systemd/system/beszel-agent.service.d/roomnode.conf"]; ok {
+		t.Error("drop-in left behind")
+	}
+	if want := []string{"daemon-reload", "restart beszel-agent.service"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v, want %v", r.svc.Calls, want)
+	}
+}
+
+func TestAllSectionsHaveFieldsAndUniqueNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, s := range All(newRig().env) {
+		if seen[s.Name()] {
+			t.Errorf("duplicate %s", s.Name())
+		}
+		seen[s.Name()] = true
+		sch, ok := s.(config.Schema)
+		if !ok || len(sch.Fields()) == 0 {
+			t.Errorf("%s has no schema fields", s.Name())
+		}
+	}
+	if len(seen) != 7 {
+		t.Errorf("got %d sections", len(seen))
+	}
+}
