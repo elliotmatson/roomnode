@@ -12,6 +12,12 @@ User=roomnode
 Group=roomnode
 # /var/lib/roomnode (browser profiles, slides) owned by roomnode.
 StateDirectory=roomnode
+# Dashboard on :80 without root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+# KNOWN LIMITATION: add-ons write units to /run/systemd/system and call
+# systemctl, which needs root. As this user, adopting/reporting existing
+# units works but enabling or reconfiguring add-ons fails with a permission
+# error. TODO: split add-on apply into a small privileged helper.
 ExecStart=/usr/local/bin/roomnoded
 Restart=always
 RestartSec=2

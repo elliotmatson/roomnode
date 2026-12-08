@@ -40,7 +40,7 @@ func main() {
 		configPath    = flag.String("config", store.DefaultPath, "device config file (writable data partition)")
 		stateDir      = flag.String("state", "/var/lib/roomnode", "writable state directory")
 		secureCookies = flag.Bool("secure-cookies", false, "mark session cookies Secure (set when TLS terminates at a proxy)")
-		switchCmd     = flag.String("switch", "/usr/lib/roomnode/switch", "program that changes the screen (see internal/display)")
+		switchCmd     = flag.String("switch", "native", `"native" for the sway display manager, or a switch script path (prototype)`)
 		ndiSources    = flag.String("ndi", "", "comma-separated static NDI source names, listed alongside discovered ones")
 		addonDir      = flag.String("addon-dir", "/var/lib/roomnode/addons", "writable dir for add-on config")
 		unitDir       = flag.String("unit-dir", "/run/systemd/system", "where generated units and drop-ins go")
@@ -51,7 +51,16 @@ func main() {
 	defer stop()
 
 	host, _ := os.Hostname()
-	mgr := sources.NewManager(display.Command{Path: *switchCmd})
+	var (
+		dm  *display.Manager
+		mgr *sources.Manager
+	)
+	if *switchCmd == "native" {
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir})
+		mgr = sources.NewManager(dm)
+	} else {
+		mgr = sources.NewManager(display.Command{Path: *switchCmd})
+	}
 	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
 		disc.Static = strings.Split(*ndiSources, ",")
@@ -80,6 +89,9 @@ func main() {
 	ndiRuntime := ndi.New(filepath.Join(*addonDir, "ndi"), nil)
 
 	sections := []config.Section{authn, fc, ndiRuntime}
+	if dm != nil {
+		sections = append(sections, dm)
+	}
 	sections = append(sections, addonSections...)
 	sections = maskSecrets(sections)
 	if err := cfg.Register(sections...); err != nil {
@@ -118,6 +130,13 @@ func main() {
 		log,
 	)
 
+	if dm != nil {
+		dm.Attach(mgr)
+		if err := dm.Start(ctx); err != nil {
+			log.Error("display", "err", err)
+			os.Exit(1)
+		}
+	}
 	go fc.Run(ctx)
 	go disc.Run(ctx)
 	serve(log, "dashboard", *webAddr, dash.Handler())
