@@ -66,6 +66,9 @@ jobs:
         with:
           platforms: arm64
 
+      - name: Refresh apt index
+        run: sudo apt-get update
+
       - uses: systemd/mkosi@v25.3
 
       - name: host tools
