@@ -62,7 +62,7 @@ func TestSectionHidesSecretsAndMerges(t *testing.T) {
 	if err := a2.Set(p); err != nil {
 		t.Fatal(err)
 	}
-	if !a2.CheckPassword("supersecret") || a2.Get().(public).SessionHours != 2 {
+	if !a2.CheckPassword("supersecret") || a2.Get().(devicePublic).SessionHours != 2 {
 		t.Fatal("persisted form did not restore")
 	}
 	// Invalid input changes nothing.
@@ -72,7 +72,7 @@ func TestSectionHidesSecretsAndMerges(t *testing.T) {
 	if err := a.Set(json.RawMessage(`{"password":"short"}`)); err == nil {
 		t.Fatal("short password accepted")
 	}
-	if a.Get().(public).SessionHours != 2 || !a.CheckPassword("supersecret") {
+	if a.Get().(devicePublic).SessionHours != 2 || !a.CheckPassword("supersecret") {
 		t.Fatal("rejected Set changed state")
 	}
 }
@@ -107,6 +107,7 @@ func TestOIDCConfigValidation(t *testing.T) {
 	}
 	// Through Set: enabling OIDC without a secret fails and changes nothing.
 	a := New(nil)
+	a.AllowOIDC = true
 	if err := a.Set(json.RawMessage(`{"oidc_enabled":true,"oidc_issuer":"https://id.example.com"}`)); err == nil {
 		t.Fatal("incomplete OIDC accepted")
 	}
@@ -323,6 +324,7 @@ func oidcLogin(t *testing.T, a *Auth, f *fakeIdP, claims map[string]any) (*httpt
 func TestOIDCFlow(t *testing.T) {
 	f := newFakeIdP(t)
 	a := New(nil)
+	a.AllowOIDC = true
 	a.HTTPClient = f.srv.Client()
 	u, _ := url.Parse(f.srv.URL)
 	set := map[string]any{
@@ -373,4 +375,40 @@ func TestOIDCFlow(t *testing.T) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+// Devices ignore single sign-on: old stored OIDC settings load but are
+// dropped, and nothing about OIDC is shown or saved.
+func TestDeviceIgnoresOIDC(t *testing.T) {
+	a := New(nil)
+	old := `{"session_hours":3,"password_hash":"","oidc_enabled":true,"oidc_issuer":"https://id.example.com","oidc_client_secret":"s3cret"}`
+	if err := a.Set(json.RawMessage(old)); err != nil {
+		t.Fatalf("old config with OIDC did not load: %v", err)
+	}
+	if a.OIDCEnabled() {
+		t.Fatal("OIDC enabled on a device")
+	}
+	for _, v := range []any{a.Get(), a.Persist(), a.Status()} {
+		b, _ := json.Marshal(v)
+		if strings.Contains(string(b), "oidc") || strings.Contains(string(b), "s3cret") {
+			t.Fatalf("OIDC leaked: %s", b)
+		}
+	}
+	for _, f := range a.Fields() {
+		if strings.HasPrefix(f.Key, "oidc") || f.Key == "password" {
+			t.Fatalf("unexpected field %q", f.Key)
+		}
+	}
+}
+
+func TestCheckCurrent(t *testing.T) {
+	a := New(nil)
+	a.Set(json.RawMessage(`{"password":"supersecret"}`))
+	r := httptest.NewRequest("POST", "/password", nil)
+	if err := a.CheckCurrent(r, "supersecret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.CheckCurrent(r, "wrong"); err != ErrWrongCurrent {
+		t.Fatalf("got %v", err)
+	}
 }

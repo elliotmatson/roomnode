@@ -119,3 +119,26 @@ table.rn-table { width:100%; border-collapse:collapse; }
   .rn-side-foot { margin:0 0 0 auto; }
   .rn-main { padding:1rem; }
 }
+
+/* Form validation and extras (ui.FormTemplates) */
+.rn-field.rn-invalid input, .rn-field.rn-invalid select, .rn-field.rn-invalid textarea { border-color:var(--bad); }
+.rn-field small.rn-error { color:var(--bad); font-weight:600; }
+details.rn-more { margin:.5rem 0 1rem; }
+details.rn-more > summary { cursor:pointer; color:var(--muted); font-weight:600; margin-bottom:.75rem; }
+.rn-rows .rn-table td { padding:.3rem .4rem; }
+.rn-rows > button { margin-top:.5rem; }
+/* Password with a show/hide button: <span class="rn-reveal"><input type="password"><button>Show</button></span> */
+.rn-reveal { display:flex; gap:.4rem; }
+.rn-reveal input { flex:1; }
+/* Segmented two-or-more option toggle: radios inside .rn-seg */
+.rn-seg { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+.rn-seg label { padding:.35rem .9rem; cursor:pointer; font-weight:600; color:var(--muted); }
+.rn-seg input { position:absolute; opacity:0; width:0; height:0; }
+.rn-seg label:has(input:checked) { background:var(--accent); color:var(--accent-fg); }
+/* Status strip under the page title: <div class="rn-bar"><span>Label: <b>value</b></span>…</div> */
+.rn-bar { display:flex; flex-wrap:wrap; gap:.4rem 1.5rem; padding:.55rem 1rem; margin-bottom:1rem; background:var(--panel);
+  border:1px solid var(--line); border-radius:var(--radius); }
+.rn-bar span { display:inline-flex; align-items:center; gap:.4rem; color:var(--muted); }
+.rn-bar b { color:var(--fg); }
+/* Large readable value (codes, URLs) */
+.rn-big { font-size:2rem; font-weight:700; letter-spacing:.05em; font-variant-numeric:tabular-nums; }

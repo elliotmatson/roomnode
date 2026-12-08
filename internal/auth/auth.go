@@ -1,6 +1,7 @@
 // Package auth protects the roomnode dashboard: a local admin password with
-// a first-run setup flow, cookie sessions, login rate limiting, CSRF tokens
-// and optional OIDC single sign-on.
+// a first-run setup flow, cookie sessions, login rate limiting and CSRF
+// tokens. Devices use the password only; single sign-on (OIDC) is for the
+// orchestrator and is off unless AllowOIDC is set.
 //
 // Its settings are the config.Section named "auth". Get never returns the
 // password hash or the OIDC client secret; the store persists them through
@@ -44,6 +45,17 @@ type public struct {
 	OIDCClientSecretSet bool `json:"oidc_client_secret_set"`
 }
 
+// devicePublic and devicePersisted are Get and Persist without SSO.
+type devicePublic struct {
+	SessionHours int  `json:"session_hours"`
+	PasswordSet  bool `json:"password_set"`
+}
+
+type devicePersisted struct {
+	SessionHours int    `json:"session_hours"`
+	PasswordHash string `json:"password_hash,omitempty"`
+}
+
 // persisted is what the store writes to disk.
 type persisted struct {
 	Settings
@@ -83,6 +95,10 @@ type Auth struct {
 	ForceSecureCookies bool
 	// HTTPClient is used for OIDC discovery, JWKS and token calls.
 	HTTPClient *http.Client
+	// AllowOIDC enables single sign-on settings and login. roomnode devices
+	// leave it off (log in to the orchestrator for SSO); stored OIDC
+	// settings from older versions are then ignored and dropped.
+	AllowOIDC bool
 
 	log *slog.Logger
 	now func() time.Time
@@ -126,6 +142,9 @@ func (a *Auth) Title() string { return "Login & Security" }
 func (a *Auth) Get() any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !a.AllowOIDC {
+		return devicePublic{SessionHours: a.set.SessionHours, PasswordSet: a.hash != ""}
+	}
 	return public{Settings: a.set, PasswordSet: a.hash != "", OIDCClientSecretSet: a.secret != ""}
 }
 
@@ -133,6 +152,9 @@ func (a *Auth) Get() any {
 func (a *Auth) Persist() any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !a.AllowOIDC {
+		return devicePersisted{SessionHours: a.set.SessionHours, PasswordHash: a.hash}
+	}
 	return persisted{Settings: a.set, PasswordHash: a.hash, OIDCClientSecret: a.secret}
 }
 
@@ -147,18 +169,27 @@ func (a *Auth) Status() any {
 			n++
 		}
 	}
-	return map[string]any{
+	st := map[string]any{
 		"password_set":    a.hash != "",
-		"oidc_enabled":    a.set.OIDCEnabled,
 		"active_sessions": n,
 	}
+	if a.AllowOIDC {
+		st["oidc_enabled"] = a.set.OIDCEnabled
+	}
+	return st
 }
 
 // Fields implements config.Schema.
+// The device dashboard changes the password on its own page (current,
+// new and confirm), so the password is not one of these fields.
 func (a *Auth) Fields() []config.Field {
+	session := config.Field{Key: "session_hours", Label: "Stay logged in for (hours)", Type: "int",
+		Min: config.Int(1), Max: config.Int(720), Help: "After this long the dashboard asks for the password again."}
+	if !a.AllowOIDC {
+		return []config.Field{session}
+	}
 	return []config.Field{
-		{Key: "password", Label: "New admin password", Type: "password", Help: fmt.Sprintf("Leave blank to keep the current password. At least %d characters.", MinPasswordLen)},
-		{Key: "session_hours", Label: "Session length (hours)", Type: "int"},
+		session,
 		{Key: "oidc_enabled", Label: "Enable single sign-on (OIDC)", Type: "bool"},
 		{Key: "oidc_issuer", Label: "OIDC issuer URL", Type: "string", Help: "e.g. https://accounts.google.com"},
 		{Key: "oidc_client_id", Label: "OIDC client ID", Type: "string"},
@@ -184,6 +215,12 @@ func (a *Auth) Set(raw json.RawMessage) error {
 		return fmt.Errorf("auth: %w", err)
 	}
 	next := in.Settings
+	if !a.AllowOIDC {
+		// SSO is the orchestrator's job: ignore OIDC keys (also those an
+		// older version stored) and keep them off.
+		next = Settings{SessionHours: next.SessionHours}
+		secret = ""
+	}
 	if next.SessionHours == 0 {
 		next.SessionHours = defaultSessionHours
 	}
@@ -294,7 +331,26 @@ func (a *Auth) NeedsSetup() bool {
 func (a *Auth) OIDCEnabled() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.set.OIDCEnabled
+	return a.AllowOIDC && a.set.OIDCEnabled
+}
+
+// ErrWrongCurrent is returned by CheckCurrent for a wrong current password.
+var ErrWrongCurrent = errors.New("the current password is not right")
+
+// CheckCurrent verifies the current password before a change, with the
+// same rate limiting as logins (keyed by the client IP).
+func (a *Auth) CheckCurrent(r *http.Request, pw string) error {
+	ip := ClientIP(r)
+	if !a.limiter.Allow(ip) {
+		return ErrRateLimited
+	}
+	if !a.CheckPassword(pw) {
+		a.limiter.Fail(ip)
+		a.log.Warn("wrong current password on password change", "ip", ip)
+		return ErrWrongCurrent
+	}
+	a.limiter.Reset(ip)
+	return nil
 }
 
 // CheckPassword verifies the admin password.

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
+	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 )
@@ -70,7 +72,7 @@ func (d *dispSection) Fields() []config.Field {
 	}
 }
 
-// rawSection has no Schema: the dashboard shows a JSON editor.
+// rawSection has no Schema: the dashboard shows its status only.
 type rawSection struct{ v json.RawMessage }
 
 func (r *rawSection) Name() string  { return "nut" }
@@ -95,6 +97,9 @@ type env struct {
 	disp     *dispSection
 	sw       *fakeSwitcher
 	identify int
+	reboots  int
+	restarts int
+	shots    int
 }
 
 func newEnv(t *testing.T) *env {
@@ -111,6 +116,12 @@ func newEnv(t *testing.T) *env {
 		Sources:  sources.NewManager(e.sw),
 		Device:   func() DeviceInfo { return DeviceInfo{Hostname: "room-101", Rows: []InfoRow{{"Version", "dev"}}} },
 		Identify: func() error { e.identify++; return nil },
+		Screen: func(context.Context) ([]byte, error) {
+			e.shots++
+			return []byte("\xff\xd8fake-jpeg"), nil
+		},
+		RestartDisplay: func() error { e.restarts++; return nil },
+		Reboot:         func() error { e.reboots++; return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -223,12 +234,12 @@ func TestLoginLogoutAndAuthRequired(t *testing.T) {
 			t.Errorf("%s without session: %d", p, resp.StatusCode)
 		}
 	}
-	resp, _ = e.do("GET", "/sections/display", nil, nil)
+	resp, _ = e.do("GET", "/settings/display", nil, nil)
 	if resp.Header.Get("Location") != "/login" {
 		t.Errorf("page without session: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	resp, body := e.postForm("/login", url.Values{"password": {"wrong-password"}})
-	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "incorrect password") {
+	if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, "Incorrect password") {
 		t.Fatalf("bad login: %d", resp.StatusCode)
 	}
 	resp, _ = e.postForm("/login", url.Values{"password": {"supersecret"}})
@@ -254,78 +265,6 @@ func TestLoginRateLimited(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("got %d, want 429", resp.StatusCode)
-	}
-}
-
-func TestSchemaFormSubmit(t *testing.T) {
-	e := newEnv(t)
-	e.setupAndLogin()
-	resp, body := e.do("GET", "/sections/display", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(body, `name="url"`) || !strings.Contains(body, `value="http://x"`) {
-		t.Fatalf("form: %d %s", resp.StatusCode, body)
-	}
-	m := hiddenCSRF.FindStringSubmatch(body)
-	if m == nil {
-		t.Fatal("no csrf in form")
-	}
-	csrf := m[1]
-
-	// Missing CSRF -> 403.
-	resp, _ = e.postForm("/sections/display", url.Values{"url": {"http://y"}})
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("no csrf: %d", resp.StatusCode)
-	}
-	// Valid submit.
-	resp, _ = e.postForm("/sections/display", url.Values{"csrf_token": {csrf}, "enabled": {"on"}, "url": {"http://y"}, "rotate": {"90"}, "mode": {"fill"}})
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("submit: %d", resp.StatusCode)
-	}
-	got := e.disp.Get().(dispCfg)
-	if got != (dispCfg{Enabled: true, URL: "http://y", Rotate: 90, Mode: "fill", Hidden: "keep"}) {
-		t.Fatalf("cfg = %+v", got)
-	}
-	// Unchecked box -> false; invalid value rejected, state unchanged.
-	resp, body = e.postForm("/sections/display", url.Values{"csrf_token": {csrf}, "url": {"http://z"}, "rotate": {"45"}, "mode": {"fit"}})
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "multiple of 90") {
-		t.Fatalf("invalid: %d", resp.StatusCode)
-	}
-	if e.disp.Get().(dispCfg).URL != "http://y" {
-		t.Fatal("state changed after rejected submit")
-	}
-	resp, body = e.postForm("/sections/display", url.Values{"csrf_token": {csrf}, "url": {"http://z"}, "rotate": {"abc"}})
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "whole number") {
-		t.Fatalf("non-int: %d", resp.StatusCode)
-	}
-	resp, _ = e.postForm("/sections/display", url.Values{"csrf_token": {csrf}, "url": {"http://z"}, "rotate": {"0"}, "mode": {"fit"}})
-	if resp.StatusCode != http.StatusSeeOther || e.disp.Get().(dispCfg).Enabled {
-		t.Fatalf("uncheck: %d %+v", resp.StatusCode, e.disp.Get())
-	}
-}
-
-func TestRawJSONSectionAndAuthPage(t *testing.T) {
-	e := newEnv(t)
-	csrf := e.setupAndLogin()
-	_, body := e.do("GET", "/sections/nut", nil, nil)
-	if !strings.Contains(body, `name="json"`) || !strings.Contains(body, "3493") {
-		t.Fatalf("raw editor missing: %s", body)
-	}
-	resp, _ := e.postForm("/sections/nut", url.Values{"csrf_token": {csrf}, "json": {`{"port":1}`}})
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("raw submit: %d", resp.StatusCode)
-	}
-	resp, _ = e.postForm("/sections/nut", url.Values{"csrf_token": {csrf}, "json": {`nope`}})
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("bad raw submit: %d", resp.StatusCode)
-	}
-	// Auth page renders and never shows the hash; saving without a new
-	// password keeps the old one.
-	_, body = e.do("GET", "/sections/auth", nil, nil)
-	if strings.Contains(body, "pbkdf2") || !strings.Contains(body, `type="password"`) {
-		t.Fatal("auth page leaked hash or lacks password field")
-	}
-	resp, _ = e.postForm("/sections/auth", url.Values{"csrf_token": {csrf}, "session_hours": {"4"}, "password": {""}})
-	if resp.StatusCode != http.StatusSeeOther || !e.auth.CheckPassword("supersecret") {
-		t.Fatalf("auth save: %d", resp.StatusCode)
 	}
 }
 
@@ -387,28 +326,250 @@ func TestAPI(t *testing.T) {
 	}
 }
 
-func TestDashboardSourceSwitchAndIdentify(t *testing.T) {
+func formCSRF(t *testing.T, body string) string {
+	t.Helper()
+	m := hiddenCSRF.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no csrf in form")
+	}
+	return m[1]
+}
+
+func TestSettingsForm(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	// Old links still work.
+	resp, _ := e.do("GET", "/sections/display", nil, nil)
+	if resp.Header.Get("Location") != "/settings/display" {
+		t.Fatalf("old link: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, body := e.do("GET", "/settings/display", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(body, `name="url"`) || !strings.Contains(body, `value="http://x"`) ||
+		!strings.Contains(body, `class="rn-switch"`) || !strings.Contains(body, `<option value="fit" selected>fit</option>`) {
+		t.Fatalf("form: %d %s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, `name="json"`) {
+		t.Fatal("raw JSON editor is gone")
+	}
+	csrf := formCSRF(t, body)
+	form := func(kv ...string) url.Values {
+		v := url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {""}}
+		for i := 0; i < len(kv); i += 2 {
+			v.Set(kv[i], kv[i+1])
+		}
+		return v
+	}
+
+	// Missing CSRF -> 403.
+	resp, _ = e.postForm("/settings/display", url.Values{"section": {"display"}, "url": {"http://y"}})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("no csrf: %d", resp.StatusCode)
+	}
+	// Valid submit; keys not in the form survive.
+	resp, _ = e.postForm("/settings/display", form("enabled", "on", "url", "http://y", "rotate", "90", "mode", "fill"))
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/settings/display?saved=display" {
+		t.Fatalf("submit: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if got := e.disp.Get().(dispCfg); got != (dispCfg{Enabled: true, URL: "http://y", Rotate: 90, Mode: "fill", Hidden: "keep"}) {
+		t.Fatalf("cfg = %+v", got)
+	}
+	_, body = e.do("GET", "/settings/display?saved=display", nil, nil)
+	if !strings.Contains(body, "Saved.") {
+		t.Fatal("no saved notice")
+	}
+	// The section rejects a value: message shown, submitted values kept, nothing changed.
+	resp, body = e.postForm("/settings/display", form("url", "http://z", "rotate", "45", "mode", "fit"))
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Not saved: Rotate must be a multiple of 90.") ||
+		!strings.Contains(body, `value="http://z"`) {
+		t.Fatalf("invalid: %d %s", resp.StatusCode, body)
+	}
+	if e.disp.Get().(dispCfg).URL != "http://y" {
+		t.Fatal("state changed after rejected submit")
+	}
+	// Field problems are shown next to the field.
+	resp, body = e.postForm("/settings/display", form("url", "", "rotate", "abc", "mode", "zoom"))
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Rotate: please enter a whole number.") ||
+		!strings.Contains(body, "URL is required.") || !strings.Contains(body, "Mode: please pick one of the choices.") ||
+		!strings.Contains(body, "rn-invalid") {
+		t.Fatalf("field errors: %d %s", resp.StatusCode, body)
+	}
+	// Unchecked box -> false.
+	resp, _ = e.postForm("/settings/display", form("url", "http://z", "rotate", "0", "mode", "fit"))
+	if resp.StatusCode != http.StatusSeeOther || e.disp.Get().(dispCfg).Enabled {
+		t.Fatalf("uncheck: %d %+v", resp.StatusCode, e.disp.Get())
+	}
+	// A section that isn't on this page is refused.
+	resp, _ = e.postForm("/settings/display", url.Values{"csrf_token": {csrf}, "section": {"auth"}, "session_hours": {"1"}})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong section: %d", resp.StatusCode)
+	}
+	// A section without fields shows its status, no editor.
+	_, body = e.do("GET", "/settings/nut", nil, nil)
+	if !strings.Contains(body, "nothing to set") || strings.Contains(body, "<textarea") {
+		t.Fatalf("raw section: %s", body)
+	}
+}
+
+func TestNavigationGroups(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	_, body := e.do("GET", "/", nil, nil)
+	for _, want := range []string{
+		`<h6>Display</h6>`, `href="/display/sources"`, `href="/settings/display"`,
+		`<h6>Services</h6>`, `href="/settings/nut">NUT</a>`,
+		`<h6>System</h6>`, `href="/system">Device</a>`, `href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`,
+		`href="/ui-static/roomnode.css"`, `src="/static/app.js"`, `<body class="rn">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("overview missing %q", want)
+		}
+	}
+	if strings.Contains(body, "oidc") || strings.Contains(body, "single sign-on") {
+		t.Error("SSO still offered")
+	}
+	for _, p := range []string{"/display/sources", "/system", "/system/password", "/system/restart", "/settings/nut"} {
+		resp, body := e.do("GET", p, nil, nil)
+		if resp.StatusCode != 200 || !strings.Contains(body, `class="active" aria-current="page"`) {
+			t.Errorf("%s: %d", p, resp.StatusCode)
+		}
+	}
+	resp, _ := e.do("GET", "/display/nope", nil, nil)
+	if resp.StatusCode != 404 {
+		t.Errorf("unknown page: %d", resp.StatusCode)
+	}
+	resp, _ = e.do("GET", "/auth/oidc/start", nil, nil)
+	if resp.StatusCode == 200 || resp.StatusCode == http.StatusFound {
+		t.Errorf("OIDC route still there: %d", resp.StatusCode)
+	}
+}
+
+func TestPasswordChange(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	_, body := e.do("GET", "/system/password", nil, nil)
+	csrf := formCSRF(t, body)
+	if !strings.Contains(body, `name="current"`) || !strings.Contains(body, `name="session_hours"`) {
+		t.Fatal("password page incomplete")
+	}
+	change := func(cur, pw, confirm string) (*http.Response, string) {
+		return e.postForm("/system/password", url.Values{"csrf_token": {csrf}, "form": {"password"},
+			"current": {cur}, "password": {pw}, "confirm": {confirm}})
+	}
+	cases := []struct{ cur, pw, confirm, want string }{
+		{"wrong-one", "newsecret1", "newsecret1", "The current password is not right."},
+		{"", "newsecret1", "newsecret1", "Please type your current password."},
+		{"supersecret", "newsecret1", "newsecret2", "The two passwords do not match."},
+		{"supersecret", "short", "short", "too short"},
+	}
+	for _, c := range cases {
+		resp, body := change(c.cur, c.pw, c.confirm)
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, c.want) || !strings.Contains(body, "The password was not changed.") {
+			t.Errorf("%+v: %d", c, resp.StatusCode)
+		}
+	}
+	if !e.auth.CheckPassword("supersecret") {
+		t.Fatal("password changed by a rejected attempt")
+	}
+	resp, _ := change("supersecret", "newsecret1", "newsecret1")
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/system/password?msg=password" {
+		t.Fatalf("change: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if !e.auth.CheckPassword("newsecret1") || e.auth.CheckPassword("supersecret") {
+		t.Fatal("password not changed")
+	}
+	// Still logged in (a new session was started).
+	resp, body = e.do("GET", "/system/password?msg=password", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(body, "Password changed.") {
+		t.Fatalf("after change: %d", resp.StatusCode)
+	}
+	// Session length is a normal form on the same page.
+	csrf = formCSRF(t, body)
+	resp, _ = e.postForm("/system/password", url.Values{"csrf_token": {csrf}, "section": {"auth"}, "group": {""}, "session_hours": {"4"}})
+	if resp.StatusCode != http.StatusSeeOther || !e.auth.CheckPassword("newsecret1") {
+		t.Fatalf("session hours: %d", resp.StatusCode)
+	}
+}
+
+func TestScreenshotNeedsLogin(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	resp, body := e.do("GET", "/api/screen.jpg", nil, nil)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/jpeg" || !strings.HasPrefix(body, "\xff\xd8") {
+		t.Fatalf("screen: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	e.client.Jar, _ = cookiejar.New(nil)
+	resp, _ = e.do("GET", "/api/screen.jpg", nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized || e.shots != 1 {
+		t.Fatalf("screen without login: %d (captures %d)", resp.StatusCode, e.shots)
+	}
+}
+
+func TestOverview(t *testing.T) {
 	e := newEnv(t)
 	csrf := e.setupAndLogin()
+	_, body := e.do("GET", "/", nil, nil)
+	for _, want := range []string{`class="rn-preview" src="/api/screen.jpg"`, `data-source="Idle"`, `Source status:`, `NUT`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("overview missing %q", want)
+		}
+	}
 	resp, _ := e.postForm("/select", url.Values{"csrf_token": {csrf}, "name": {"Web"}})
 	if resp.Header.Get("Location") != "/" || e.sw.shown[0] != "Web" {
 		t.Fatalf("select: %d %v", resp.StatusCode, e.sw.shown)
+	}
+	_, body = e.do("GET", "/", nil, nil)
+	if !strings.Contains(body, `class="rn-tile active" data-source="Web"`) {
+		t.Fatal("overview doesn't mark the current source")
+	}
+	_, body = e.do("GET", "/api/overview", nil, nil)
+	var o overviewJSON
+	if err := json.Unmarshal([]byte(body), &o); err != nil || o.Selected != "Web" || o.Hostname != "room-101" || len(o.Services) != 1 {
+		t.Fatalf("overview json: %v %s", err, body)
 	}
 	resp, _ = e.postForm("/identify", url.Values{"csrf_token": {csrf}})
 	if resp.Header.Get("Location") != "/?msg=identify" || e.identify != 1 {
 		t.Fatalf("identify: %s", resp.Header.Get("Location"))
 	}
-	_, body := e.do("GET", "/", nil, nil)
-	if !strings.Contains(body, "<strong>Web</strong>") {
-		t.Fatal("overview doesn't show current source")
+}
+
+func TestRestart(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	_, body := e.do("GET", "/system/restart", nil, nil)
+	csrf := formCSRF(t, body)
+	if !strings.Contains(body, "data-confirm=") {
+		t.Error("reboot has no confirmation")
+	}
+	resp, _ := e.postForm("/system/restart", url.Values{"csrf_token": {csrf}, "what": {"display"}})
+	if resp.Header.Get("Location") != "/system/restart?msg=restart" || e.restarts != 1 {
+		t.Fatalf("restart: %s", resp.Header.Get("Location"))
+	}
+	resp, _ = e.postForm("/system/restart", url.Values{"csrf_token": {csrf}, "what": {"reboot"}})
+	if resp.Header.Get("Location") != "/system/restart?msg=reboot" || e.reboots != 1 {
+		t.Fatalf("reboot: %s", resp.Header.Get("Location"))
+	}
+	resp, _ = e.postForm("/system/restart", url.Values{"csrf_token": {csrf}, "what": {"nope"}})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unknown: %d", resp.StatusCode)
 	}
 }
 
 func TestStaticAndNewValidation(t *testing.T) {
 	e := newEnv(t)
-	resp, body := e.do("GET", "/static/style.css", nil, nil)
-	if resp.StatusCode != 200 || !strings.Contains(body, "--accent") {
-		t.Fatalf("static: %d", resp.StatusCode)
+	for path, want := range map[string]string{
+		"/ui-static/roomnode.css": "--accent",
+		"/ui-static/form.js":      "data-rn-add",
+		"/static/app.js":          "data-poll",
+		"/static/app.css":         "rn-bare",
+	} {
+		resp, body := e.do("GET", path, nil, nil)
+		if resp.StatusCode != 200 || !strings.Contains(body, want) {
+			t.Errorf("%s: %d", path, resp.StatusCode)
+		}
+	}
+	resp, _ := e.do("GET", "/login", nil, nil)
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("CSP = %q", csp)
 	}
 	if _, err := New(Options{}); err == nil {
 		t.Fatal("New accepted empty options")
@@ -416,5 +577,62 @@ func TestStaticAndNewValidation(t *testing.T) {
 	st := store.New(filepath.Join(t.TempDir(), "c.json"), nil)
 	if _, err := New(Options{Store: st, Auth: auth.New(nil), Sources: sources.NewManager(&fakeSwitcher{})}); err == nil {
 		t.Fatal("New accepted unregistered auth section")
+	}
+}
+
+// The real display section: grouped pages, the AirPlay override switch.
+func TestDisplayGroupPages(t *testing.T) {
+	dm := display.New(display.Options{StateDir: t.TempDir()})
+	a := auth.New(nil)
+	st := store.New(filepath.Join(t.TempDir(), "config.json"), nil)
+	if err := st.Register(a, dm); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Options{Store: st, Auth: a, Sources: sources.NewManager(&fakeSwitcher{}), AirPlay: dm.AirPlay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{t: t, store: st, auth: a}
+	e.srv = httptest.NewServer(s.Handler())
+	defer e.srv.Close()
+	jar, _ := cookiejar.New(nil)
+	e.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	e.setupAndLogin()
+
+	_, body := e.do("GET", "/", nil, nil)
+	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/ndi", "/display/idle", "/display/output"} {
+		if !strings.Contains(body, `href="`+p+`"`) {
+			t.Errorf("nav lacks %s", p)
+		}
+	}
+	if strings.Contains(body, `href="/settings/display"`) {
+		t.Error("display has no ungrouped fields; no catch-all page expected")
+	}
+	_, body = e.do("GET", "/display/airplay", nil, nil)
+	if !strings.Contains(body, "Allow AirPlay to override what&#39;s on screen") || strings.Contains(body, `name="web_url"`) ||
+		!strings.Contains(body, `name="airplay_override" value="on" checked`) {
+		t.Fatalf("airplay page: %s", body)
+	}
+	csrf := formCSRF(t, body)
+	resp, _ := e.postForm("/display/airplay", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"airplay"},
+		"airplay_enabled": {"on"}, "airplay_name": {"Chapel"}, "airplay_require_code": {"on"}, "airplay_fps": {"30"}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d", resp.StatusCode)
+	}
+	got := dm.Get().(display.Settings)
+	if got.AirPlayOverride || !got.AirPlayCode || got.AirPlayName != "Chapel" || got.SlidesTransition != "fade" || got.IdleShowInfo != true {
+		t.Fatalf("settings = %+v", got)
+	}
+	// Rotation is a select of numbers and comes back as a number.
+	_, body = e.do("GET", "/display/output", nil, nil)
+	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
+		"rotation": {"90"}, "resolution": {"1920x1080"}})
+	if resp.StatusCode != http.StatusSeeOther || dm.Get().(display.Settings).Rotation != 90 {
+		t.Fatalf("output: %d %s", resp.StatusCode, body)
+	}
+	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"output"},
+		"rotation": {"0"}, "resolution": {"big"}})
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t valid") {
+		t.Fatalf("bad resolution: %d", resp.StatusCode)
 	}
 }

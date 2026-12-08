@@ -1,0 +1,12 @@
+/* Device dashboard only. Shared look: /ui-static/roomnode.css. */
+body.rn-bare { display:block; }
+body.rn-bare .rn-main { padding-top:3rem; }
+body.rn-bare .rn-card.narrow { margin-top:0; }
+.rn-head p { max-width:60rem; }
+.rn-form, .rn-card > form { max-width:44rem; }
+.rn-preview-off { opacity:.35; }
+.rn-code-box { display:flex; flex-direction:column; align-items:flex-start; gap:.2rem; margin-top:1rem; padding:.75rem 1rem;
+  border:1px solid var(--warn); border-radius:8px; }
+.rn-code-box[hidden] { display:none; }
+.rn-status { margin-bottom:1rem; }
+.rn-status .rn-kv { margin-top:.5rem; }
