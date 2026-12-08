@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log/slog"
 	"net"
@@ -26,12 +27,13 @@ import (
 	"github.com/elliotmatson/roomnode/internal/addons/ndi"
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
-	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/calendar"
+	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
-	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/fleet"
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
+	"github.com/elliotmatson/roomnode/internal/media"
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -122,6 +124,14 @@ func main() {
 	}
 
 	reboot := func() error {
+		if *addonHelper != "" {
+			// roomnoded isn't allowed to restart the machine itself.
+			if err := (addons.HelperClient{Socket: *addonHelper}).Reboot(context.Background()); err != nil {
+				log.Error("reboot failed", "err", err)
+				return err
+			}
+			return nil
+		}
 		if out, err := exec.Command("systemctl", "reboot").CombinedOutput(); err != nil {
 			log.Error("reboot failed", "err", err, "output", strings.TrimSpace(string(out)))
 			return err
@@ -130,9 +140,29 @@ func main() {
 	}
 	// OS updates only on image installs, where RAUC is configured; other
 	// devices don't advertise them and the orchestrator leaves them out.
-	var updater fleet.Updater
+	var (
+		updater fleet.Updater
+		osInst  osupdate.Installer
+	)
 	if _, err := os.Stat("/etc/rauc/system.conf"); err == nil {
-		updater = fleet.RAUCUpdater{Reboot: func() { _ = reboot() }}
+		if *addonHelper != "" {
+			// RAUC needs root: the helper downloads and installs.
+			osInst = addons.HelperClient{Socket: *addonHelper}
+			updater = helperUpdater{osInst}
+		} else {
+			updater = fleet.RAUCUpdater{Reboot: func() { _ = reboot() }}
+		}
+	}
+	current := osupdate.CurrentVersion("/usr/lib/os-release")
+	if current == "" {
+		current = version
+	}
+	updMgr := &osupdate.Manager{
+		Releases:    &osupdate.Releases{Target: osupdate.Target("/etc/rauc/system.conf")},
+		Current:     current,
+		Inst:        osInst,
+		Log:         log,
+		RebootDelay: 3 * time.Second,
 	}
 	// Identify: the display shows the device's name for a while.
 	var identify func(context.Context, time.Duration) error
@@ -240,7 +270,7 @@ func main() {
 		}
 	}
 
-	sections := []config.Section{authn, fc, ndiRuntime, sysSec}
+	sections := []config.Section{authn, fc, ndiRuntime, sysSec, updMgr}
 	if dm != nil {
 		sections = append(sections, dm)
 	}
@@ -283,6 +313,7 @@ func main() {
 	webOpts.NetworkPending, webOpts.ConfirmNetwork = sysSec.Pending, sysSec.Confirm
 	webOpts.Zones = sysconf.Zones()
 	webOpts.Media = lib
+	webOpts.Updates = updMgr
 	webOpts.NDIReady = func() bool {
 		st, _ := ndiRuntime.Status().(ndi.Status)
 		return st.State == ndi.StateInstalled
@@ -426,3 +457,32 @@ func ndiViewerCmd(addonDir string) string {
 	lib := filepath.Join(addonDir, "ndi", "lib")
 	return NDIViewer + " --lib-dir '" + strings.ReplaceAll(lib, "'", "") + "' --source {source}"
 }
+
+// helperUpdater installs orchestrator-requested updates through the root
+// helper and restarts once the result has been reported.
+type helperUpdater struct{ inst osupdate.Installer }
+
+func (h helperUpdater) Install(ctx context.Context, u fleetapi.Update) error {
+	if err := h.inst.StartUpdate(ctx, osupdate.Request{URL: u.BundleURL, Version: u.Version}); err != nil {
+		return err
+	}
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+		st, err := h.inst.UpdateStatus(ctx)
+		if err != nil || st.Busy() {
+			continue
+		}
+		if st.State == osupdate.StateFailed {
+			return errors.New(st.Error)
+		}
+		return nil
+	}
+}
+
+func (h helperUpdater) AfterInstall() { _ = h.inst.Reboot(context.Background()) }

@@ -61,7 +61,21 @@ On a device's page in the orchestrator:
 
 ## Software updates
 
-Devices installed from a roomnode image can be updated from the orchestrator.
+Each device can update itself: open **System → Device** on its dashboard.
+The **Software update** card shows the installed version and the newest
+release, with an **Update to …** button. Under **All versions** you can
+install any release, including going back to an older one. **Update
+channel** chooses between stable releases and betas (test versions). For a
+device without internet, **Install from a file** takes an update file
+(`.raucb`) from a release. Only files signed for roomnode install.
+
+The device downloads the update, installs it alongside the running system and
+restarts into it (the screen goes blank for a few minutes). If the new
+version doesn't start properly, it goes back to the previous one by itself.
+
+### From the orchestrator
+
+Devices installed from a roomnode image can also be updated from the orchestrator.
 
 1. Under **Releases**, add a release: the update file's address (it must
    start with `https://`).

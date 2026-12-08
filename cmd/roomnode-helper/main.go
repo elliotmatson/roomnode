@@ -22,6 +22,7 @@ import (
 	"syscall"
 
 	"github.com/elliotmatson/roomnode/internal/addons"
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 )
 
 func main() {
@@ -77,6 +78,10 @@ func main() {
 	h := &addons.Helper{
 		BaseDir: *baseDir, UnitDir: *unitDir,
 		AllowUID: uid, Log: log,
+	}
+	// OS updates only on image installs, where RAUC is configured.
+	if _, err := os.Stat("/etc/rauc/system.conf"); err == nil {
+		h.OSUpdate = &osupdate.Job{WorkDir: "/var/lib/roomnode-os/update", UploadPath: osupdate.UploadPath}
 	}
 	log.Info("roomnode-helper listening", "socket", *socket, "uid", uid, "addon_dir", *baseDir, "unit_dir", *unitDir)
 	if err := h.Serve(ctx, ln); err != nil {

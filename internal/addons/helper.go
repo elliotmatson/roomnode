@@ -35,6 +35,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 )
 
 // DefaultHelperSocket is where cmd/roomnode-helper listens.
@@ -113,6 +115,12 @@ type Helper struct {
 	// Installer downloads the pinned add-on releases. Default: a
 	// LocalInstaller on BaseDir.
 	Installer Installer
+
+	// OSUpdate downloads and installs OS update bundles (image installs
+	// only); nil refuses the update ops.
+	OSUpdate *osupdate.Job
+	// Reboot restarts the machine. Default: systemctl reboot.
+	Reboot func() error
 
 	// PeerUID returns the uid of the process on the other end of conn.
 	// Defaults to SO_PEERCRED (Linux) or LOCAL_PEERCRED (macOS).
@@ -265,6 +273,12 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 		return errResp(h.applyIdentity(ctx))
 	case "set-ipv4":
 		return errResp(h.setIPv4(ctx, req.Data))
+	case "os-update":
+		return errResp(h.osUpdate(req.Data))
+	case "os-update-status":
+		return h.osUpdateStatus()
+	case "reboot":
+		return errResp(h.reboot())
 	case "install":
 		// Only the pinned releases, by name: the client can't pick a URL.
 		return errResp(h.Installer.Install(ctx, req.Name))

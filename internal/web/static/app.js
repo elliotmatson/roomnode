@@ -164,3 +164,72 @@
     if (sel.options[i].value === tz) { sel.value = tz; return; }
   }
 })();
+
+// Software update: follow the download and install, then the restart.
+(function () {
+  var job = document.querySelector('[data-update-job]');
+  if (!job) return;
+  var bar = job.querySelector('[data-update-bar]');
+  var text = job.querySelector('[data-update-text]');
+  var current = job.getAttribute('data-current');
+  var state = job.getAttribute('data-state');
+  var following = /[?&]msg=updating\b/.test(location.search) ||
+    state === 'downloading' || state === 'installing' || state === 'installed';
+  if (!following) return;
+  job.hidden = false;
+  var wentAway = false;
+  function show(pct, msg) {
+    bar.className = 'rn-meter-' + Math.max(0, Math.min(100, pct | 0));
+    text.textContent = msg;
+  }
+  setInterval(function () {
+    fetch('/api/update', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) {
+        if (r.status === 401) { location.href = '/login'; return null; }
+        if (!r.ok) throw new Error('down');
+        return r.json();
+      })
+      .then(function (d) {
+        if (!d) return;
+        if (wentAway || d.current !== current) { location.href = '/system#update'; return; }
+        var j = d.job || {};
+        if (j.state === 'downloading') show(j.percent, 'Downloading ' + (j.version || 'the update') + '… ' + (j.percent || 0) + '%');
+        else if (j.state === 'installing') show(100, 'Installing ' + (j.version || 'the update') + '… this takes a few minutes.');
+        else if (j.state === 'installed') show(100, 'Installed. Restarting…');
+        else if (j.state === 'failed') location.href = '/system#update';
+      })
+      .catch(function () { wentAway = true; show(100, 'Restarting… this page comes back by itself.'); });
+  }, 2000);
+})();
+
+// Software update from a file: send it as the request body, with progress.
+(function () {
+  var form = document.querySelector('form[data-update-upload]');
+  if (!form) return;
+  var status = form.querySelector('[data-upload-status]');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var file = form.querySelector('input[type=file]').files[0];
+    if (!file) return;
+    if (!window.confirm('Install ' + file.name + '? The device restarts into it.')) return;
+    var btn = form.querySelector('button');
+    btn.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('PUT', '/system/update/bundle');
+    xhr.setRequestHeader('X-CSRF-Token', form.getAttribute('data-csrf'));
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = function (ev) {
+      if (ev.lengthComputable) status.textContent = 'Uploading… ' + Math.round(ev.loaded * 100 / ev.total) + '%';
+    };
+    xhr.onload = function () {
+      if (xhr.status === 200) {
+        try { location.href = JSON.parse(xhr.responseText).next; } catch (err) { location.reload(); }
+      } else {
+        btn.disabled = false;
+        status.textContent = xhr.responseText || 'The upload failed.';
+      }
+    };
+    xhr.onerror = function () { btn.disabled = false; status.textContent = 'The upload failed. Try again.'; };
+    xhr.send(file);
+  });
+})();

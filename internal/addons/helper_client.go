@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 	"github.com/elliotmatson/roomnode/internal/sysconf"
 
 	"context"
@@ -191,4 +192,32 @@ func (c HelperClient) SetIPv4(ctx context.Context, cfg sysconf.IPv4Config) error
 		return err
 	}
 	return c.simple(ctx, helperRequest{Op: "set-ipv4", Data: b})
+}
+
+// StartUpdate starts an OS update (osupdate.Installer).
+func (c HelperClient) StartUpdate(ctx context.Context, r osupdate.Request) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return c.simple(ctx, helperRequest{Op: "os-update", Data: b})
+}
+
+// UpdateStatus reports the OS update in progress.
+func (c HelperClient) UpdateStatus(ctx context.Context) (osupdate.Status, error) {
+	r, err := c.call(ctx, helperRequest{Op: "os-update-status"})
+	if err != nil {
+		return osupdate.Status{}, err
+	}
+	if err := r.err("os-update-status", ""); err != nil {
+		return osupdate.Status{}, err
+	}
+	var st osupdate.Status
+	err = json.Unmarshal(r.Out, &st)
+	return st, err
+}
+
+// Reboot restarts the device.
+func (c HelperClient) Reboot(ctx context.Context) error {
+	return c.simple(ctx, helperRequest{Op: "reboot"})
 }

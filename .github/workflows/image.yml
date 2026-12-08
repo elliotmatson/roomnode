@@ -1,7 +1,8 @@
 name: image
 
 # Builds flashable disk images and signed RAUC bundles for every target.
-# Tags (v*) also publish a GitHub release.
+# Tags (v*) also publish a GitHub release; tags with a "-" (v1.2.0-beta.1)
+# are prereleases, which devices offer only on the beta update channel.
 #
 # Secrets (repository or "release" environment):
 #   RAUC_SIGNING_CERT  PEM certificate used to sign bundles
@@ -187,3 +188,7 @@ jobs:
           files: dist/*
           generate_release_notes: true
           fail_on_unmatched_files: true
+          # v1.2.0-beta.1 and the like are betas: devices on the beta
+          # channel offer them; "latest" stays the newest stable release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}

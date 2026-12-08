@@ -97,6 +97,60 @@
   </dl>
 </section>
 </div>
+{{with .Update}}{{$cur := .Current}}
+<section class="rn-card" id="update">
+  <h2>Software update</h2>
+  <dl class="rn-kv">
+    <dt>Installed</dt><dd>roomnode {{if $cur}}{{$cur}}{{else}}(unknown){{end}}</dd>
+    {{with .Latest}}<dt>Latest {{if .Prerelease}}beta{{else}}release{{end}}</dt><dd>{{.Version}}{{if $.Update.Newer}} <span class="rn-badge">New</span>{{end}}</dd>{{end}}
+  </dl>
+  <div class="rn-update-job rn-mt-s" data-update-job data-state="{{.Job.State}}" data-current="{{$cur}}"{{if not .Job.Busy}}{{if ne .Job.State "installed"}} hidden{{end}}{{end}}>
+    <div class="rn-meter"><span class="rn-meter-{{.Job.Percent}}" data-update-bar></span></div>
+    <small data-update-text>{{if eq .Job.State "downloading"}}Downloading {{.Job.Version}}… {{.Job.Percent}}%{{else if eq .Job.State "installing"}}Installing {{.Job.Version}}…{{else if eq .Job.State "installed"}}Installed. Restarting…{{end}}</small>
+  </div>
+  {{if eq .Job.State "failed"}}<div class="rn-msg bad rn-mt-s" role="alert">The last update didn't install: {{.Job.Error}}</div>{{end}}
+  {{if not .CanUpdate}}
+  <p class="rn-muted">This device wasn't installed from a roomnode image, so it can't update itself.</p>
+  {{else}}
+  {{if .Error}}<div class="rn-msg warn rn-mt-s" role="status">Couldn't check for updates: {{.Error}}</div>{{end}}
+  {{if and .Newer (not .Job.Busy)}}{{with .Latest}}
+  <form method="post" action="/system/update" class="rn-mt">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="version" value="{{.Version}}">
+    <button type="submit" data-confirm="Install roomnode {{.Version}}? The screen goes blank for a few minutes while the device restarts.">Update to {{.Version}}</button>
+    {{if .Page}}<a class="rn-ml" href="{{.Page}}" target="_blank" rel="noopener">What's new</a>{{end}}
+  </form>
+  {{end}}{{else if not .Job.Busy}}<p class="rn-muted rn-mt-s">This device is up to date.</p>{{end}}
+  <p class="rn-mt-s"><small><a href="/system?check=1#update">Check again</a></small></p>
+  {{if .Releases}}
+  <details class="rn-mt">
+    <summary>All versions</summary>
+    <table class="rn-table rn-mt-s"><thead><tr><th>Version</th><th>Released</th><th></th></tr></thead><tbody>
+    {{range .Releases}}<tr>
+      <td>{{.Version}}{{if .Prerelease}} <span class="rn-badge warn">Beta</span>{{end}}</td>
+      <td>{{.Published.Format "Jan 2, 2006"}}</td>
+      <td>{{if eq .Version $cur}}<span class="rn-muted">Installed</span>{{else if not $.Update.Job.Busy}}
+        <form method="post" action="/system/update">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="version" value="{{.Version}}">
+          <button type="submit" class="secondary small" data-confirm="Install roomnode {{.Version}}? The device restarts into it.">{{if gt (vercmp .Version $cur) 0}}Install{{else}}Go back to this{{end}}</button>
+        </form>{{end}}</td>
+    </tr>{{end}}
+    </tbody></table>
+  </details>
+  {{end}}
+  <details class="rn-mt">
+    <summary>Install from a file</summary>
+    <p class="rn-muted rn-mt-s"><small>For a device without internet: an update file (.raucb) from a roomnode release. Only files signed for roomnode install.</small></p>
+    <form class="rn-upload" data-update-upload data-csrf="{{$.CSRF}}">
+      <input type="file" accept=".raucb" required>
+      <button type="submit" class="secondary">Install file</button>
+      <small class="rn-muted" data-upload-status></small>
+    </form>
+  </details>
+  {{end}}
+</section>
+{{end}}
 <section class="rn-card">
   <h2>Network</h2>
   {{if .Device.System.Interfaces}}

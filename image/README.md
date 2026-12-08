@@ -310,6 +310,13 @@ config can never cause a reboot loop.
 - **Development:** `image/rauc/gen-dev-keys.sh` creates a dev CA and signing
   cert in `image/rauc/keys/dev/`. Images built with them trust only bundles
   signed by that dev CA. Don't deploy them.
+- **This repository:** the secrets below are set (created 2026-12-08). Every
+  CI image trusts every CI bundle, so devices update across builds. The CA
+  key stays offline (the maintainer's `~/.roomnode-signing/`); it is only
+  needed to issue a new signing cert.
+- **Releases:** push a `v1.2.3` tag for a stable release, `v1.2.3-beta.1`
+  for a beta (a GitHub prerelease). Devices list releases from the GitHub API
+  and install `roomnode-<target>-<version>.raucb`.
 - **CI / releases:** repository secrets `RAUC_SIGNING_CERT`,
   `RAUC_SIGNING_KEY` (PEM) and `RAUC_KEYRING` (PEM CA cert baked into
   images). Create them once, offline:

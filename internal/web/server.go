@@ -54,6 +54,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/media"
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -94,6 +95,8 @@ type Options struct {
 	Device func() DeviceInfo
 	// Identify shows something on the TV so a person can find the box.
 	Identify func() error
+	// Updates lists and installs software updates; nil hides them.
+	Updates *osupdate.Manager
 	// Media is the picture library (slides, logos, backgrounds); nil hides
 	// the Media page.
 	Media *media.Library
@@ -143,7 +146,7 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	funcs := template.FuncMap{"join": strings.Join}
+	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare}
 	for _, p := range []string{"login", "setup", "overview", "page", "error"} {
 		t, err := ui.Templates(template.New("").Funcs(funcs))
 		if err == nil {
@@ -182,6 +185,9 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
 	prot.HandleFunc("POST /media/upload", s.mediaUpload)
+	prot.HandleFunc("POST /system/update", s.updateSubmit)
+	prot.HandleFunc("PUT /system/update/bundle", s.updateUpload)
+	prot.HandleFunc("GET /api/update", s.apiUpdate)
 	prot.HandleFunc("POST /media/delete", s.mediaDelete)
 	prot.HandleFunc("GET /media/{area}/{name}", s.mediaFile)
 
@@ -269,7 +275,8 @@ type page struct {
 	// Setup: offer a name and time zone.
 	SetupName bool
 	Zones     []string
-	Media *mediaPage
+	Media  *mediaPage
+	Update *osupdate.Info
 	// NetPending: new network settings must be confirmed by this time.
 	NetPending string
 }
@@ -286,7 +293,7 @@ var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 
 // core sections have their own place in the sidebar; every other section
 // is a service (add-on).
-var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true}
+var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true, "updates": true}
 
 func (s *Server) specs() []pageSpec {
 	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Sources", Extra: "sources",
@@ -336,6 +343,7 @@ func (s *Server) specs() []pageSpec {
 	if _, ok := s.o.Store.Section("system"); ok {
 		dev.Blocks = []blockSpec{
 			{Section: "system", Group: "identity", Title: "Name and time zone"},
+			{Section: "updates", Title: "Update channel"},
 			{Section: "system", Group: "network", Title: "Network settings",
 				Intro: "Most rooms use automatic (DHCP). If you set a fixed address, open the dashboard at the new address within 3 minutes and confirm it, or the old settings come back."},
 		}
@@ -629,6 +637,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Password saved. Now choose what this screen shows."
 	case "net-kept":
 		p.Notice = "The new network settings are kept."
+	case "updating":
+		p.Notice = "Updating. The device restarts by itself when the update is installed; this page follows along."
 	case "uploaded":
 		p.Notice = "Uploaded."
 	case "deleted":
@@ -653,6 +663,12 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	p.Intro, p.Extra = sp.Intro, sp.Extra
 	if sp.Extra == "media" {
 		p.Media = s.mediaView()
+	}
+	if sp.Extra == "device" && s.o.Updates != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		in := s.o.Updates.Info(ctx, r.URL.Query().Get("check") == "1")
+		cancel()
+		p.Update = &in
 	}
 	le := s.o.Store.LoadErrors()
 	for _, bs := range sp.Blocks {
