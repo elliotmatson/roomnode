@@ -41,7 +41,7 @@ WantedBy=multi-user.target
 // NewUSBIP returns the "usbip" section.
 func NewUSBIP(env Env) *Addon[USBIPSettings] {
 	return New(Spec[USBIPSettings]{
-		Name: "usbip", Title: "USB/IP", Unit: USBIPUnit, GeneratedUnit: true,
+		Name: "usbip", Title: "USB over the network", Unit: USBIPUnit, GeneratedUnit: true,
 		Defaults: USBIPSettings{Devices: StringList{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share USB devices over the network", Type: "bool"},

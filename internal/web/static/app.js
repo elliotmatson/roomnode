@@ -34,6 +34,16 @@
     });
   });
 
+  // Forms that turn something off ask first (e.g. Tailscale).
+  document.querySelectorAll('form[data-confirm-off]').forEach(function (form) {
+    var box = form.querySelector('input[type=checkbox][name=enabled]');
+    if (!box) return;
+    var was = box.checked;
+    form.addEventListener('submit', function (e) {
+      if (was && !box.checked && !window.confirm(form.getAttribute('data-confirm-off'))) e.preventDefault();
+    });
+  });
+
   // Live preview: reload the screenshot every few seconds while visible.
   document.querySelectorAll('img[data-refresh]').forEach(function (img) {
     var every = parseInt(img.getAttribute('data-refresh'), 10) || 3000;

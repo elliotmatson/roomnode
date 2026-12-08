@@ -94,7 +94,7 @@ const Ser2netUnit = "ser2net.service"
 // NewSer2net returns the "ser2net" section.
 func NewSer2net(env Env) *Addon[Ser2netSettings] {
 	return New(Spec[Ser2netSettings]{
-		Name: "ser2net", Title: "Network serial (ser2net)", Unit: Ser2netUnit,
+		Name: "ser2net", Title: "Serial ports over the network", Unit: Ser2netUnit,
 		Defaults: Ser2netSettings{Ports: SerialPorts{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share serial ports on the network", Type: "bool", Help: "Control projectors and other RS-232 gear from the network (e.g. from Companion)."},

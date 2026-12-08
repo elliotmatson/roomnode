@@ -43,7 +43,7 @@ var (
 // dir via NUT_CONFPATH, set with drop-ins on the NUT units.
 func NewNUT(env Env) *Addon[NUTSettings] {
 	return New(Spec[NUTSettings]{
-		Name: "nut", Title: "UPS server (NUT)", Unit: NUTUnit,
+		Name: "nut", Title: "UPS (battery backup) sharing", Unit: NUTUnit,
 		Defaults: NUTSettings{UPSName: "ups", Driver: "usbhid-ups", Port: "auto", Listen: StringList{"0.0.0.0"}, Users: NUTUsers{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share the UPS on the network", Type: "bool", Help: "Other computers can watch this UPS and shut down safely when the power fails."},

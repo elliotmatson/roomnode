@@ -82,6 +82,9 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 	if x, ok := m["extra"].(map[string]any); ok {
 		if s := str(x["backend_state"]); s != "" { // Tailscale
 			v.Rows = append(v.Rows, InfoRow{"Tailscale", tailscaleState(s)})
+			if s == "NeedsLogin" && enabled {
+				v.Dot, v.Text = "warn", "Needs login"
+			}
 		}
 		if s := str(x["dns_name"]); s != "" {
 			v.Rows = append(v.Rows, InfoRow{"Name", strings.TrimSuffix(s, ".")})
@@ -94,9 +97,7 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 	if b, _ := m["adopted"].(bool); b {
 		v.Rows = append(v.Rows, InfoRow{"Note", "This service was already set up on the device; roomnode leaves it as it was until you save here."})
 	}
-	if s := str(m["unit"]); s != "" {
-		v.Rows = append(v.Rows, InfoRow{"Service", s})
-	}
+	// The systemd unit name is in Technical details (Raw).
 }
 
 // downloadStatus shows the install of a downloaded add-on (Companion,

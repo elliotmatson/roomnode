@@ -30,7 +30,7 @@ const BeszelUnit = "beszel-agent.service"
 // beszel-agent.service: call Adopt before loading stored settings.
 func NewBeszel(env Env) *Addon[BeszelSettings] {
 	return New(Spec[BeszelSettings]{
-		Name: "beszel", Title: "Beszel agent", Unit: BeszelUnit,
+		Name: "beszel", Title: "System monitoring (Beszel)", Unit: BeszelUnit,
 		Defaults: BeszelSettings{ManageConfig: true, Port: 45876},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Send system stats to Beszel", Type: "bool", Help: "Beszel is a small monitoring dashboard for CPU, memory and temperature."},
