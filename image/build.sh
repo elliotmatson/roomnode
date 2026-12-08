@@ -49,6 +49,31 @@ if [ "$target" = nuc ]; then
     -ldflags "-s -w -X main.version=$VERSION" -o "$stage/usr/bin/roomnode-installer" ./cmd/roomnode-installer)
 fi
 
+# Third-party programs baked in at pinned releases, checked against the
+# sha256 the project publishes. Downloads are cached in .build/downloads.
+fetch() { # url sha256 -> prints the cached file's path
+  local url=$1 sum=$2 f
+  f="$here/.build/downloads/$sum-${url##*/}"
+  if [ ! -s "$f" ]; then
+    mkdir -p "$here/.build/downloads"
+    curl -fsSL --retry 3 -o "$f.part" "$url"
+    mv "$f.part" "$f"
+  fi
+  echo "$sum  $f" | sha256sum -c --quiet - >&2 || { rm -f "$f"; echo "error: checksum mismatch for $url" >&2; exit 1; }
+  echo "$f"
+}
+
+# Beszel agent (beszel-agent.service, off until enabled from the dashboard).
+BESZEL_VERSION=0.21.2
+case "$goarch" in
+  amd64) beszel_sum=0359a4c3b9d800ba865b2be4081c7f0df8ba29a8c5c0ac76e72f490f28496909 ;;
+  arm64) beszel_sum=4f5dcea27c3f9e2ba30218e7d7039f4df548ded1c470df9eefe00975722aad13 ;;
+esac
+echo "==> beszel-agent $BESZEL_VERSION linux/$goarch"
+beszel_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL_VERSION/beszel-agent_linux_$goarch.tar.gz" "$beszel_sum")
+tar -xzf "$beszel_tgz" -C "$stage/usr/bin" beszel-agent
+chmod 0755 "$stage/usr/bin/beszel-agent"
+
 keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
 if [ ! -s "$keyring" ]; then
   echo "error: no RAUC keyring at $keyring" >&2

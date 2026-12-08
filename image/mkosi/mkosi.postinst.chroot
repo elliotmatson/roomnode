@@ -47,7 +47,7 @@ mkdir -p /usr/lib/systemd/system/sysinit.target.wants
 ln -sf ../systemd-repart.service /usr/lib/systemd/system/sysinit.target.wants/systemd-repart.service
 # Add-ons default off; internal/addons enables them per device.
 unit_exists() { [ -e "/usr/lib/systemd/system/$1" ] || [ -e "/lib/systemd/system/$1" ]; }
-for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service; do
+for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service beszel-agent.service; do
   if unit_exists "$u"; then systemctl disable "$u" || true; fi
 done
 # Display stack from deploy/display (see image/deploy-map.txt): greetd owns

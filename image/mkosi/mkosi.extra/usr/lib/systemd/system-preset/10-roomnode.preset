@@ -20,3 +20,4 @@ disable nut-monitor.service
 disable nut-driver.target
 disable tailscaled.service
 disable usbipd.service
+disable beszel-agent.service

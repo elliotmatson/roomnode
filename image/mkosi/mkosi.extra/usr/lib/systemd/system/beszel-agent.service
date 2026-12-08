@@ -1,0 +1,24 @@
+# Beszel monitoring agent (https://beszel.dev), baked into the image by
+# image/build.sh at a pinned release. Off until the Beszel add-on is turned
+# on in the dashboard; KEY, LISTEN, HUB_URL and TOKEN come from the add-on's
+# drop-in (EnvironmentFile=, internal/addons/beszel.go).
+[Unit]
+Description=Beszel Agent Service
+Documentation=https://beszel.dev
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/beszel-agent
+User=beszel
+Group=beszel
+StateDirectory=beszel-agent
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -322,8 +322,10 @@ builds, as on Raspberry Pi OS.
 
 ### Third-party add-ons (not yet in the image)
 
-Bitfocus Companion, Companion Satellite and the Beszel agent are not packaged
-in Debian. `internal/addons` expects Companion at
+The **Beszel agent** is baked in by `build.sh` from a pinned upstream release
+(`BESZEL_VERSION`, sha256 from the release's checksums file), with
+`beszel-agent.service` off until the add-on is enabled. Bitfocus Companion and
+Companion Satellite are not packaged in Debian either. `internal/addons` expects Companion at
 `/opt/companion/companion_headless.sh` (binary runtime) or a container engine
 at `/usr/bin/<engine>` (container runtime, e.g. podman — also not installed),
 `satellite.service` and `beszel-agent.service`. **TODO:** add a fetch step
