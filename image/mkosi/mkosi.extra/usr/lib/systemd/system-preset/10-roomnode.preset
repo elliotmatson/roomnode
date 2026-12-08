@@ -1,0 +1,18 @@
+enable roomnode-hostname.service
+enable roomnode-growfs.service
+enable roomnode-firstboot.service
+enable roomnode-ssh-keys.service
+enable roomnode-mark-good.service
+enable systemd-repart.service
+enable ssh.service
+enable avahi-daemon.service
+enable NetworkManager.service
+enable systemd-timesyncd.service
+enable rauc.service
+# Add-ons are off until enabled from the dashboard (internal/addons).
+disable ser2net.service
+disable nut-server.service
+disable nut-monitor.service
+disable nut-driver.target
+disable tailscaled.service
+disable usbipd.service

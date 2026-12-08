@@ -1,0 +1,11 @@
+# Signing keys: never commit (dev keys from rauc/gen-dev-keys.sh, release keys in CI secrets).
+/rauc/keys/
+*.key.pem
+# Third-party apt keys, fetched and fingerprint-checked by scripts/fetch-apt-keys.sh.
+/mkosi/mkosi.sandbox/etc/apt/keyrings/
+/mkosi/mkosi.conf.d/*/mkosi.sandbox/etc/apt/keyrings/
+# Build outputs.
+/.build/
+/mkosi/mkosi.output/
+/mkosi/mkosi.cache/
+/mkosi/mkosi.tools/

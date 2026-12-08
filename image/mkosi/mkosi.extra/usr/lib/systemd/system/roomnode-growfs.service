@@ -1,0 +1,16 @@
+[Unit]
+Description=Grow roomnode data filesystem to its partition
+DefaultDependencies=no
+After=systemd-repart.service
+Wants=systemd-repart.service
+Before=local-fs.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathIsMountPoint=/data
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/systemd/systemd-growfs /data
+
+[Install]
+WantedBy=local-fs.target

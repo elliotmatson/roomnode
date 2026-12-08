@@ -1,0 +1,69 @@
+#!/bin/sh
+# roomnode read-only root setup, run by initramfs-tools after the EROFS root
+# is mounted at ${rootmnt} and before switch_root.
+#
+#   data partition (PARTLABEL roomnode-data, ext4) -> ${rootmnt}/data
+#   /var = overlay(image /var, /data/overlay/var)   persistent
+#   /etc = overlay(image /etc, tmpfs)               volatile: every boot
+#          starts from the image's /etc, so updates never fight stale files
+#   /etc/machine-id <- /data/state/machine-id       generated on first boot
+#
+# Persistent configuration belongs in /var/lib/roomnode (config.json etc.),
+# not /etc. If the data partition is missing or broken we still boot, with
+# /var on tmpfs, so the dashboard can report the problem.
+#
+# Factory reset: create /data/factory-reset and reboot.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+
+. /scripts/functions
+
+DATA_DEV=/dev/disk/by-partlabel/roomnode-data
+DATA=${rootmnt}/data
+VOLATILE=/run/roomnode-volatile
+
+mount_data() {
+  i=0
+  while [ ! -b "$DATA_DEV" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+  [ -b "$DATA_DEV" ] || return 1
+  fsck.ext4 -p "$DATA_DEV" >/dev/null 2>&1 || true
+  mount -t ext4 -o noatime "$DATA_DEV" "$DATA"
+}
+
+mkdir -p "$VOLATILE"
+mount -t tmpfs -o mode=0755,size=64m tmpfs "$VOLATILE"
+
+if mount_data; then
+  if [ -e "$DATA/factory-reset" ]; then
+    log_warning_msg "roomnode: factory reset requested, wiping /data"
+    rm -rf "$DATA/overlay" "$DATA/state" "$DATA/factory-reset"
+  fi
+  VAR_BASE=$DATA/overlay/var
+else
+  log_failure_msg "roomnode: data partition unavailable, /var is volatile"
+  VAR_BASE=$VOLATILE/var
+fi
+
+# /var: persistent overlay on the data partition.
+mkdir -p "$VAR_BASE/upper" "$VAR_BASE/work"
+mount -t overlay overlay \
+  -o "lowerdir=${rootmnt}/var,upperdir=$VAR_BASE/upper,workdir=$VAR_BASE/work" \
+  "${rootmnt}/var" || panic "roomnode: cannot mount /var overlay"
+
+# /etc: volatile overlay.
+mkdir -p "$VOLATILE/etc/upper" "$VOLATILE/etc/work"
+
+# Stable machine-id, kept on the data partition.
+STATE=$DATA/state
+if mountpoint -q "$DATA"; then mkdir -p "$STATE"; else STATE=$VOLATILE/state; mkdir -p "$STATE"; fi
+if [ ! -s "$STATE/machine-id" ]; then
+  tr -d '-' </proc/sys/kernel/random/uuid >"$STATE/machine-id"
+fi
+cp "$STATE/machine-id" "$VOLATILE/etc/upper/machine-id"
+
+mount -t overlay overlay \
+  -o "lowerdir=${rootmnt}/etc,upperdir=$VOLATILE/etc/upper,workdir=$VOLATILE/etc/work" \
+  "${rootmnt}/etc" || panic "roomnode: cannot mount /etc overlay"
+
+exit 0

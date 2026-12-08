@@ -1,0 +1,4 @@
+# Loaded early by the initramfs: EROFS root, /etc and /var overlays.
+erofs
+overlay
+ext4

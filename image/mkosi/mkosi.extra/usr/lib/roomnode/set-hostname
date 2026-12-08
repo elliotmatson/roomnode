@@ -1,0 +1,50 @@
+#!/bin/sh
+# Sets the hostname on every boot (/etc is volatile):
+#   1. /var/lib/roomnode/hostname if present (written by the dashboard), else
+#   2. roomnode-xxxxxx from the last 3 bytes of the first wired NIC's MAC
+#      (falls back to any NIC, then to the machine-id).
+# Also writes /run/roomnode/hostname for the idle screen / console banner.
+set -eu
+
+override=/var/lib/roomnode/hostname
+name=""
+if [ -s "$override" ]; then
+  name=$(head -n1 "$override" | tr -cd 'a-zA-Z0-9-' | cut -c1-63)
+fi
+
+pick_mac() {
+  # Physical NICs only (have a device/ link); prefer wired (no wireless/).
+  for wired in 1 0; do
+    for dev in /sys/class/net/*; do
+      [ -e "$dev/device" ] || continue
+      if [ "$wired" = 1 ] && [ -e "$dev/wireless" ]; then continue; fi
+      mac=$(cat "$dev/address" 2>/dev/null || true)
+      case "$mac" in ""|00:00:00:00:00:00) continue ;; esac
+      echo "$mac"
+      return 0
+    done
+  done
+  return 1
+}
+
+if [ -z "$name" ]; then
+  # NIC drivers may still be probing this early; wait up to 10 s.
+  i=0
+  while ! mac=$(pick_mac) && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+  if [ -n "${mac:-}" ]; then
+    suffix=$(echo "$mac" | tr -d ':' | tail -c 7)
+  else
+    suffix=$(cut -c1-6 /etc/machine-id)
+  fi
+  name="roomnode-$suffix"
+fi
+
+# Runs before D-Bus, so no hostnamectl: /etc is a writable (volatile) overlay.
+echo "$name" >/etc/hostname
+hostname "$name"
+if ! grep -q "[[:space:]]$name\$" /etc/hosts 2>/dev/null; then
+  printf '127.0.1.1\t%s\n' "$name" >>/etc/hosts
+fi
+mkdir -p /run/roomnode
+echo "$name" >/run/roomnode/hostname
+echo "roomnode: hostname $name"

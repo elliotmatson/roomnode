@@ -1,0 +1,18 @@
+#!/bin/sh
+# One-time device provisioning on the data partition. Idempotent; guarded by
+# /var/lib/roomnode/.provisioned (ConditionPathExists in the unit).
+# Hostname and SSH host keys have their own units; this sets up the state
+# directories other components expect and records provenance.
+set -eu
+
+install -d -m 0755 /var/lib/roomnode
+install -d -m 0700 /var/lib/roomnode/update
+install -d -m 0750 -o kiosk -g kiosk /var/lib/kiosk
+
+# shellcheck disable=SC1091
+. /usr/lib/os-release
+{
+  echo "provisioned=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "image_version=${IMAGE_VERSION:-unknown}"
+  echo "slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)"
+} >/var/lib/roomnode/.provisioned

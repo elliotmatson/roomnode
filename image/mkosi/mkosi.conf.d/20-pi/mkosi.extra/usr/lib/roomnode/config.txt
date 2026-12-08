@@ -1,0 +1,23 @@
+# roomnode Raspberry Pi boot config. Identical for both boot slots; the slot
+# is chosen by autoboot.txt and named in cmdline.txt (rauc.slot=A|B).
+[all]
+arm_64bit=1
+# Loads initramfs8 / initramfs_2712 to match the kernel file name.
+auto_initramfs=1
+dtoverlay=vc4-kms-v3d
+max_framebuffers=2
+disable_overscan=1
+display_auto_detect=1
+camera_auto_detect=0
+dtparam=audio=on
+disable_splash=1
+# We are not Raspberry Pi OS; don't warn about it.
+os_check=0
+
+[pi4]
+kernel=kernel8.img
+hdmi_enable_4kp60=1
+arm_boost=1
+
+[pi5]
+kernel=kernel_2712.img

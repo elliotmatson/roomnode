@@ -1,0 +1,79 @@
+#!/bin/bash
+# Build a roomnode disk image for one target.
+#
+#   image/build.sh nuc|pi4|pi5
+#
+# Env:
+#   VERSION        image version (default: git describe)
+#   RAUC_KEYRING   CA cert(s) devices trust for bundles
+#                  (default: image/rauc/keys/dev/ca.cert.pem from gen-dev-keys.sh)
+#   MKOSI          mkosi binary (default: mkosi)
+#   MKOSI_ARGS     extra mkosi arguments
+#
+# Steps: cross-build roomnoded (CGO_ENABLED=0), stage it plus the RAUC
+# keyring into an extra tree, layer any deploy/*/rootfs trees from other
+# components, then run mkosi with the target profile. Linux only.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+target=${1:-}
+
+case "$target" in
+  nuc) goarch=amd64 ;;
+  pi4|pi5) goarch=arm64 ;;
+  *) echo "usage: $0 nuc|pi4|pi5" >&2; exit 2 ;;
+esac
+
+VERSION=${VERSION:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)}
+# mkosi/os-release want a plain version string.
+VERSION=${VERSION#v}
+MKOSI=${MKOSI:-mkosi}
+stage="$here/.build/$target/extra"
+rm -rf "$stage"
+mkdir -p "$stage/usr/bin" "$stage/etc/rauc"
+
+echo "==> roomnoded $VERSION linux/$goarch"
+(cd "$repo" && CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath \
+  -ldflags "-s -w -X main.version=$VERSION" -o "$stage/usr/bin/roomnoded" ./cmd/roomnoded)
+
+keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
+if [ ! -s "$keyring" ]; then
+  echo "error: no RAUC keyring at $keyring" >&2
+  echo "       run image/rauc/gen-dev-keys.sh for development keys, or set RAUC_KEYRING" >&2
+  exit 1
+fi
+install -m 0644 "$keyring" "$stage/etc/rauc/keyring.pem"
+
+# Third-party apt repo keys (not committed).
+if [ ! -s "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" ] ||
+   { [ "$goarch" = arm64 ] && [ ! -s "$here/mkosi/mkosi.conf.d/20-pi/mkosi.sandbox/etc/apt/keyrings/raspberrypi.gpg" ]; }; then
+  "$here/scripts/fetch-apt-keys.sh"
+fi
+
+# Other components ship their files as deploy/<component>/rootfs/ trees
+# (systemd units, sway config, ...). Layer them in, sorted by name.
+extra_args=(--extra-tree="$stage")
+for tree in "$repo"/deploy/*/rootfs; do
+  [ -d "$tree" ] || continue
+  echo "==> layering ${tree#"$repo"/}"
+  extra_args+=(--extra-tree="$tree")
+done
+# Until deploy/display provides one, fall back to the prototype switcher.
+if ! compgen -G "$repo/deploy/*/rootfs/usr/lib/roomnode/switch" >/dev/null; then
+  install -D -m 0755 "$repo/scripts/switch-sway.sh" "$stage/usr/lib/roomnode/switch"
+fi
+
+echo "==> mkosi --profile $target ($VERSION)"
+# shellcheck disable=SC2086
+"$MKOSI" -C "$here/mkosi" \
+  --profile="$target" \
+  --image-version="$VERSION" \
+  --output="roomnode-$target" \
+  "${extra_args[@]}" \
+  --force \
+  ${MKOSI_ARGS:-} \
+  build
+
+echo "==> outputs in $here/mkosi/mkosi.output:"
+ls -lh "$here/mkosi/mkosi.output/" | grep "roomnode-$target" || true

@@ -1,0 +1,13 @@
+[Unit]
+Description=roomnode first-boot provisioning
+After=local-fs.target systemd-sysusers.service roomnode-growfs.service
+Before=roomnoded.service ssh.service
+ConditionPathExists=!/var/lib/roomnode/.provisioned
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/roomnode/firstboot
+
+[Install]
+WantedBy=multi-user.target

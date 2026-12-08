@@ -1,0 +1,14 @@
+[Unit]
+Description=Mark booted RAUC slot good once roomnode is healthy
+After=rauc.service roomnoded.service network.target
+Wants=rauc.service
+ConditionKernelCommandLine=rauc.slot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/roomnode/mark-good
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
