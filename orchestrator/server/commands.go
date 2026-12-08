@@ -245,9 +245,32 @@ func validateArgs(typ string, raw json.RawMessage) error {
 		if a.Section == "fleet" {
 			return errors.New("the fleet connection can only be changed on the device itself")
 		}
+	case fleetapi.CmdIdentify:
+		// Optional {"seconds": n}: 0 means the device's default (15 s); the
+		// device clamps the rest to 5..120.
+		if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+			return nil
+		}
+		var a identifyArgs
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&a) != nil || a.Seconds < 0 || a.Seconds > maxIdentifySeconds {
+			return fmt.Errorf(`identify takes {"seconds": 0..%d} (0: the device's default)`, maxIdentifySeconds)
+		}
 	}
 	return nil
 }
+
+// identifyArgs are the arguments of an identify command (fleetapi's
+// IdentifyArgs on newer builds): how long the screen shows the room's name.
+type identifyArgs struct {
+	Seconds int `json:"seconds,omitempty"`
+}
+
+const (
+	identifySeconds    = 15  // what the UI's Identify button asks for
+	maxIdentifySeconds = 120 // the device clamps to 5..120
+)
 
 const commandCols = `id,device_id,type,args_json,state,message,created_by,created_at,sent_at,done_at`
 

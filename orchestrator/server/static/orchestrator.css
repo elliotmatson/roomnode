@@ -34,6 +34,25 @@ details.rn-card > summary h2::before { content:"▸"; color:var(--muted); }
 details.rn-card[open] > summary h2::before { content:"▾"; }
 details.rn-card[open] > summary { margin-bottom:1rem; }
 
+/* A room's page */
+.rn-statusbar { display:flex; flex-wrap:wrap; gap:.4rem 1rem; align-items:center; }
+.rn-noscreen { min-height:9rem; border:1px dashed var(--line); border-radius:var(--radius); font-size:15px; font-weight:600; color:var(--muted); }
+.rn-wrap { overflow-wrap:anywhere; white-space:pre-wrap; }
+.rn-tech { margin-top:.25rem; font-size:12px; color:var(--muted); }
+.rn-tech > summary { cursor:pointer; }
+.rn-tech code { display:block; margin-top:.25rem; }
+.rn-setgroups { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(10rem,100%), 1fr)); gap:.5rem 1.5rem; }
+.rn-setgroups h3 { margin:0 0 .25rem; font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+.rn-links { list-style:none; margin:0 0 .75rem; padding:0; }
+.rn-links li { padding:.15rem 0; }
+.rn-bad-text { color:var(--bad); }
+
+/* A group of tick boxes or radios with a visible legend. */
+fieldset.rn-plainset { border:0; padding:0; margin:0 0 1rem; min-width:0; }
+fieldset.rn-plainset > legend { font-weight:600; padding:0; margin-bottom:.35rem; }
+fieldset.rn-plainset .rn-check { margin-bottom:.3rem; }
+.rn-sub { display:block; font-weight:600; margin-top:.6rem; }
+
 /* Toast for one-click actions */
 .rn-toast { position:fixed; right:1.25rem; bottom:1.25rem; max-width:24rem; margin:0; background:var(--panel); box-shadow:0 4px 16px rgba(0,0,0,.18); z-index:10; }
 button.rn-busy { opacity:.6; cursor:progress; }

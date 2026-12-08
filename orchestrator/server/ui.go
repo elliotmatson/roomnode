@@ -89,6 +89,8 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"asset": assetURL,
+	"kind":  sourceKind,
+	"inc":   func(n int) int { return n + 1 },
 }
 
 // assetURL adds a content hash to a stylesheet or script URL so browsers
@@ -153,11 +155,11 @@ func cmdLabel(c commandInfo) string {
 		json.Unmarshal(c.Args, &a)
 		return "Show " + a.Source
 	case fleetapi.CmdIdentify:
-		return "Identify"
+		return "Show the name on screen"
 	case fleetapi.CmdRestart:
-		return "Restart roomnode"
+		return "Restart the screen"
 	case fleetapi.CmdReboot:
-		return "Reboot"
+		return "Restart the device"
 	case fleetapi.CmdSetSection:
 		var a fleetapi.SetSectionArgs
 		json.Unmarshal(c.Args, &a)
@@ -299,9 +301,12 @@ type deviceView struct {
 	Name      string
 	Dot       string // ok, warn, bad
 	StateText string
-	Sync      string // "in sync", "updating", "error"
+	Sync      string // "Up to date", "Updating…", "Settings problem"
 	SyncDot   string
 	Can       map[string]bool
+	// Set on the room's page only (from status fields newer rooms send).
+	NoScreen bool   // the room reports no screen connected
+	Problem  string // why its settings didn't apply, in full
 }
 
 func (s *Server) view(d fleetapi.Device) deviceView {
@@ -318,11 +323,11 @@ func (s *Server) view(d fleetapi.Device) deviceView {
 	}
 	switch {
 	case d.ConfigError != "":
-		v.Sync, v.SyncDot = "settings error", "bad"
+		v.Sync, v.SyncDot = "Settings problem", "bad"
 	case d.DesiredConfigVersion != "" && d.AppliedConfigVersion != d.DesiredConfigVersion:
-		v.Sync, v.SyncDot = "updating settings", "warn"
+		v.Sync, v.SyncDot = "Updating…", "warn"
 	default:
-		v.Sync, v.SyncDot = "settings in sync", "ok"
+		v.Sync, v.SyncDot = "Up to date", "ok"
 	}
 	for _, c := range d.Capabilities {
 		v.Can[c] = true
@@ -486,14 +491,14 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	d, err := s.deviceWithDesired(r.Context(), id)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist (it may have been removed).")
+		s.uiFail(w, r, http.StatusNotFound, "That room isn't here any more (it may have been removed).")
 		return
 	}
 	s.hub.watched(id)
 	secs, _ := s.deviceSections(r.Context(), id)
-	var links []sectionLink
+	titles := map[string]string{}
 	for _, sec := range secs {
-		links = append(links, sectionLink{Name: sec.Name, Title: sec.Title, Group: sec.Group, HasForm: len(sec.Fields) > 0})
+		titles[sec.Name] = sec.Title
 	}
 	cmds, _ := s.recentCommands(r.Context(), id, 8)
 	groups, _ := s.listGroups(r.Context())
@@ -515,12 +520,21 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 	}
 	sort.Slice(boxes, func(i, j int) bool { return boxes[i].Name < boxes[j].Name })
 	v := s.view(d)
+	x := s.deviceExtra(r.Context(), id)
+	v.NoScreen = x.Display == displayNone
+	v.Problem = d.ConfigError
+	if v.Problem == "" {
+		v.Problem = x.ConfigError
+	}
 	p := s.page(r, ss, v.Name, "device:"+id)
 	p.Live = 3
-	_, hasPreview := s.hub.preview(id)
+	pv, hasPreview := s.hub.preview(id)
 	p.D = map[string]any{
-		"Dev": v, "Sections": links, "Commands": cmds, "Groups": boxes,
-		"HasPreview": hasPreview, "Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
+		"Dev": v, "SettingsGroups": settingsGroups(secs), "Commands": commandRows(cmds, titles), "Groups": boxes,
+		"HasPreview": hasPreview && !v.NoScreen, "PictureAge": pictureAge(pv.at),
+		"Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
+		"Addons":   addonRows(d.Addons, titles), "Dashboard": dashboardLinks(d.IPs),
+		"Running": runningVersion(d, x), "IdentifySeconds": identifySeconds,
 	}
 	s.render(w, http.StatusOK, "device", p)
 }
@@ -542,21 +556,21 @@ func (s *Server) outcome(c commandInfo) (ok, pending bool, msg string) {
 		}
 		return true, false, c.Message + "."
 	case "failed":
-		return false, false, "The device couldn't do that: " + c.Message
+		return false, false, "The room couldn't do that: " + c.Message
 	case "expired":
 		return false, false, c.Message
 	}
 	if !s.hub.live(c.DeviceID) {
-		return false, true, "The device isn't connected right now. It will do this if it reconnects within 2 minutes."
+		return false, true, "The room isn't connected right now. It will do this if it reconnects within 2 minutes."
 	}
-	return false, true, "Sent. The device hasn't finished yet; check back in a moment."
+	return false, true, "Sent. The room hasn't finished yet; check back in a moment."
 }
 
 // runCommand queues a command for the UI and waits briefly for the answer.
 func (s *Server) runCommand(r *http.Request, ss session, id, typ string, args any) (commandInfo, error) {
 	c, err := s.EnqueueCommand(r.Context(), id, typ, args, ss.User)
-	if err != nil {
-		return c, err
+	if err != nil || !s.hub.live(id) {
+		return c, err // not connected: no answer is coming soon
 	}
 	return s.WaitCommand(r.Context(), c.ID, commandTimeout(typ))
 }
@@ -565,15 +579,21 @@ func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	typ := r.FormValue("type")
 	var args any
-	if typ == fleetapi.CmdSelectSource {
+	switch typ {
+	case fleetapi.CmdSelectSource:
 		args = fleetapi.SelectSourceArgs{Source: r.FormValue("source")}
+	case fleetapi.CmdIdentify:
+		args = identifyArgs{Seconds: identifySeconds}
 	}
 	c, err := s.runCommand(r, ss, id, typ, args)
 	var ok, pending bool
 	var msg string
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoDevice):
+		msg = "That room isn't here any more (it may have been removed)."
+	case err != nil:
 		msg = err.Error()
-	} else {
+	default:
 		ok, pending, msg = s.outcome(c)
 	}
 	if wantsJSON(r) {
@@ -590,7 +610,7 @@ func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
 func (s *Server) uiDeviceInfo(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	if _, err := s.loadDevice(r.Context(), id); err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist.")
+		s.uiFail(w, r, http.StatusNotFound, "That room isn't here any more (it may have been removed).")
 		return
 	}
 	if err := s.setDeviceLabel(r.Context(), id, r.FormValue("label")); err != nil {
@@ -610,12 +630,12 @@ func (s *Server) uiDeviceDelete(w http.ResponseWriter, r *http.Request, ss sessi
 	id := r.PathValue("id")
 	d, err := s.loadDevice(r.Context(), id)
 	if err != nil {
-		back(w, r, "/ui/", "", "That device was already removed.")
+		back(w, r, "/ui/", "", "That room was already removed.")
 		return
 	}
 	s.removeDevice(r.Context(), id)
 	s.log.Info("device removed", "id", id, "by", ss.User)
-	back(w, r, "/ui/", "Removed "+deviceName(d)+". To add it back, give it a new enrollment token.", "")
+	back(w, r, "/ui/", "Removed "+deviceName(d)+". To add it back, give it a new joining code (Add a room).", "")
 }
 
 // ---- device settings (live, through the command channel) ----
@@ -669,7 +689,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session
 func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request, ss session) {
 	dv, sec, err := s.settingsSection(r)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		s.uiFail(w, r, http.StatusNotFound, "This room hasn't reported those settings.")
 		return
 	}
 	s.hub.watched(dv.ID)
@@ -679,7 +699,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request, ss session) 
 func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss session) {
 	dv, sec, err := s.settingsSection(r)
 	if err != nil {
-		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		s.uiFail(w, r, http.StatusNotFound, "This room hasn't reported those settings.")
 		return
 	}
 	var send, show map[string]any
@@ -1160,10 +1180,87 @@ func (s *Server) uiReleases(w http.ResponseWriter, r *http.Request, ss session) 
 		s.internal(w, err)
 		return
 	}
-	gs, _ := s.listGroups(r.Context())
+	devs, _ := s.listDevices(r.Context())
+	members := map[string]int{}
+	for _, d := range devs {
+		for _, g := range d.Groups {
+			members[g]++
+		}
+	}
+	type groupOpt struct {
+		Name  string
+		Rooms int
+	}
+	var gopts []groupOpt
+	for g, n := range members {
+		gopts = append(gopts, groupOpt{g, n})
+	}
+	sort.Slice(gopts, func(i, j int) bool { return gopts[i].Name < gopts[j].Name })
+	views := make([]rolloutView, 0, len(ro))
+	for _, x := range ro {
+		views = append(views, s.rolloutView(r.Context(), x, len(devs), members))
+	}
 	p := s.page(r, ss, "Software updates", "releases")
-	p.D = map[string]any{"Releases": rel, "Rollouts": ro, "Groups": gs}
+	p.D = map[string]any{"Releases": rel, "Rollouts": views, "Groups": gopts, "AllRooms": len(devs)}
 	s.render(w, http.StatusOK, "releases", p)
+}
+
+// rolloutView is a rollout as the releases page shows it.
+type rolloutView struct {
+	rollout
+	Target                         int // rooms in its group (or all rooms)
+	Done, Failed, Waiting, Skipped int
+	StateText, StateDot            string
+	NextPct                        int // share of rooms the next stage reaches; 0 on the last
+	Rooms                          []rolloutRoom
+}
+
+// rolloutRoom is a room that didn't update, and why.
+type rolloutRoom struct {
+	Name, Why string
+	Skipped   bool
+}
+
+func (s *Server) rolloutView(ctx context.Context, x rollout, all int, members map[string]int) rolloutView {
+	v := rolloutView{rollout: x, Target: all, Done: x.Counts["succeeded"], Failed: x.Counts["failed"],
+		Waiting: x.Counts["pending"], Skipped: x.Counts["skipped"]}
+	if x.Group != "" {
+		v.Target = members[x.Group]
+	}
+	switch x.State {
+	case "active":
+		v.StateText, v.StateDot = "Updating", "info"
+	case "done":
+		v.StateText, v.StateDot = "Finished", "ok"
+	default:
+		v.StateText, v.StateDot = "Stopped", "bad"
+	}
+	if x.Stage+1 < len(x.Stages) {
+		v.NextPct = x.Stages[x.Stage+1]
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT u.status,u.error,COALESCE(d.label,''),COALESCE(d.status_json,'{}'),u.device_id
+		FROM update_results u LEFT JOIN devices d ON d.id=u.device_id
+		WHERE u.rollout_id=? AND u.status IN ('failed','skipped') ORDER BY u.status, u.device_id LIMIT 50`, x.ID)
+	if err != nil {
+		return v
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var st, why, label, sj, id string
+		if rows.Scan(&st, &why, &label, &sj, &id) != nil {
+			continue
+		}
+		d := fleetapi.Device{ID: id, Label: label}
+		json.Unmarshal([]byte(sj), &d.Status)
+		r := rolloutRoom{Name: deviceName(d), Why: why, Skipped: st == "skipped"}
+		if r.Skipped {
+			r.Why = skippedText
+		} else if r.Why == "" {
+			r.Why = "the update didn't work"
+		}
+		v.Rooms = append(v.Rooms, r)
+	}
+	return v
 }
 
 func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss session) {
@@ -1182,25 +1279,30 @@ func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss sess
 		s.internal(w, err)
 		return
 	}
-	back(w, r, "/ui/releases", "Release "+x.Version+" added. Start a rollout to install it.", "")
+	back(w, r, "/ui/releases", "Update "+x.Version+" added. Choose \"Update rooms\" to install it.", "")
 }
 
 func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss session) {
 	relID, _ := strconv.ParseInt(r.FormValue("release_id"), 10, 64)
 	var stages []int
-	for _, p := range splitList(strings.ReplaceAll(r.FormValue("stages"), "%", "")) {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			back(w, r, "/ui/releases", "", "Stages must be percentages like 10, 50, 100.")
-			return
+	switch r.FormValue("plan") {
+	case "all":
+		stages = []int{100}
+	case "custom":
+		for _, p := range splitList(strings.ReplaceAll(r.FormValue("stages"), "%", "")) {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				back(w, r, "/ui/releases", "", "Steps must be percentages like 10, 50, 100.")
+				return
+			}
+			stages = append(stages, n)
 		}
-		stages = append(stages, n)
 	}
 	if len(stages) == 0 {
 		stages = []int{10, 50, 100}
 	}
 	if !validStages(stages) {
-		back(w, r, "/ui/releases", "", "Stages must go up and end at 100 or less, like 10, 50, 100.")
+		back(w, r, "/ui/releases", "", "Steps must go up and end at 100 or less, like 10, 50, 100.")
 		return
 	}
 	thr, err := strconv.ParseFloat(r.FormValue("failure_threshold"), 64)
@@ -1209,7 +1311,7 @@ func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss sess
 	}
 	var one int
 	if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM releases WHERE id=?`, relID).Scan(&one); err != nil {
-		back(w, r, "/ui/releases", "", "Pick a release.")
+		back(w, r, "/ui/releases", "", "Pick an update first.")
 		return
 	}
 	st, _ := json.Marshal(stages)
@@ -1218,21 +1320,21 @@ func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss sess
 		s.internal(w, err)
 		return
 	}
-	back(w, r, "/ui/releases", "Rollout started.", "")
+	back(w, r, "/ui/releases", "Updating started. Rooms pick it up within a minute; their screens restart during the update.", "")
 }
 
 func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
 	x, err := s.loadRollouts(r.Context(), "WHERE r.id=?", id)
 	if err != nil || len(x) == 0 {
-		back(w, r, "/ui/releases", "", "No such rollout.")
+		back(w, r, "/ui/releases", "", "That update isn't here any more.")
 		return
 	}
 	ro := x[0]
 	switch r.PathValue("action") {
 	case "advance":
 		if ro.State != "active" {
-			back(w, r, "/ui/releases", "", "That rollout is "+ro.State+".")
+			back(w, r, "/ui/releases", "", "That update has already "+map[string]string{"done": "finished", "halted": "been stopped"}[ro.State]+".")
 			return
 		}
 		if ro.Stage+1 >= len(ro.Stages) {
@@ -1240,10 +1342,10 @@ func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss sess
 		} else {
 			s.db.ExecContext(r.Context(), `UPDATE rollouts SET stage=stage+1 WHERE id=?`, ro.ID)
 		}
-		back(w, r, "/ui/releases", "Rollout moved on.", "")
+		back(w, r, "/ui/releases", "Moved on: more rooms start updating within a minute.", "")
 	case "halt":
 		s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='halted' WHERE id=?`, ro.ID)
-		back(w, r, "/ui/releases", "Rollout stopped.", "")
+		back(w, r, "/ui/releases", "Stopped. Rooms that already updated keep the new version.", "")
 	default:
 		back(w, r, "/ui/releases", "", "Unknown action.")
 	}

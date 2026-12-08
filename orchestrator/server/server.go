@@ -1367,6 +1367,10 @@ const CapIdentify = fleetapi.CmdIdentify
 
 const skippedText = "can't update (not an image install)"
 
+// displayNone is the heartbeat's "display" when no screen is connected
+// (fleetapi.DisplayNone on newer builds).
+const displayNone = "none"
+
 // pendingUpdate picks the newest active rollout that targets this device at
 // its current stage and that the device hasn't already attempted.
 func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device, running string) (*fleetapi.Update, error) {

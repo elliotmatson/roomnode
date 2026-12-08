@@ -6,6 +6,19 @@
 (function () {
   "use strict";
 
+  // "Start updating 12 rooms to 0.9.0? ...", from the form's choices.
+  function rolloutQuestion(f) {
+    var rel = f.querySelector("[name=release_id]"), grp = f.querySelector("[name=group]");
+    var ver = rel && rel.selectedOptions[0] ? rel.selectedOptions[0].textContent : "this update";
+    var opt = grp && grp.selectedOptions[0];
+    var n = opt ? parseInt(opt.getAttribute("data-rooms") || "0", 10) : 0;
+    var rooms = n === 1 ? "1 room" : n + " rooms";
+    if (opt && opt.value) rooms += " in " + opt.value;
+    var plan = f.querySelector("[name=plan]:checked");
+    var how = plan && plan.value === "all" ? " all at once" : ", a few first";
+    return "Start updating " + rooms + " to " + ver + how + "? Screens restart during the update.";
+  }
+
   var toastTimer;
   function toast(msg, kind) {
     var t = document.getElementById("rn-toast");
@@ -21,6 +34,7 @@
     var f = ev.target;
     if (!(f instanceof HTMLFormElement)) return;
     var q = f.getAttribute("data-confirm");
+    if (f.hasAttribute("data-confirm-rollout")) q = rolloutQuestion(f);
     if (q && !window.confirm(q)) {
       ev.preventDefault();
       return;

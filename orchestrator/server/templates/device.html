@@ -2,44 +2,59 @@
 {{- $d := .D.Dev}}{{$csrf := .CSRF}}
 <div class="rn-head">
   <h1>{{$d.Name}}</h1>
-  <p data-live-id="head">
+  <div class="rn-statusbar" data-live-id="head">
     <span class="rn-pill {{$d.Dot}}"><span class="rn-dot {{$d.Dot}}"></span>{{$d.StateText}}</span>
+    <span>On screen: <b>{{or $d.CurrentSource "—"}}</b></span>
+    {{- if $d.NoScreen}}<span>Screen: <b>none connected</b></span>
+    {{- else}}{{with $d.Screen}}<span>Signal: <b>{{if .Connected}}OK{{if .Resolution}} ({{.Resolution}}){{end}}{{else}}none{{end}}</b></span>{{end}}{{end}}
     <span class="rn-pill {{$d.SyncDot}}">{{$d.Sync}}</span>
-    {{- if $d.ConfigError}} <span class="rn-muted" title="{{$d.ConfigError}}">{{trunc $d.ConfigError 120}}</span>{{end}}
-  </p>
+  </div>
+  {{- if .D.Dashboard}}
+  <p class="rn-muted">The room's own dashboard: {{range $i, $l := .D.Dashboard}}{{if $i}} · {{end}}<a href="{{$l.URL}}" target="_blank" rel="noopener">{{$l.Text}}</a>{{end}}</p>
+  {{- end}}
+</div>
+<div data-live-id="problem">
+{{- if $d.Problem}}
+<div class="rn-msg bad" role="alert"><b>The room couldn't use its latest settings.</b> <span class="rn-wrap">{{$d.Problem}}</span></div>
+{{- end}}
 </div>
 
 <div class="rn-grid two">
   <div class="rn-card">
     <h2>Screen
-      {{- if $d.Can.preview}}
+      {{- if and $d.Can.preview (not $d.NoScreen)}}
       <span class="rn-actions"><form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="preview">
         <button type="submit" class="secondary small">Refresh</button></form></span>
       {{- end}}
     </h2>
-    <div class="rn-preview-box" data-preview="/ui/devices/{{$d.ID}}/preview">
+    {{- if $d.NoScreen}}
+    <div class="rn-preview rn-preview-empty rn-noscreen">No screen connected</div>
+    <p class="rn-help">The room is running but doesn't see a TV or projector. Check the cable and that the screen is switched on.</p>
+    {{- else}}
+    <div class="rn-preview-box"{{if $d.Can.preview}} data-preview="/ui/devices/{{$d.ID}}/preview"{{end}}>
       <img class="rn-preview" alt="What {{$d.Name}} is showing"{{if .D.HasPreview}} src="/ui/devices/{{$d.ID}}/preview"{{else}} hidden{{end}}>
       <div class="rn-preview rn-preview-empty"{{if .D.HasPreview}} hidden{{end}}>
         {{- if $d.Can.preview}}Waiting for a picture from the room…{{else}}This room's software can't send a picture of its screen.{{end}}
       </div>
     </div>
+    <p class="rn-help" data-live-id="picture-age">{{.D.PictureAge}}</p>
+    {{- end}}
   </div>
 
-  <div class="rn-card" data-live-id="status">
-    <h2>Status</h2>
+  <div class="rn-card" data-live-id="screen">
+    <h2>Now showing</h2>
     <dl class="rn-kv">
-      <dt>Status</dt><dd><span class="rn-dot {{$d.Dot}}"></span> {{$d.StateText}}{{if $d.Live}} (connected){{end}}</dd>
-      <dt>Last seen</dt><dd title="{{when $d.LastSeen}}">{{if $d.Live}}now{{else}}{{ago $d.LastSeen}}{{end}}</dd>
-      <dt>Showing</dt><dd>{{or $d.CurrentSource "—"}}</dd>
-      {{- with $d.Screen}}
-      <dt>Signal</dt><dd>{{if .Connected}}<span class="rn-dot ok"></span> {{or .Resolution "connected"}}{{if .FrameRate}} @ {{.FrameRate}}{{end}}{{else}}<span class="rn-dot bad"></span> no signal{{end}}</dd>
-      {{- if .AirPlay}}<dt>AirPlay</dt><dd><span class="rn-dot {{addonDot .AirPlay}}"></span> {{.AirPlay}}</dd>{{end}}
-      {{- end}}
-      <dt>Addresses</dt><dd>{{if $d.IPs}}{{join $d.IPs ", "}}{{else}}—{{end}}</dd>
-      <dt>Software</dt><dd>{{or $d.Version "—"}}</dd>
-      <dt>Computer</dt><dd>{{$d.Hostname}}{{if $d.Model}} · {{$d.Model}}{{end}}{{if $d.Arch}} · {{$d.Arch}}{{end}}</dd>
-      <dt>Joined</dt><dd>{{when $d.EnrolledAt}}</dd>
+      <dt>On screen</dt><dd>{{or $d.CurrentSource "—"}}</dd>
+      {{- if $d.NoScreen}}
+      <dt>Screen</dt><dd><span class="rn-dot bad"></span> No screen connected</dd>
+      {{- else}}{{with $d.Screen}}
+      <dt>Signal</dt><dd>{{if .Connected}}<span class="rn-dot ok"></span> OK{{if .Resolution}} · {{.Resolution}}{{end}}{{if .FrameRate}} @ {{.FrameRate}}{{end}}{{else}}<span class="rn-dot bad"></span> No signal{{end}}</dd>
+      {{- end}}{{end}}
+      {{- with $d.Screen}}{{if .AirPlay}}
+      <dt>AirPlay</dt><dd><span class="rn-dot {{addonDot .AirPlay}}"></span> {{.AirPlay}}</dd>
+      {{- end}}{{end}}
+      <dt>Connection</dt><dd><span class="rn-dot {{$d.Dot}}"></span> {{$d.StateText}}{{if $d.Live}} · connected now{{else}} · last seen {{ago $d.LastSeen}}{{end}}</dd>
     </dl>
   </div>
 </div>
@@ -51,7 +66,7 @@
     {{- range $d.Sources}}
     <form method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
       <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="select_source"><input type="hidden" name="source" value="{{.Name}}">
-      <button type="submit" class="rn-tile{{if eq .Name $d.CurrentSource}} active{{end}}"{{if not $d.Can.select_source}} disabled{{end}}>{{.Name}}<small>{{if eq .Name $d.CurrentSource}}showing now{{else}}{{.Kind}}{{end}}</small></button>
+      <button type="submit" class="rn-tile{{if eq .Name $d.CurrentSource}} active{{end}}"{{if not $d.Can.select_source}} disabled{{end}}>{{.Name}}<small>{{if eq .Name $d.CurrentSource}}On screen now{{else}}{{kind .Kind}}{{end}}</small></button>
     </form>
     {{- end}}
   </div>
@@ -64,27 +79,28 @@
   <div class="rn-card">
     <h2>Actions</h2>
     <div class="rn-row">
-      {{- if $d.Can.identify}}
       <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="identify">
-        <button type="submit" class="secondary">Identify</button></form>
-      {{- end}}
-      <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async data-confirm="Restart roomnode in {{$d.Name}}? The screen goes blank for a few seconds.">
+        <button type="submit" class="secondary"{{if not $d.Can.identify}} disabled{{end}}>Show the name on screen</button></form>
+      <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async data-confirm="Restart the screen in {{$d.Name}}? It goes blank for a few seconds.">
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="restart">
-        <button type="submit" class="secondary"{{if not $d.Can.restart}} disabled{{end}}>Restart roomnode</button></form>
-      <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async data-confirm="Reboot the computer in {{$d.Name}}? It will be off the air for about a minute.">
+        <button type="submit" class="secondary"{{if not $d.Can.restart}} disabled{{end}}>Restart the screen</button></form>
+      <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async data-confirm="Restart the computer in {{$d.Name}}? The room is off the air for about a minute.">
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="reboot">
-        <button type="submit" class="danger"{{if not $d.Can.reboot}} disabled{{end}}>Reboot</button></form>
+        <button type="submit" class="danger"{{if not $d.Can.reboot}} disabled{{end}}>Restart the device</button></form>
     </div>
-    {{- if not $d.Capabilities}}<p class="rn-help">This room runs older software that can't take commands from here. Update it to control it remotely.</p>{{end}}
+    <p class="rn-help">"Show the name on screen" puts {{$d.Name}}'s name on its screen for {{.D.IdentifySeconds}} seconds, so you can tell which room is which.
+    {{- if not $d.Capabilities}} This room runs older software that can't take commands from here. Update it to control it remotely.
+    {{- else if not $d.Can.identify}} This room's software can't do that yet.{{end}}</p>
   </div>
 
   <div class="rn-card" data-live-id="addons">
-    <h2>Add-ons</h2>
-    {{- if $d.Addons}}
+    <h2>Services</h2>
+    {{- if .D.Addons}}
     <table class="rn-table">
-      {{- range $name := keys $d.Addons}}{{$st := index $d.Addons $name}}
-      <tr><td>{{$name}}</td><td title="{{$st}}"><span class="rn-dot {{addonDot $st}}"></span> {{or (trunc $st 60) "off"}}</td></tr>
+      {{- range .D.Addons}}
+      <tr><td>{{.Title}}</td><td><span class="rn-dot {{.Dot}}"></span> {{.State}}{{if .Detail}}
+        <details class="rn-tech"><summary>Technical details</summary><code class="rn-wrap">{{.Detail}}</code></details>{{end}}</td></tr>
       {{- end}}
     </table>
     {{- else}}<p class="rn-muted">None reported.</p>{{end}}
@@ -92,19 +108,42 @@
 </div>
 
 <div class="rn-grid two">
+  <div class="rn-card" data-live-id="network">
+    <h2>Network</h2>
+    <dl class="rn-kv">
+      <dt>Addresses</dt><dd>{{if $d.IPs}}{{join $d.IPs ", "}}{{else}}—{{end}}</dd>
+      <dt>Last seen</dt><dd title="{{when $d.LastSeen}}">{{if $d.Live}}now{{else}}{{ago $d.LastSeen}}{{end}}</dd>
+    </dl>
+  </div>
+  <div class="rn-card" data-live-id="system">
+    <h2>System</h2>
+    <dl class="rn-kv">
+      <dt>Software</dt><dd>{{or .D.Running "—"}}{{if and $d.Version (ne $d.Version .D.Running)}} <span class="rn-muted">(roomnode {{$d.Version}})</span>{{end}}</dd>
+      <dt>Computer</dt><dd>{{or $d.Hostname "—"}}{{if $d.Model}} · {{$d.Model}}{{end}}</dd>
+      <dt>Added</dt><dd>{{when $d.EnrolledAt}}</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="rn-grid two">
   <div class="rn-card">
     <h2>Settings on this room</h2>
-    {{- if .D.Sections}}
-    <table class="rn-table">
-      {{- range .D.Sections}}
-      <tr><td>{{if $.D.Settable}}<a href="/ui/devices/{{$d.ID}}/settings/{{.Name}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td class="rn-muted">{{.Group}}</td></tr>
-      {{- end}}
-    </table>
+    {{- if .D.SettingsGroups}}
+    <div class="rn-setgroups">
+    {{- range .D.SettingsGroups}}
+      <div><h3>{{.Name}}</h3>
+      <ul class="rn-links">
+        {{- range .Links}}
+        <li>{{if $.D.Settable}}<a href="/ui/devices/{{$d.ID}}/settings/{{.Name}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</li>
+        {{- end}}
+      </ul></div>
+    {{- end}}
+    </div>
     {{- if not .D.Settable}}<p class="rn-help">This room can't change settings remotely; it can only report them.</p>{{end}}
     {{- else}}
     <p class="rn-muted">This room hasn't reported its settings yet.</p>
     {{- end}}
-    <p class="rn-help">Changes here go straight to the room. To set something that stays in sync from the orchestrator, use <a href="/ui/devices/{{$d.ID}}/layer">fleet settings for this room</a>, a <a href="/ui/groups">group</a> or <a href="/ui/config">settings for every room</a>.</p>
+    <p class="rn-help">Changes here go straight to the room. To control something from the orchestrator so it stays that way, use <a href="/ui/devices/{{$d.ID}}/layer">settings for this room</a>, a <a href="/ui/groups">group</a> or <a href="/ui/config">settings for every room</a>.</p>
   </div>
 
   <div class="rn-card">
@@ -113,15 +152,18 @@
       <input type="hidden" name="csrf" value="{{$csrf}}">
       <div class="rn-field">
         <label for="label">Room name</label>
-        <input type="text" id="label" name="label" value="{{$d.Label}}" placeholder="{{$d.Hostname}}" maxlength="100">
+        <input type="text" id="label" name="label" value="{{$d.Label}}" placeholder="{{$d.Hostname}}" maxlength="100" aria-describedby="label-help">
+        <small id="label-help">What this room is called here, for example Fellowship Hall. Leave it empty to use the computer's name.</small>
       </div>
-      <div class="rn-field">
-        <label>Groups</label>
+      <fieldset class="rn-field rn-plainset">
+        <legend>Groups</legend>
         {{- range .D.Groups}}
-        <label class="rn-switch"><input type="checkbox" name="group" value="{{.Name}}"{{if .Member}} checked{{end}}><span></span> {{.Name}}</label>
+        <label class="rn-check"><input type="checkbox" name="group" value="{{.Name}}"{{if .Member}} checked{{end}}> {{.Name}}</label>
         {{- end}}
-        <input type="text" name="new_groups" placeholder="New groups, comma separated">
-      </div>
+        <label for="new_groups" class="rn-sub">Add to new groups</label>
+        <input type="text" id="new_groups" name="new_groups" placeholder="e.g. North campus, Classrooms" aria-describedby="new-groups-help">
+        <small id="new-groups-help">Separate several with commas.</small>
+      </fieldset>
       <button type="submit">Save</button>
     </form>
   </div>
@@ -130,23 +172,25 @@
 <div class="rn-card" data-live-id="commands">
   <h2>Recent activity</h2>
   {{- if .D.Commands}}
+  <div class="rn-scroll">
   <table class="rn-table">
     <thead><tr><th>What</th><th>Result</th><th>By</th><th>When</th></tr></thead>
     <tbody>
     {{- range .D.Commands}}
-    <tr><td>{{cmdLabel .}}</td><td><span class="rn-dot {{cmdDot .State}}"></span> {{.State}}{{if .Message}} <small class="rn-muted">{{.Message}}</small>{{end}}</td><td>{{.CreatedBy}}</td><td>{{ago .CreatedAt}}</td></tr>
+    <tr><td>{{.What}}</td><td><span class="rn-dot {{.Dot}}"></span> {{.Result}}{{if .Message}} <small class="rn-muted">{{.Message}}</small>{{end}}</td><td>{{.CreatedBy}}</td><td>{{ago .CreatedAt}}</td></tr>
     {{- end}}
     </tbody>
   </table>
+  </div>
   {{- else}}<p class="rn-muted">Nothing yet.</p>{{end}}
 </div>
 
 <div class="rn-card">
   <h2>Remove this room</h2>
   <p class="rn-help">The room stops getting settings and updates from here and disappears from this list. It keeps working on its own.</p>
-  <form method="post" action="/ui/devices/{{$d.ID}}/delete" data-confirm="Remove {{$d.Name}} from the fleet?">
+  <form method="post" action="/ui/devices/{{$d.ID}}/delete" data-confirm="Remove {{$d.Name}} from the orchestrator? It keeps working on its own, and you can add it back with a new joining code.">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <button type="submit" class="danger">Remove from fleet</button>
+    <button type="submit" class="danger">Remove from the orchestrator</button>
   </form>
 </div>
 {{end}}
