@@ -4,7 +4,10 @@ package sources
 import (
 	"errors"
 	"sort"
+	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Kind is the type of a source.
@@ -46,7 +49,8 @@ var ErrUnknownSource = errors.New("unknown source")
 
 // Manager holds the source list and the current selection.
 type Manager struct {
-	mu        sync.RWMutex
+	selMu     sync.Mutex   // serialises Select; held while the screen switches
+	mu        sync.RWMutex // guards the fields below; never held across Show
 	sw        Switcher
 	sources   map[string]Source
 	status    Status
@@ -68,7 +72,30 @@ func NewManager(sw Switcher) *Manager {
 	return m
 }
 
+// Limits on discovered NDI sources: anyone on the network can announce
+// them, so their number and names are bounded.
+const (
+	MaxNDISources = 256
+	MaxNameLen    = 200
+)
+
+// ValidNDIName reports whether a discovered NDI name is usable: not
+// empty, not too long, no control characters, and not starting with "-"
+// (it is passed to the NDI viewer as a command-line argument).
+func ValidNDIName(n string) bool {
+	if n == "" || len(n) > MaxNameLen || strings.HasPrefix(n, "-") || !utf8.ValidString(n) {
+		return false
+	}
+	for _, r := range n {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
 // SetNDISources replaces the discovered NDI sources, keeping local ones.
+// Unusable names are skipped and at most MaxNDISources are kept.
 func (m *Manager) SetNDISources(names []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -77,9 +104,17 @@ func (m *Manager) SetNDISources(names []string) {
 			delete(m.sources, n)
 		}
 	}
+	added := 0
 	for _, n := range names {
+		if added >= MaxNDISources {
+			break
+		}
+		if !ValidNDIName(n) {
+			continue
+		}
 		if _, taken := m.sources[n]; !taken {
 			m.sources[n] = Source{Name: n, Kind: KindNDI, Target: n}
+			added++
 		}
 	}
 }
@@ -104,17 +139,21 @@ func (m *Manager) Status() Status {
 }
 
 // Select switches the display to the named source.
+// Switching can take seconds (a player starting); readers such as Status
+// and List don't wait for it.
 func (m *Manager) Select(name string) error {
-	m.mu.Lock()
+	m.selMu.Lock()
+	defer m.selMu.Unlock()
+	m.mu.RLock()
 	src, ok := m.sources[name]
+	m.mu.RUnlock()
 	if !ok {
-		m.mu.Unlock()
 		return ErrUnknownSource
 	}
 	if err := m.sw.Show(src); err != nil {
-		m.mu.Unlock()
 		return err
 	}
+	m.mu.Lock()
 	m.status = Status{Current: name}
 	st := m.status
 	m.mu.Unlock()

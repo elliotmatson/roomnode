@@ -469,6 +469,9 @@ func NewNDI(cfg NDIConfig, c Common) *NDI {
 		if strings.TrimSpace(cfg.Command) == "" {
 			return Cmd{}, fmt.Errorf("NDI viewer command not set (display.ndi_viewer_cmd; install the NDI add-on): %w", ErrNotConfigured)
 		}
+		if !sources.ValidNDIName(src) {
+			return Cmd{}, fmt.Errorf("NDI source name %q can't be used", src)
+		}
 		f, err := SplitCommand(cfg.Command)
 		if err != nil {
 			return Cmd{}, err

@@ -262,13 +262,23 @@ func (r *Runtime) startLocked(s Settings) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		inst, err := r.install(ctx, s)
+		stage, files, err := r.install(ctx, s)
+		if stage != "" {
+			defer os.RemoveAll(stage)
+		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		// Cancelled (license revoked, settings changed): put nothing in
+		// place. The check and the swap happen under the lock Set holds,
+		// so a revoke can't land between them.
 		if ctx.Err() != nil {
 			return
 		}
 		r.cancel = nil
+		var inst installed
+		if err == nil {
+			inst, err = r.commit(stage, s, files)
+		}
 		if err != nil {
 			r.status = Status{State: StateError, LicenseURL: LicenseURL, Error: err.Error()}
 			return
@@ -310,13 +320,15 @@ func (r *Runtime) installedStatus(inst installed) Status {
 	return st
 }
 
-func (r *Runtime) install(ctx context.Context, s Settings) (installed, error) {
+// install downloads and unpacks into a staging directory, which it
+// returns (the caller removes it); commit puts it in place.
+func (r *Runtime) install(ctx context.Context, s Settings) (string, []string, error) {
 	if err := os.MkdirAll(r.dir, 0o755); err != nil {
-		return installed{}, err
+		return "", nil, err
 	}
 	tmp, err := os.CreateTemp(r.dir, ".download-*")
 	if err != nil {
-		return installed{}, err
+		return "", nil, err
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
@@ -324,30 +336,35 @@ func (r *Runtime) install(ctx context.Context, s Settings) (installed, error) {
 	h := sha256.New()
 	n, err := r.dl.Fetch(ctx, s.URL, io.MultiWriter(tmp, h))
 	if err != nil {
-		return installed{}, fmt.Errorf("download: %w", err)
+		return "", nil, fmt.Errorf("download: %w", err)
 	}
 	if s.Size > 0 && n != s.Size {
-		return installed{}, fmt.Errorf("download is %d bytes, expected %d", n, s.Size)
+		return "", nil, fmt.Errorf("download is %d bytes, expected %d", n, s.Size)
 	}
 	if sum := hex.EncodeToString(h.Sum(nil)); s.SHA256 != "" && sum != s.SHA256 {
-		return installed{}, fmt.Errorf("sha256 mismatch: got %s, expected %s", sum, s.SHA256)
+		return "", nil, fmt.Errorf("sha256 mismatch: got %s, expected %s", sum, s.SHA256)
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return installed{}, err
+		return "", nil, err
 	}
 
 	stage, err := os.MkdirTemp(r.dir, ".lib-*")
 	if err != nil {
-		return installed{}, err
+		return "", nil, err
 	}
-	defer os.RemoveAll(stage)
-	files, err := extract(bufio.NewReader(tmp), s.ArchDir, stage, 0)
+	lim := &extractLimit{bytes: MaxExtract, files: MaxLibFiles}
+	files, err := extract(ctxReader{ctx, bufio.NewReader(tmp)}, s.ArchDir, stage, 0, lim)
 	if err != nil {
-		return installed{}, err
+		return stage, nil, err
 	}
 	if len(files) == 0 {
-		return installed{}, fmt.Errorf("no lib/%s/libndi.so* found in the download (wrong arch_dir or archive layout?)", s.ArchDir)
+		return stage, nil, fmt.Errorf("no lib/%s/libndi.so* found in the download (wrong arch_dir or archive layout?)", s.ArchDir)
 	}
+	return stage, files, nil
+}
+
+// commit replaces the library directory with stage. Caller holds r.mu.
+func (r *Runtime) commit(stage string, s Settings, files []string) (installed, error) {
 	lib := r.LibraryDir()
 	if err := os.RemoveAll(lib); err != nil {
 		return installed{}, err
@@ -364,6 +381,31 @@ func (r *Runtime) install(ctx context.Context, s Settings) (installed, error) {
 	return inst, os.WriteFile(filepath.Join(r.dir, "installed.json"), b, 0o644)
 }
 
+// Limits on what extract writes.
+const (
+	MaxExtract  = 256 << 20 // bytes of libraries
+	MaxLibFiles = 32        // library files and links
+)
+
+type extractLimit struct {
+	bytes int64
+	files int
+}
+
+// ctxReader stops reading once ctx is done, so a cancelled install stops
+// unpacking too.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
 // archiveMarker separates the shell script from the embedded tarball in
 // NDI's Install_NDI_SDK_*.sh.
 const archiveMarker = "__NDI_ARCHIVE_BEGIN__"
@@ -374,7 +416,7 @@ var libRe = regexp.MustCompile(`^libndi\.so(\.[0-9]+)*$`)
 // symlinks) into dst. A *.sh entry containing archiveMarker is treated as
 // NDI's self-extracting installer and searched recursively. It never
 // executes anything from the download.
-func extract(r io.Reader, archDir, dst string, depth int) ([]string, error) {
+func extract(r io.Reader, archDir, dst string, depth int, lim *extractLimit) ([]string, error) {
 	if depth > 2 {
 		return nil, errors.New("archive nested too deeply")
 	}
@@ -404,35 +446,47 @@ func extract(r io.Reader, archDir, dst string, depth int) ([]string, error) {
 			if i < 0 {
 				continue
 			}
-			inner, err := extract(bytes.NewReader(data[i+len(archiveMarker)+2:]), archDir, dst, depth+1)
+			inner, err := extract(bytes.NewReader(data[i+len(archiveMarker)+2:]), archDir, dst, depth+1, lim)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", base, err)
 			}
 			files = append(files, inner...)
 		case libRe.MatchString(base) && strings.HasSuffix(path.Dir(name), "lib/"+archDir):
 			out := filepath.Join(dst, base)
+			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeSymlink {
+				continue
+			}
+			if lim.files--; lim.files < 0 {
+				return nil, errors.New("too many library files in the archive")
+			}
+			// A later entry of the same name replaces the earlier one;
+			// never write through a link left by it.
+			os.Remove(out)
 			switch h.Typeflag {
 			case tar.TypeReg:
-				f, err := os.OpenFile(out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+				if h.Size > lim.bytes {
+					return nil, errors.New("libraries in the archive are too large")
+				}
+				f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 				if err != nil {
 					return nil, err
 				}
-				_, err = io.Copy(f, io.LimitReader(tr, MaxDownload))
+				n, err := io.Copy(f, io.LimitReader(tr, lim.bytes+1))
 				f.Close()
 				if err != nil {
 					return nil, err
+				}
+				if lim.bytes -= n; lim.bytes < 0 {
+					return nil, errors.New("libraries in the archive are too large")
 				}
 			case tar.TypeSymlink:
 				target := path.Base(h.Linkname) // never point outside dst
 				if !libRe.MatchString(target) {
 					continue
 				}
-				os.Remove(out)
 				if err := os.Symlink(target, out); err != nil {
 					return nil, err
 				}
-			default:
-				continue
 			}
 			files = append(files, base)
 		}
