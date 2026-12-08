@@ -127,7 +127,7 @@ label: don't install updates while two roomnode disks are attached.
 
 | # | Label | FS | Size | Purpose |
 | - | --- | --- | --- | --- |
-| 1 | `roomnode-esp` | vfat | 256 MB | GRUB, `grub.cfg`, `grubenv` (slot state). Mounted at `/boot/efi`. |
+| 1 | `roomnode-esp` | vfat | 256 MB | GRUB, `grub.cfg`, `grubenv` (slot state). Mounted at `/efi`. |
 | 2 | `roomnode-root-a` | squashfs (gzip) | 3 GB | rootfs slot A, incl. `/usr/lib/roomnode/kernel/{vmlinuz,initrd.img}` (not `/boot`: repart leaves it out because of the ESP) |
 | 3 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
 | 4 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
@@ -136,7 +136,7 @@ label: don't install updates while two roomnode disks are attached.
 
 | # | Label | FS | Size | Purpose |
 | - | --- | --- | --- | --- |
-| 1 | `roomnode-autoboot` | vfat | 32 MB | `autoboot.txt` only. Mounted at `/boot/autoboot`. |
+| 1 | `roomnode-autoboot` | vfat | 32 MB | `autoboot.txt` only. Mounted at `/autoboot`. |
 | 2 | `roomnode-boot-a` | vfat | 256 MB | boot slot A: firmware, kernel, initramfs, DTBs, overlays, `config.txt`, `cmdline.txt` |
 | 3 | `roomnode-boot-b` | vfat | 256 MB | boot slot B |
 | 4 | `roomnode-root-a` | EROFS (lz4hc) | 3 GB | rootfs slot A |

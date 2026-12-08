@@ -2,7 +2,7 @@
 # RAUC custom bootloader backend for Raspberry Pi 4/5 using the firmware's
 # tryboot A/B support (autoboot.txt with tryboot_a_b=1).
 #
-# autoboot.txt (on p1, mounted at /boot/autoboot):
+# autoboot.txt (on p1, mounted at /autoboot):
 #   [all]       boot_partition=<committed slot>   normal boots
 #   [tryboot]   boot_partition=<candidate slot>   only on `reboot "0 tryboot"`
 # Slot A = boot partition 2, slot B = boot partition 3.
@@ -18,7 +18,7 @@
 #                 set-state SLOT good|bad | get-current
 set -eu
 
-AUTOBOOT_DIR=${AUTOBOOT_DIR:-/boot/autoboot}
+AUTOBOOT_DIR=${AUTOBOOT_DIR:-/autoboot}
 AUTOBOOT=$AUTOBOOT_DIR/autoboot.txt
 STATE_DIR=${STATE_DIR:-/var/lib/roomnode-os/rauc}
 REBOOT_PARAM=${REBOOT_PARAM:-/run/systemd/reboot-param}

@@ -14,7 +14,9 @@ set -euo pipefail
 log() { echo "roomnode-postinst: $*" >&2; }
 
 # --- mount points on the read-only root ----------------------------------
-mkdir -p /data /boot/efi /boot/autoboot /boot/firmware
+# Mount points live at the top level: repart leaves /boot out of the root
+# partition, and the root is read-only, so nothing can be created there later.
+mkdir -p /data /efi /autoboot /boot/firmware
 # Home directories must be writable: /home -> /var/home (data partition).
 if [ ! -L /home ]; then
   rmdir /home 2>/dev/null || { log "/home is not empty"; ls -la /home; exit 1; }

@@ -202,4 +202,11 @@ log "dashboard answered (HTTP 200)"
 sleep 30
 shot booted
 [ "$(count menu)" -eq "$menus" ] || fail "the installer was offered again on the installed system"
+# Every mount must succeed on both boots: the EFI partition holds the slot
+# state that updates write, so a missing /efi would only show up at the first
+# update.
+if grep -a "Failed to mount" "$serial" >/dev/null; then
+  grep -a "Failed to mount" "$serial" | sed 's/\x1b\[[0-9;]*m//g' >&2
+  fail "a filesystem failed to mount"
+fi
 log "PASS"
