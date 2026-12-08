@@ -10,9 +10,16 @@ document.querySelectorAll('.rn-rows').forEach(function (box) {
   box.querySelectorAll('tbody tr').forEach(wire);
   if (!add) return;
   add.hidden = false;
+  // New rows get indexes after every index on the page, so they never
+  // collide with (or inherit the saved secrets of) an existing row.
+  var next = 0;
+  box.querySelectorAll('input,select,textarea').forEach(function (el) {
+    var m = /\.(\d+)\.[^.]+$/.exec(el.name);
+    if (m) next = Math.max(next, parseInt(m[1], 10) + 1);
+  });
   add.onclick = function () {
     var blank = box.querySelector('[data-rn-blank]');
-    var n = box.querySelectorAll('tbody tr').length + 1000;
+    var n = next++;
     var tr = blank.cloneNode(true);
     tr.removeAttribute('data-rn-blank');
     tr.querySelectorAll('input,select,textarea').forEach(function (el) {

@@ -291,6 +291,14 @@ func isNumber(v any) bool {
 	return false
 }
 
+// Table rows posted as name.<i>.<column>: indexes up to maxRowIndex (rows
+// added in the browser get indexes after the existing ones), at most
+// maxRows rows.
+const (
+	maxRowIndex = 100_000
+	maxRows     = 1000
+)
+
 func parseTable(name string, f config.Field, cur any, form url.Values) (any, bool, string) {
 	idx := map[int]bool{}
 	for k := range form {
@@ -299,7 +307,7 @@ func parseTable(name string, f config.Field, cur any, form url.Values) (any, boo
 			continue
 		}
 		n, _, ok := strings.Cut(rest, ".")
-		if i, err := strconv.Atoi(n); ok && err == nil && i >= 0 && i < 1000 {
+		if i, err := strconv.Atoi(n); ok && err == nil && i >= 0 && i < maxRowIndex && len(idx) < maxRows {
 			idx[i] = true
 		}
 	}
