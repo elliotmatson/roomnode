@@ -1,0 +1,29 @@
+# Run from this directory:  echo 'change-me' > admin_password.txt && docker compose up -d
+# Then open http://localhost:8443/ui/ (put a TLS-terminating proxy in front for
+# production, or set ROOMNODE_TLS_CERT/ROOMNODE_TLS_KEY and mount the files).
+services:
+  orchestrator:
+    build:
+      context: ..
+      dockerfile: orchestrator/Dockerfile
+    image: roomnode-orchestrator
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    environment:
+      ROOMNODE_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    secrets:
+      - admin_password
+    volumes:
+      - orchestrator-data:/data   # SQLite DB + uploaded content
+    healthcheck:
+      # distroless has no shell/curl; the binary has no probe mode yet, so
+      # rely on Docker's restart policy and an external check of /healthz.
+      disable: true
+
+secrets:
+  admin_password:
+    file: ./admin_password.txt
+
+volumes:
+  orchestrator-data:
