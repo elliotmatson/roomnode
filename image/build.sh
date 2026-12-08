@@ -112,8 +112,15 @@ for tree in "$repo"/deploy/*/rootfs; do
 done
 
 echo "==> mkosi --profile $target ($VERSION)"
+# MKOSI_AS_ROOT=1 runs mkosi as root (CI does). Built unprivileged, every
+# file in the root partition ended up owned by root:root, which breaks
+# group-owned files such as dbus-daemon-launch-helper (root:messagebus).
+run_mkosi=("$MKOSI")
+if [ "${MKOSI_AS_ROOT:-}" = 1 ] && [ "$(id -u)" != 0 ]; then
+  run_mkosi=(sudo env "PATH=$PATH" "$MKOSI")
+fi
 # shellcheck disable=SC2086
-"$MKOSI" -C "$here/mkosi" \
+"${run_mkosi[@]}" -C "$here/mkosi" \
   --profile="$target" \
   --image-version="$VERSION" \
   --output="roomnode-$target" \
@@ -121,6 +128,27 @@ echo "==> mkosi --profile $target ($VERSION)"
   --force \
   ${MKOSI_ARGS:-} \
   build
+
+if [ "${MKOSI_AS_ROOT:-}" = 1 ] && [ "$(id -u)" != 0 ]; then
+  sudo chown -R "$(id -u):$(id -g)" "$here/mkosi/mkosi.output"
+fi
+
+# Guard against the two ways the NUC root partition has gone wrong before:
+# no kernel where grub.cfg loads it, and file ownership flattened to root.
+if [ "$target" = nuc ] && command -v unsquashfs >/dev/null 2>&1; then
+  root=$(ls "$here/mkosi/mkosi.output/roomnode-$target"*.root.raw 2>/dev/null | head -n1)
+  if [ -n "$root" ]; then
+    listing=$(unsquashfs -lln "$root")
+    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img; do
+      grep -q " squashfs-root/$f\$" <<<"$listing" || { echo "error: $f missing from the root partition" >&2; exit 1; }
+    done
+    helper=$(grep " squashfs-root/usr/lib/dbus-1.0/dbus-daemon-launch-helper\$" <<<"$listing" || true)
+    case "$helper" in
+      *" 0/0 "*|"") echo "error: file ownership lost in the root partition: ${helper:-dbus-daemon-launch-helper missing}" >&2; exit 1 ;;
+    esac
+    echo "==> root partition checks passed"
+  fi
+fi
 
 echo "==> outputs in $here/mkosi/mkosi.output:"
 ls -lh "$here/mkosi/mkosi.output/roomnode-$target"* 2>/dev/null || true

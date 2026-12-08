@@ -75,9 +75,12 @@ done
 case "$(dpkg --print-architecture)" in
 amd64)
   kv=${kvers[-1]}
-  # Stable names that grub.cfg loads from the active rootfs slot.
-  cp "/boot/vmlinuz-$kv" /boot/vmlinuz
-  cp "/boot/initrd.img-$kv" /boot/initrd.img
+  # Stable names that grub.cfg loads from the active rootfs slot. Not in
+  # /boot: systemd-repart leaves /boot out of the root partition because
+  # the layout has an ESP, so files there never reach the image.
+  mkdir -p /usr/lib/roomnode/kernel
+  cp "/boot/vmlinuz-$kv" /usr/lib/roomnode/kernel/vmlinuz
+  cp "/boot/initrd.img-$kv" /usr/lib/roomnode/kernel/initrd.img
 
   esp=/usr/lib/roomnode/esp/EFI/BOOT
   mkdir -p "$esp"

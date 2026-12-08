@@ -128,7 +128,7 @@ label: don't install updates while two roomnode disks are attached.
 | # | Label | FS | Size | Purpose |
 | - | --- | --- | --- | --- |
 | 1 | `roomnode-esp` | vfat | 256 MB | GRUB, `grub.cfg`, `grubenv` (slot state). Mounted at `/boot/efi`. |
-| 2 | `roomnode-root-a` | squashfs (gzip) | 3 GB | rootfs slot A, incl. `/boot/vmlinuz` + `/boot/initrd.img` |
+| 2 | `roomnode-root-a` | squashfs (gzip) | 3 GB | rootfs slot A, incl. `/usr/lib/roomnode/kernel/{vmlinuz,initrd.img}` (not `/boot`: repart leaves it out because of the ESP) |
 | 3 | `roomnode-root-b` | (empty) | 3 GB | rootfs slot B |
 | 4 | `roomnode-data` | ext4 | 256 MB → rest of disk | persistent data |
 
