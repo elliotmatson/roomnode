@@ -17,9 +17,9 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,8 +27,9 @@ import (
 const sessionCookie = "roomnode_admin"
 
 type session struct {
-	User  string
-	token string
+	User      string
+	token     string
+	viaCookie bool // the browser cookie, not an Authorization header
 }
 
 // CSRF is the form token for this session.
@@ -39,24 +40,29 @@ func (s session) CSRF() string {
 
 func (s *Server) sessionFrom(r *http.Request) (session, bool) {
 	tok := bearer(r)
+	viaCookie := false
 	if tok == "" {
 		if c, err := r.Cookie(sessionCookie); err == nil {
-			tok = c.Value
+			tok, viaCookie = c.Value, true
 		}
 	}
 	if tok == "" {
 		return session{}, false
 	}
-	var exp int64
+	var exp, gen, cur int64
 	var user string
-	err := s.db.QueryRowContext(r.Context(), `SELECT expires_at,user FROM admin_tokens WHERE hash=?`, hashSecret(tok)).Scan(&exp, &user)
-	if err != nil || exp <= s.now().Unix() {
+	// A session is only good for the current generation: "sign out
+	// everywhere" bumps it.
+	err := s.db.QueryRowContext(r.Context(), `SELECT t.expires_at, t.user, t.gen,
+		COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key='session_gen'), 0)
+		FROM admin_tokens t WHERE t.hash=?`, hashSecret(tok)).Scan(&exp, &user, &gen, &cur)
+	if err != nil || exp <= s.now().Unix() || gen != cur {
 		return session{}, false
 	}
 	if user == "" {
 		user = "admin"
 	}
-	return session{User: user, token: tok}, true
+	return session{User: user, token: tok, viaCookie: viaCookie}, true
 }
 
 func (s *Server) isAdmin(r *http.Request) bool {
@@ -72,11 +78,25 @@ func (s *Server) who(r *http.Request) string {
 	return ""
 }
 
+// admin guards the admin API. A Bearer token is enough. The browser cookie
+// is accepted too (the UI's scripts use the API's JSON), but then a change
+// must also prove it came from this site: a same-site Origin and the
+// session's X-CSRF-Token, exactly like a UI form. Otherwise any page on a
+// sibling host (every *.ts.net host in a tailnet is "same-site") could make
+// the browser send the cookie.
 func (s *Server) admin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.isAdmin(r) {
+		ss, ok := s.sessionFrom(r)
+		if !ok {
 			httpErr(w, http.StatusUnauthorized, "admin login required")
 			return
+		}
+		if ss.viaCookie && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			tok := r.Header.Get("X-CSRF-Token")
+			if !s.sameOrigin(r) || tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(ss.CSRF())) != 1 {
+				httpErr(w, http.StatusForbidden, "cross-site request refused: send the X-CSRF-Token header, or use a Bearer token")
+				return
+			}
 		}
 		h(w, r)
 	}
@@ -91,41 +111,67 @@ func (s *Server) checkPassword(pw string) bool {
 	return subtle.ConstantTimeCompare([]byte(pw), []byte(s.opts.AdminPassword)) == 1
 }
 
-// issueAdminToken creates a session token for user.
-func (s *Server) issueAdminToken(ctx context.Context, user string) (string, time.Time, error) {
+// sessionGen is the current session generation.
+func (s *Server) sessionGen(ctx context.Context) int64 {
+	var g int64
+	s.db.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM settings WHERE key='session_gen'`).Scan(&g)
+	return g
+}
+
+// issueAdminToken creates a session token for user (subject: the OIDC
+// "sub", recorded for audit).
+func (s *Server) issueAdminToken(ctx context.Context, user, subject string) (string, time.Time, error) {
 	tok := randomToken("rna_")
 	exp := s.now().Add(s.opts.AdminTokenTTL)
 	s.db.ExecContext(ctx, `DELETE FROM admin_tokens WHERE expires_at<?`, s.now().Unix())
-	_, err := s.db.ExecContext(ctx, `INSERT INTO admin_tokens(hash,created_at,expires_at,user) VALUES(?,?,?,?)`,
-		hashSecret(tok), s.now().Unix(), exp.Unix(), user)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO admin_tokens(hash,created_at,expires_at,user,subject,gen) VALUES(?,?,?,?,?,?)`,
+		hashSecret(tok), s.now().Unix(), exp.Unix(), user, subject, s.sessionGen(ctx))
 	return tok, exp, err
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// signOutEverywhere ends every admin session, this one included: after a
+// password change, or when someone leaves the team.
+func (s *Server) signOutEverywhere(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return r.RemoteAddr
+		return err
 	}
-	return host
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('session_gen','1')
+		ON CONFLICT(key) DO UPDATE SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_tokens`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
+// loginBodyLimit caps anonymous login posts.
+const loginBodyLimit = 64 << 10
 
 // login is the API password login.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
-	if !s.limiter.Allow(ip) {
-		httpErr(w, http.StatusTooManyRequests, "too many failed logins; wait a few minutes")
+	ip := s.clientIP(r)
+	if d := s.guard.wait(ip); d > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(d.Round(time.Second)/time.Second)+1))
+		httpErr(w, http.StatusTooManyRequests, "too many failed logins; wait "+waitText(d))
 		return
 	}
 	var req struct {
 		Password string `json:"password"`
 	}
-	if err := readJSON(r, &req); err != nil || !s.checkPassword(req.Password) {
-		s.limiter.Fail(ip)
+	if err := readJSONLimit(r, &req, loginBodyLimit); err != nil {
+		badBody(w, err)
+		return
+	}
+	if !s.checkPassword(req.Password) {
+		s.guard.fail(ip)
 		httpErr(w, http.StatusUnauthorized, "bad password")
 		return
 	}
-	s.limiter.Reset(ip)
-	tok, exp, err := s.issueAdminToken(r.Context(), "admin")
+	s.guard.reset(ip)
+	tok, exp, err := s.issueAdminToken(r.Context(), "admin", "")
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -200,49 +246,83 @@ func safeNext(next string) string {
 
 // ---- UI login handlers ----
 
+// loginErrors are the messages a redirect may ask the sign-in page to show
+// (?error=<code>). Free text from the query is never shown, so nobody can
+// put their own words on the real sign-in page.
+var loginErrors = map[string]string{
+	"expired": "Your session has ended. Please sign in again.",
+	"signout": "You were signed out everywhere. Please sign in again.",
+}
+
 func (s *Server) uiLoginPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.sessionFrom(r); ok {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)
 		return
 	}
-	s.renderLogin(w, r, http.StatusOK, r.URL.Query().Get("error"))
+	s.renderLogin(w, r, http.StatusOK, loginErrors[r.URL.Query().Get("error")])
 }
 
 func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, loginBodyLimit)
 	if !s.sameOrigin(r) {
 		s.renderLogin(w, r, http.StatusForbidden, "Please sign in from this page.")
 		return
 	}
-	ip := clientIP(r)
-	if !s.limiter.Allow(ip) {
-		s.renderLogin(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait a few minutes and try again.")
+	ip := s.clientIP(r)
+	if d := s.guard.wait(ip); d > 0 {
+		s.renderLogin(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait "+waitText(d)+" and try again.")
 		return
 	}
-	if !s.checkPassword(r.FormValue("password")) {
-		s.limiter.Fail(ip)
+	if err := r.ParseForm(); err != nil {
+		s.renderLogin(w, r, http.StatusBadRequest, "The form could not be read. Please try again.")
+		return
+	}
+	if !s.checkPassword(r.PostFormValue("password")) {
+		s.guard.fail(ip)
 		s.renderLogin(w, r, http.StatusUnauthorized, "That password isn't right.")
 		return
 	}
-	s.limiter.Reset(ip)
-	tok, exp, err := s.issueAdminToken(r.Context(), "admin")
+	s.guard.reset(ip)
+	tok, exp, err := s.issueAdminToken(r.Context(), "admin", "")
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
 	s.log.Info("admin signed in with the password", "ip", ip)
 	s.setSessionCookie(w, r, tok, exp)
-	http.Redirect(w, r, safeNext(r.FormValue("next")), http.StatusSeeOther)
+	http.Redirect(w, r, safeNext(r.PostFormValue("next")), http.StatusSeeOther)
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})
 }
 
 func (s *Server) uiLogout(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, loginBodyLimit)
 	if _, ok := s.uiSession(w, r); !ok {
 		return
 	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.db.ExecContext(r.Context(), `DELETE FROM admin_tokens WHERE hash=?`, hashSecret(c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure(r)})
+	s.clearSessionCookie(w, r)
 	http.Redirect(w, r, "/ui/login", http.StatusSeeOther)
+}
+
+// uiLogoutAll is "Sign out everywhere": every browser and API token.
+func (s *Server) uiLogoutAll(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, loginBodyLimit)
+	ss, ok := s.uiSession(w, r)
+	if !ok {
+		return
+	}
+	if err := s.signOutEverywhere(r.Context()); err != nil {
+		s.internal(w, err)
+		return
+	}
+	s.log.Info("all admin sessions revoked", "by", ss.User, "ip", s.clientIP(r))
+	s.clearSessionCookie(w, r)
+	http.Redirect(w, r, "/ui/login?error=signout", http.StatusSeeOther)
 }
 
 func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +332,7 @@ func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.oidc.start(w, r, safeNext(r.URL.Query().Get("next")), s.secure(r)); err != nil {
 		s.log.Error("oidc start", "err", err)
-		s.renderLogin(w, r, http.StatusBadGateway, "Couldn't reach the sign-in provider: "+err.Error())
+		s.renderLogin(w, r, http.StatusBadGateway, "Couldn't reach the sign-in provider. Try again in a minute, or use the password.")
 	}
 }
 
@@ -261,18 +341,27 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/ui/login", http.StatusSeeOther)
 		return
 	}
-	user, next, err := s.oidc.callback(w, r, s.secure(r))
+	id, next, err := s.oidc.callback(w, r, s.secure(r))
 	if err != nil {
-		s.log.Warn("oidc sign-in failed", "user", user, "err", err)
-		s.renderLogin(w, r, http.StatusForbidden, err.Error())
+		s.log.Warn("oidc sign-in failed", "user", id.User, "sub", id.Subject, "err", err)
+		var msg string
+		switch {
+		case errors.Is(err, ErrOIDCDenied), errors.Is(err, errOIDCState):
+			msg = err.Error()
+		case errors.Is(err, errOIDCProvider):
+			msg = "The sign-in provider didn't let you in. Please try again."
+		default: // our own checks of the token; the detail helps whoever fixes the setup
+			msg = "Single sign-on didn't work. Please try again. (Details: " + err.Error() + ")"
+		}
+		s.renderLogin(w, r, http.StatusForbidden, msg)
 		return
 	}
-	tok, exp, err := s.issueAdminToken(r.Context(), user)
+	tok, exp, err := s.issueAdminToken(r.Context(), id.User, id.Subject)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	s.log.Info("admin signed in", "user", user, "ip", clientIP(r))
+	s.log.Info("admin signed in", "user", id.User, "sub", id.Subject, "ip", s.clientIP(r))
 	s.setSessionCookie(w, r, tok, exp)
 	http.Redirect(w, r, safeNext(next), http.StatusSeeOther)
 }

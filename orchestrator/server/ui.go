@@ -382,11 +382,21 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/login", s.uiLoginPage)
 	mux.HandleFunc("POST /ui/login", s.uiLogin)
 	mux.HandleFunc("POST /ui/logout", s.uiLogout)
+	mux.HandleFunc("POST /ui/logout-all", s.uiLogoutAll)
 	mux.HandleFunc("GET /ui/auth/start", s.oidcStart)
 	mux.HandleFunc("GET /ui/auth/callback", s.oidcCallback)
 
 	h := func(p string, f func(http.ResponseWriter, *http.Request, session)) {
+		// Cap the body before uiSession reads the CSRF field (which parses
+		// the whole form): uploads get the upload cap, all else a small one.
+		limit := int64(uiFormLimit)
+		if p == "POST /ui/content" {
+			limit = maxUpload
+		}
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
+			}
 			ss, ok := s.uiSession(w, r)
 			if !ok {
 				return
@@ -413,6 +423,7 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/groups/{name}/delete", s.uiGroupDelete)
 	h("GET /ui/tokens", s.uiTokens)
 	h("POST /ui/tokens", s.uiTokenCreate)
+	h("POST /ui/tokens/{id}/delete", s.uiTokenDelete)
 	h("GET /ui/content", s.uiContent)
 	h("POST /ui/content", s.uiContentUpload)
 	h("POST /ui/content/{name}/delete", s.uiContentDelete)
@@ -421,6 +432,11 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/rollouts", s.uiRolloutCreate)
 	h("POST /ui/rollouts/{id}/{action}", s.uiRolloutAction)
 }
+
+const (
+	uiFormLimit = 4 << 20   // every UI form but uploads
+	maxUpload   = 512 << 20 // content uploads
+)
 
 func cacheShort(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -997,6 +1013,21 @@ func (s *Server) tokensPage(w http.ResponseWriter, r *http.Request, ss session, 
 	s.render(w, http.StatusOK, "tokens", p)
 }
 
+func (s *Server) uiTokenDelete(w http.ResponseWriter, r *http.Request, ss session) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	ok, err := s.deleteToken(r.Context(), id)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if !ok {
+		back(w, r, "/ui/tokens", "", "That joining code was already removed.")
+		return
+	}
+	s.log.Info("enrollment token revoked", "id", id, "by", ss.User)
+	back(w, r, "/ui/tokens", "Joining code removed. Rooms that already joined with it are not affected.", "")
+}
+
 func (s *Server) uiTokenCreate(w http.ResponseWriter, r *http.Request, ss session) {
 	groups := append(r.Form["group"], splitList(r.FormValue("new_groups"))...)
 	for _, g := range groups {
@@ -1035,10 +1066,9 @@ func (s *Server) uiContent(w http.ResponseWriter, r *http.Request, ss session) {
 }
 
 func (s *Server) uiContentUpload(w http.ResponseWriter, r *http.Request, ss session) {
-	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 	f, hdr, err := r.FormFile("file")
 	if err != nil {
-		back(w, r, "/ui/content", "", "Choose a file to upload.")
+		back(w, r, "/ui/content", "", "Choose a file to upload (512 MB at most).")
 		return
 	}
 	defer f.Close()
@@ -1086,8 +1116,12 @@ func (s *Server) uiReleases(w http.ResponseWriter, r *http.Request, ss session) 
 func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss session) {
 	x := release{Version: strings.TrimSpace(r.FormValue("version")), BundleURL: strings.TrimSpace(r.FormValue("bundle_url")),
 		SHA256: strings.TrimSpace(r.FormValue("sha256")), Notes: r.FormValue("notes"), CreatedAt: s.now()}
-	if x.Version == "" || x.BundleURL == "" {
-		back(w, r, "/ui/releases", "", "A release needs a version and a bundle URL.")
+	if err := validRelease(&x); err != nil {
+		msg := "An update needs a version number and a download link starting with https://."
+		if strings.Contains(err.Error(), "sha256") {
+			msg = "The checksum must be 64 letters and numbers (a SHA-256), or left empty."
+		}
+		back(w, r, "/ui/releases", "", msg)
 		return
 	}
 	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO releases(version,bundle_url,sha256,notes,created_at) VALUES(?,?,?,?,?)`,
@@ -1185,7 +1219,7 @@ func (s *Server) storeContent(ctx context.Context, name, ctype string, r io.Read
 	if ctype == "" || ctype == "application/octet-stream" {
 		ctype = mimeByName(name)
 	}
-	info := contentInfo{Name: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), ContentType: ctype, URL: "/content/" + name, UploadedAt: s.now()}
+	info := contentInfo{Name: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), ContentType: ctype, URL: contentURL(name), UploadedAt: s.now()}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO content(name,size,sha256,content_type,uploaded_at) VALUES(?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET size=excluded.size, sha256=excluded.sha256, content_type=excluded.content_type, uploaded_at=excluded.uploaded_at`,
 		info.Name, info.Size, info.SHA256, info.ContentType, info.UploadedAt.Unix())
