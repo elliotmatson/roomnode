@@ -28,8 +28,10 @@ is green.
   module makes were checked by hand with curl and a WebSocket client only.
 - **AirPlay mirroring from a real device**, and AirPlay overriding Web in practice.
 - **NDI:** no runtime installed and no viewer configured.
-- **Images:** mkosi, RAUC, read-only root and first boot have not been built or
-  booted. A first `image.yml` run was started; see GitHub Actions.
+- **Images:** the NUC, Pi 4 and Pi 5 images and signed RAUC bundles build in
+  CI (image.yml run 48102567140), but none has been flashed or booted. GRUB
+  squashfs boot, Pi tryboot, the initramfs overlays, RAUC install and rollback,
+  data-partition growth and first boot are all unverified.
 - **Orchestrator:** the Docker image has not been built. It is tested in-process,
   including end to end with the device client.
 
@@ -59,6 +61,5 @@ is green.
 - **Orchestrator:** machine-to-machine auth to the device dashboard API is a
   TODO. The device's content URLs need a device key, so the kiosk browser can't
   load them directly yet.
-- **Image:** package names, apt key fingerprints, Pi boot paths, GRUB `erofs`
-  support and mkosi v25 profile behaviour are unverified (see `image/README.md`).
-  Companion, Satellite, Beszel and podman are not in the image yet.
+- **Image:** see the verified and unverified lists in `image/README.md`. Companion,
+  Satellite, Beszel and podman are not in the image yet.
