@@ -74,4 +74,5 @@ is green.
 - Data: named volume `orchestrator-data` at /data.
 - Reachable at https://roomnode.tail48658.ts.net (tsdproxy) and http://192.168.150.3:8443 (LAN, no TLS).
 - `/healthz` returns 200 on the host.
-- The test NUC (10.0.42.146) can't reach 192.168.150.3:8443 yet. It's blocked between the VLANs, so devices need a firewall rule or to go via Tailscale.
+- Devices reach it over Tailscale: turn on the Tailscale add-on, then set Fleet → Orchestrator URL to https://roomnode.tail48658.ts.net. The LAN port is blocked from the device VLAN (10.0.42.x).
+- The test NUC isn't on the tailnet yet, so enrollment from a device is untested.

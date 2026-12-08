@@ -215,7 +215,7 @@ func (c *Client) Status() any {
 func (c *Client) Fields() []config.Field {
 	return []config.Field{
 		{Key: "enabled", Label: "Managed by orchestrator", Type: "bool"},
-		{Key: "url", Label: "Orchestrator URL", Type: "string", Help: "e.g. https://orchestrator.example.org:8443"},
+		{Key: "url", Label: "Orchestrator URL", Type: "string", Help: "e.g. https://roomnode.<tailnet>.ts.net (turn on the Tailscale add-on first)"},
 		{Key: "enrollment_token", Label: "Enrollment token", Type: "password", Help: "Only needed until the device is enrolled"},
 		{Key: "ca_cert", Label: "CA certificate (PEM)", Type: "text", Help: "Optional: trust this CA instead of the system roots"},
 		{Key: "pin_sha256", Label: "Certificate pin (SHA-256 of SPKI)", Type: "string", Help: "Optional: hex SHA-256 of the server certificate public key"},
