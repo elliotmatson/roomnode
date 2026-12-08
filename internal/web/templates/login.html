@@ -1,11 +1,11 @@
 {{define "content"}}
-<section class="card narrow">
-  <h1>Log in</h1>
-  <form method="post" action="/login">
+<h2>Log in</h2>
+<form method="post" action="/login">
+  <div class="rn-field">
     <label for="pw">Admin password</label>
-    <input id="pw" type="password" name="password" autocomplete="current-password" required autofocus>
-    <button type="submit">Log in</button>
-  </form>
-  {{if .OIDC}}<p class="or">or</p><a class="button" href="/auth/oidc/start">Sign in with single sign-on</a>{{end}}
-</section>
+    <span class="rn-reveal"><input id="pw" type="password" name="password" autocomplete="current-password" required autofocus></span>
+  </div>
+  <button type="submit">Log in</button>
+</form>
+<p class="rn-muted"><small>Forgot it? Someone with access to the orchestrator, or to the device itself, can reset it.</small></p>
 {{end}}

@@ -41,8 +41,13 @@ dash, err := web.New(web.Options{
 			// IP addresses, model, uptime... as available
 		}}
 	},
-	Identify: nil, // func() error: flash the screen / show hostname; nil hides the button
-	Log:      log,
+	Identify:       nil,          // func() error; nil hides the button
+	AirPlay:        dm.AirPlay,   // func() display.AirPlayInfo for the overview card
+	Screen:         (&screen.Capturer{}).Capture, // GET /api/screen.jpg preview
+	RestartDisplay: mgr.Restart,  // System > Restart > Restart display
+	Reboot:         reboot,       // System > Restart > Reboot (systemctl reboot)
+	RefreshSources: disc.Refresh, // Display > NDI > Look again
+	Log:            log,
 })
 if err != nil { log.Error("dashboard", "err", err); os.Exit(1) }
 
@@ -65,11 +70,16 @@ Notes for the lead:
   through `store.Set("auth", {"password": ...})` so it is persisted.
 - Sections whose persisted form differs from `Get()` (secrets) can implement
   `store.Persister` (`Persist() any`). Auth does: `Get()` never returns the
-  password hash or OIDC client secret; the file (mode 0600) does.
+  password hash; the file (mode 0600) does.
 - Port 80 needs `CAP_NET_BIND_SERVICE` (or root) in the systemd unit.
 - The data directory is created (0700) on first write if missing.
 - JSON API needs a dashboard session cookie and `X-CSRF-Token` (from
   `GET /api/session`) on PUT/POST. Orchestrator machine auth is a TODO.
-- OIDC redirect URL to register with the IdP:
-  `http(s)://<device>/auth/oidc/callback`. Only RS256 ID tokens are
-  supported (Google, Entra, Okta, Keycloak, Authentik default).
+- Devices sign in with the local admin password only. `auth.AllowOIDC` is
+  false by default, so OIDC keys in old configs are ignored and dropped.
+- Every settings page is an HTML form built from `config.Field` by
+  `internal/ui` (no JSON editing). Fields can set `Group` to land on a
+  Display sub-page (`/display/{group}`); add-on sections appear under
+  Services (`/settings/{name}`).
+- `GET /api/overview` feeds the overview page's live refresh;
+  `?services=0` skips the slower add-on status calls.

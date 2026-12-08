@@ -35,12 +35,12 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		Name: "tailscale", Title: "Tailscale", Unit: TailscaleUnit,
 		Defaults: TailscaleSettings{AdvertiseTags: StringList{}},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Leave empty to log in with a link instead: save, then use the Log in button under Status"},
-			{Key: "hostname", Label: "Hostname", Type: "string", Help: "Optional; defaults to the device hostname"},
-			{Key: "advertise_tags", Label: "Advertise tags", Type: "text", Help: "One per line, e.g. tag:roomnode"},
-			{Key: "accept_routes", Label: "Accept routes", Type: "bool"},
-			{Key: "login_server", Label: "Login server", Type: "string", Help: "Optional control server URL (Headscale)"},
+			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool", Help: "Lets you reach this device securely from anywhere, and lets it reach the orchestrator."},
+			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Leave it empty to log in with a link instead: save, then use the Log in button above."},
+			{Key: "hostname", Label: "Name on Tailscale", Type: "string", Placeholder: "Same as the device name"},
+			{Key: "advertise_tags", Label: "Tags", Type: "list", Placeholder: "tag:roomnode", Advanced: true, Help: "One per line, like tag:roomnode."},
+			{Key: "accept_routes", Label: "Use routes shared by other devices", Type: "bool", Advanced: true},
+			{Key: "login_server", Label: "Login server", Type: "string", Advanced: true, Help: "Only for a self-hosted control server (Headscale)."},
 		},
 		Validate: func(s *TailscaleSettings) error {
 			if s.AuthKey != "" {
@@ -71,8 +71,15 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			return Plan{Files: []File{{Path: path.Join(p.Dir, "authkey"), Data: []byte(s.AuthKey), Mode: 0o600}}}, nil
 		},
 		Apply: func(ctx context.Context, a ApplyArgs[TailscaleSettings]) error {
-			if !a.Changed && !a.First {
-				return nil
+			if !a.Changed {
+				if !a.First {
+					return nil
+				}
+				// At startup, leave a connected Tailscale alone: `up --reset`
+				// would replace preferences set outside roomnode.
+				if st, err := tailscaleStatus(ctx, a.Env); err == nil && st.BackendState == "Running" {
+					return nil
+				}
 			}
 			_, err := a.Env.Run.Run(ctx, "tailscale", TailscaleUpArgs(a.Next, path.Join(a.Paths.Dir, "authkey"))...)
 			if err != nil && a.Next.AuthKey == "" {
@@ -95,6 +102,12 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 				return nil
 			}
 			return tailscaleExtra{BackendState: st.BackendState, DNSName: st.Self.DNSName, IPs: st.Self.TailscaleIPs, LoginURL: st.AuthURL}
+		},
+		// A tailscaled that was already set up before roomnode counts as
+		// on, so saving other settings never turns it off.
+		Adopt: func(s TailscaleSettings) TailscaleSettings {
+			s.Enabled = true
+			return s
 		},
 		Redact: func(s TailscaleSettings) TailscaleSettings {
 			if s.AuthKey != "" {

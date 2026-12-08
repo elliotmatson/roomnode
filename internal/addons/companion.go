@@ -35,13 +35,13 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 			AdminPort: 8000, AdminAddress: "0.0.0.0",
 		},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "runtime", Label: "Runtime", Type: "select", Options: []string{"container", "binary"}},
-			{Key: "engine", Label: "Container engine", Type: "select", Options: []string{"docker", "podman"}},
-			{Key: "image", Label: "Container image", Type: "string"},
-			{Key: "binary", Label: "Headless launcher", Type: "string", Help: "Binary runtime: path to companion_headless.sh from a Companion Linux release"},
-			{Key: "admin_port", Label: "Admin port", Type: "int", Help: "Binary runtime only; the container uses 8000"},
-			{Key: "admin_address", Label: "Admin address", Type: "string", Help: "Binary runtime only"},
+			{Key: "enabled", Label: "Run Bitfocus Companion on this device", Type: "bool"},
+			{Key: "runtime", Label: "How to run it", Type: "select", Choices: []config.Option{{Value: "container", Label: "Container (recommended)"}, {Value: "binary", Label: "Installed program"}}},
+			{Key: "engine", Label: "Container engine", Type: "select", Advanced: true, Choices: []config.Option{{Value: "docker", Label: "Docker"}, {Value: "podman", Label: "Podman"}}},
+			{Key: "image", Label: "Container image", Type: "string", Advanced: true},
+			{Key: "binary", Label: "Program path", Type: "string", Advanced: true, Help: "For an installed program: path to companion_headless.sh from a Companion Linux release."},
+			{Key: "admin_port", Label: "Web page port", Type: "int", Placeholder: "8000", Advanced: true, Help: "Installed program only; the container always uses 8000."},
+			{Key: "admin_address", Label: "Web page address", Type: "string", Advanced: true, Help: "Installed program only."},
 		},
 		Validate: func(s *CompanionSettings) error {
 			switch s.Runtime {

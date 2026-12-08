@@ -1,41 +1,71 @@
-{{define "content"}}
-<section class="card">
-  <h1>{{.Device.Hostname}}</h1>
-  <dl class="info">
-    {{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-  </dl>
-  {{if .CanIdentify}}
-  <form method="post" action="/identify">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit">Identify</button>
-  </form>
-  {{end}}
-</section>
+{{define "content"}}{{$o := .Over}}
+<div class="rn-bar" data-poll="/api/overview">
+  <span>On screen: <b data-k="showing">{{$o.Showing}}</b></span>
+  <span>Source status: <span class="rn-dot {{if $o.Connected}}ok{{else}}warn{{end}}" data-dot="connected"></span><b data-k="signal">{{$o.SignalText}}</b></span>
+  <span data-show="resolution"{{if not $o.Resolution}} hidden{{end}}>Format: <b data-k="resolution">{{$o.Resolution}}</b>{{if $o.FrameRate}} <b>@ <span data-k="frame_rate">{{$o.FrameRate}}</span></b>{{end}}</span>
+  {{if $o.AirPlay}}<span>AirPlay: <b data-k="airplay.state">{{template "airplay-state" $o.AirPlay}}</b></span>{{end}}
+</div>
 
-<section class="card">
-  <h2>On screen</h2>
-  <p class="now"><strong>{{.Status.Current}}</strong>
-    {{if .Status.Connected}}<span class="pill on">connected</span>{{end}}
-    {{if .Status.Resolution}}<span class="pill">{{.Status.Resolution}}{{if .Status.FrameRate}} @ {{.Status.FrameRate}}{{end}}</span>{{end}}
-  </p>
-  <ul class="sources">
-  {{range .Sources}}
-    <li class="{{if eq .Name $.Status.Current}}current{{end}}">
-      <form method="post" action="/select">
-        <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-        <input type="hidden" name="name" value="{{.Name}}">
-        <button type="submit" {{if eq .Name $.Status.Current}}disabled{{end}}>{{.Name}}</button>
-        <span class="kind">{{.Kind}}</span>
-      </form>
-    </li>
-  {{end}}
-  </ul>
-</section>
+{{range .LoadErrors}}<div class="rn-msg warn">Saved settings for “{{.Label}}” could not be used, so defaults are in effect: {{.Value}}</div>{{end}}
 
-<section class="card">
-  <h2>Settings</h2>
-  <ul class="sections">
-  {{range .Sections}}<li><a href="/sections/{{.Name}}">{{.Title}}</a>{{if .LoadError}} <span class="pill bad" title="{{.LoadError}}">stored value rejected</span>{{end}}</li>{{end}}
-  </ul>
-</section>
+<div class="rn-grid two">
+  <section class="rn-card">
+    <h2>What's on screen</h2>
+    {{if .HasScreen}}<img class="rn-preview" src="/api/screen.jpg" alt="Picture of what the screen is showing" data-refresh="3000">
+    {{else}}<p class="rn-muted">A live picture isn't available on this device.</p>{{end}}
+    <p class="rn-muted" data-k="reason">{{$o.Reason}}</p>
+    {{if ne $o.Showing $o.Selected}}<p class="rn-muted">Selected source: <b data-k="selected">{{$o.Selected}}</b></p>{{end}}
+    {{template "tiles" .}}
+  </section>
+
+  {{with $o.AirPlay}}
+  <section class="rn-card">
+    <h2>AirPlay <a class="rn-actions rn-btn secondary small" href="/display/airplay">Settings</a></h2>
+    {{template "airplay-card" .}}
+  </section>
+  {{end}}
+
+  <section class="rn-card">
+    <h2>Network <a class="rn-actions rn-btn secondary small" href="/system">Details</a></h2>
+    <dl class="rn-kv">
+      <dt>Device name</dt><dd>{{$o.Hostname}}</dd>
+      {{range $o.Interfaces}}<dt>{{.Name}}</dt><dd>{{join .IPs ", "}}</dd>{{end}}
+      {{with $o.Tailscale}}<dt>Tailscale</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}{{range .Rows}}{{if eq .Label "Name"}} · {{.Value}}{{end}}{{end}}</dd>{{end}}
+    </dl>
+  </section>
+
+  {{with $o.Fleet}}
+  <section class="rn-card">
+    <h2>Orchestrator <a class="rn-actions rn-btn secondary small" href="/settings/fleet">Settings</a></h2>
+    <p><span class="rn-pill {{.Dot}}" data-dot="fleet.dot"><span class="rn-dot {{.Dot}}"></span><span data-k="fleet.text">{{.Text}}</span></span></p>
+    {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+    {{if .Error}}<p class="rn-muted"><small>{{.Error}}</small></p>{{end}}
+  </section>
+  {{end}}
+
+  {{if $o.Services}}
+  <section class="rn-card">
+    <h2>Services</h2>
+    <table class="rn-table"><tbody>
+    {{range $o.Services}}<tr><td><a href="{{.Href}}">{{.Title}}</a></td><td><span class="rn-dot {{.Dot}}" data-dot="svc.{{.Name}}"></span> <span data-k="svc.{{.Name}}">{{.Text}}</span></td></tr>{{end}}
+    </tbody></table>
+  </section>
+  {{end}}
+
+  <section class="rn-card">
+    <h2>System</h2>
+    <dl class="rn-kv">
+      {{if $o.Version}}<dt>Software</dt><dd>roomnode {{$o.Version}}</dd>{{end}}
+      {{if $o.Uptime}}<dt>Running for</dt><dd data-k="uptime">{{$o.Uptime}}</dd>{{end}}
+      {{if $o.Load}}<dt>Load</dt><dd data-k="load">{{$o.Load}}</dd>{{end}}
+      {{if $o.Memory}}<dt>Memory</dt><dd data-k="memory">{{$o.Memory}}</dd>{{end}}
+    </dl>
+    {{if .CanIdentify}}
+    <form method="post" action="/identify" class="rn-row" style="margin-top:.75rem">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="secondary">Show the name on screen</button>
+    </form>
+    {{end}}
+  </section>
+</div>
 {{end}}

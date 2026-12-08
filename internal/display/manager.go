@@ -81,6 +81,10 @@ type Manager struct {
 
 	outputApplied bool
 
+	setupMu    sync.Mutex
+	setupCheck func() bool
+	setupPort  int
+
 	kick       chan struct{}
 	statusKick chan struct{}
 }
@@ -120,7 +124,7 @@ func New(opt Options) *Manager {
 	if m.opt.Players == nil {
 		m.opt.Players = m.DefaultPlayers
 	}
-	m.rules, _ = ParseRules(DefaultRules)
+	m.rules = rulesFor(m.set)
 	m.selectedAt = opt.Now()
 	return m
 }
@@ -399,7 +403,14 @@ func (m *Manager) reconcile() error {
 	}
 	m.updateSignals(now)
 
-	d := Decide(Input{Mode: m.set.Mode, Selected: m.selected, SelectedAt: m.selectedAt, Now: now, Live: m.signals, Rules: m.rules})
+	d := Decide(Input{Mode: ModeAuto, Selected: m.selected, SelectedAt: m.selectedAt, Now: now, Live: m.signals, Rules: m.rules})
+	// A phone asking for the AirPlay code: show it on the idle screen
+	// (which displays it large) until the phone connects or gives up.
+	if ap := m.players[sources.KindAirPlay]; ap != nil {
+		if st := ap.Status(); st.PIN != "" {
+			d = Decision{Show: "Idle", Rule: -1, Reason: "showing the AirPlay code", Recheck: d.Recheck}
+		}
+	}
 	src, ok := m.lookup(d.Show)
 	if !ok {
 		m.log.Warn("rule names an unknown source; showing selection", "source", d.Show, "rule", d.Reason)
@@ -597,7 +608,7 @@ func (m *Manager) Get() any { return m.settings() }
 // Set implements config.Section. Invalid input changes nothing; setting the
 // same value twice is a no-op.
 func (m *Manager) Set(raw json.RawMessage) error {
-	s, rules, err := parseSettings(raw)
+	s, err := parseSettings(raw)
 	if err != nil {
 		return err
 	}
@@ -606,7 +617,7 @@ func (m *Manager) Set(raw json.RawMessage) error {
 	if reflect.DeepEqual(s, m.set) {
 		return nil
 	}
-	m.set, m.rules = s, rules
+	m.set, m.rules = s, rulesFor(s)
 	if !m.started {
 		return nil
 	}
@@ -628,7 +639,7 @@ type State struct {
 	Selected string                    `json:"selected"`
 	Showing  string                    `json:"showing"`
 	Reason   string                    `json:"reason"`
-	Mode     string                    `json:"mode"`
+	Override bool                      `json:"airplay_override"`
 	Players  map[string]players.Status `json:"players"`
 	Error    string                    `json:"error,omitempty"`
 }
@@ -637,7 +648,7 @@ type State struct {
 func (m *Manager) Status() any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := State{Selected: m.selected.Name, Showing: m.shown.Name, Reason: m.decision.Reason, Mode: m.set.Mode, Players: map[string]players.Status{}}
+	st := State{Selected: m.selected.Name, Showing: m.shown.Name, Reason: m.decision.Reason, Override: m.set.AirPlayOverride, Players: map[string]players.Status{}}
 	for k, p := range m.players {
 		st.Players[string(k)] = p.Status()
 	}
@@ -645,6 +656,78 @@ func (m *Manager) Status() any {
 		st.Error = m.lastErr.Error()
 	}
 	return st
+}
+
+// AirPlayInfo is the AirPlay receiver's state, for the dashboard.
+type AirPlayInfo struct {
+	Enabled     bool   `json:"enabled"`
+	Name        string `json:"name"`
+	Override    bool   `json:"override"`
+	RequireCode bool   `json:"require_code"`
+	Running     bool   `json:"running"`
+	Connected   bool   `json:"connected"`
+	Code        string `json:"code,omitempty"`   // waiting for a phone to type it
+	Client      string `json:"client,omitempty"` // e.g. "Anna's iPhone"
+	Showing     bool   `json:"showing"`          // AirPlay is on screen now
+}
+
+// AirPlay reports the AirPlay receiver's state.
+func (m *Manager) AirPlay() AirPlayInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in := AirPlayInfo{Enabled: m.set.AirPlayEnabled, Name: m.set.AirPlayName, Override: m.set.AirPlayOverride,
+		RequireCode: m.set.AirPlayCode, Showing: m.shown.Kind == sources.KindAirPlay}
+	if in.Name == "" {
+		in.Name, _ = os.Hostname()
+	}
+	if p := m.players[sources.KindAirPlay]; p != nil {
+		st := p.Status()
+		in.Running, in.Connected, in.Code, in.Client = st.Running, st.Connected, st.PIN, st.Client
+	}
+	return in
+}
+
+// SetSetup lets the idle screen explain first-time setup: while needed
+// returns true it shows the device's addresses and the dashboard URL
+// (port is the dashboard's port; 80 is left out of the URL).
+func (m *Manager) SetSetup(needed func() bool, port int) {
+	m.setupMu.Lock()
+	m.setupCheck, m.setupPort = needed, port
+	m.setupMu.Unlock()
+}
+
+// Setup reports whether first-time setup is pending and the dashboard
+// URLs to show for it.
+func (m *Manager) Setup() (bool, []string) {
+	m.setupMu.Lock()
+	f, port := m.setupCheck, m.setupPort
+	m.setupMu.Unlock()
+	if f == nil || !f() {
+		return false, nil
+	}
+	return true, DashboardURLs(localIPs(), port)
+}
+
+// DashboardURLs turns addresses into dashboard links, IPv4 first.
+func DashboardURLs(ips []string, port int) []string {
+	var v4, v6 []string
+	for _, ip := range ips {
+		host := ip
+		if strings.Contains(ip, ":") {
+			host = "[" + ip + "]"
+		}
+		u := "http://" + host
+		if port != 0 && port != 80 {
+			u += ":" + strconv.Itoa(port)
+		}
+		u += "/"
+		if strings.Contains(ip, ":") {
+			v6 = append(v6, u)
+		} else {
+			v4 = append(v4, u)
+		}
+	}
+	return append(v4, v6...)
 }
 
 // ---- real players ----
@@ -672,7 +755,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		if i := strings.IndexByte(res, '@'); i > 0 {
 			res = res[:i]
 		}
-		return players.NewUxPlay(players.UxPlayConfig{Binary: s.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, PIN: s.AirPlayPIN}, common)
+		return players.NewUxPlay(players.UxPlayConfig{Binary: s.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:

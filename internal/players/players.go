@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/elliotmatson/roomnode/internal/sources"
@@ -27,6 +28,11 @@ type Status struct {
 	PID        int    `json:"pid,omitempty"`
 	Restarts   int    `json:"restarts"`
 	Error      string `json:"error,omitempty"`
+	// PIN is the AirPlay code a connecting phone must type, while it is
+	// waiting for it.
+	PIN string `json:"pin,omitempty"`
+	// Client names the connected AirPlay device, e.g. "Anna's iPhone".
+	Client string `json:"client,omitempty"`
 }
 
 // Player puts one kind of source on screen.
@@ -157,8 +163,10 @@ type UxPlayConfig struct {
 	Name       string // AirPlay name shown on phones
 	Resolution string // "1920x1080", requested from the client
 	FPS        int    // max frame rate
-	PIN        string // 4-digit PIN; "" = none
-	ExtraArgs  []string
+	// RandomPIN makes phones type a new random 4-digit code, shown on the
+	// screen, each time they connect (uxplay -pin).
+	RandomPIN bool
+	ExtraArgs []string
 }
 
 // UxPlay is the AirPlay mirroring receiver. It is meant to run all the
@@ -171,7 +179,14 @@ type UxPlay struct {
 	logConn bool
 	window  bool
 	res     string
+	pin     string
+	pinGen  int
+	client  string
 }
+
+// PINTimeout is how long an AirPlay code stays on screen if the phone
+// never finishes connecting.
+var PINTimeout = 90 * time.Second
 
 // NewUxPlay returns an AirPlay player.
 func NewUxPlay(cfg UxPlayConfig, c Common) *UxPlay {
@@ -198,8 +213,8 @@ func (u *UxPlay) Args() []string {
 	if u.cfg.FPS > 0 {
 		a = append(a, "-fps", strconv.Itoa(u.cfg.FPS))
 	}
-	if u.cfg.PIN != "" {
-		a = append(a, "-pin", u.cfg.PIN)
+	if u.cfg.RandomPIN {
+		a = append(a, "-pin")
 	}
 	return append(a, u.cfg.ExtraArgs...)
 }
@@ -215,7 +230,20 @@ var (
 	}
 	uxOpenConns = regexp.MustCompile(`(?i)open connections:\s*([1-9]\d*)`)
 	uxSize      = regexp.MustCompile(`width\s*=\s*(\d+)(?:\.\d+)?\s+height\s*=\s*(\d+)`)
+	// uxplay 1.71: *** CLIENT MUST NOW ENTER PIN = "1234" AS AIRPLAY PASSWORD
+	uxPIN = regexp.MustCompile(`(?i)enter pin\s*=\s*"?(\d{4})"?`)
+	// uxplay 1.71: connection request from Anna's iPhone (iPhone15,2) with deviceID = ...
+	uxClient  = regexp.MustCompile(`(?i)connection request from (.+?) \(([^)]*)\) with deviceid`)
+	uxPINDone = []string{"pair-pin-setup success", "begin streaming to gstreamer video pipeline"}
 )
+
+// ParsePIN returns the code from a uxplay "enter PIN" line, or "".
+func ParsePIN(line string) string {
+	if m := uxPIN.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // parseLine updates connection state from one uxplay log line. The
 // patterns are best-effort across uxplay versions; the sway window (which
@@ -224,12 +252,30 @@ func (u *UxPlay) parseLine(line string) {
 	l := strings.ToLower(line)
 	changed := false
 	u.smu.Lock()
-	for _, p := range uxDisconnect {
-		if strings.Contains(l, p) && u.logConn {
-			u.logConn, u.res, changed = false, "", true
+	if pin := ParsePIN(line); pin != "" {
+		u.pin, changed = pin, true
+		u.pinGen++
+		gen := u.pinGen
+		time.AfterFunc(PINTimeout, func() { u.clearPIN(gen) })
+	}
+	for _, p := range uxPINDone {
+		if strings.Contains(l, p) && u.pin != "" {
+			u.pin, changed = "", true
 		}
 	}
-	if !changed {
+	if m := uxClient.FindStringSubmatch(line); m != nil && m[1] != u.client {
+		u.client, changed = m[1], true
+	}
+	disc := false
+	for _, p := range uxDisconnect {
+		if strings.Contains(l, p) {
+			disc = true
+			if u.logConn || u.client != "" {
+				u.logConn, u.res, u.client, changed = false, "", "", true
+			}
+		}
+	}
+	if !disc {
 		for _, p := range uxConnect {
 			if strings.Contains(l, p) && !u.logConn {
 				u.logConn, changed = true, true
@@ -267,8 +313,20 @@ func (u *UxPlay) WindowChanged(present bool) {
 
 func (u *UxPlay) reset() {
 	u.smu.Lock()
-	u.logConn, u.window, u.res = false, false, ""
+	u.logConn, u.window, u.res, u.pin, u.client = false, false, "", "", ""
 	u.smu.Unlock()
+}
+
+func (u *UxPlay) clearPIN(gen int) {
+	u.smu.Lock()
+	changed := u.pinGen == gen && u.pin != ""
+	if changed {
+		u.pin = ""
+	}
+	u.smu.Unlock()
+	if changed {
+		u.changed()
+	}
 }
 
 // Status implements Player.
@@ -276,7 +334,11 @@ func (u *UxPlay) Status() Status {
 	s := u.baseStatus()
 	u.smu.Lock()
 	defer u.smu.Unlock()
-	s.Connected = s.Running && (u.logConn || u.window)
+	// While a phone is typing the code it is not mirroring yet.
+	s.Connected = s.Running && (u.window || (u.logConn && u.pin == ""))
+	if s.Running {
+		s.PIN, s.Client = u.pin, u.client
+	}
 	if s.Connected {
 		s.Resolution = u.res
 		if u.cfg.FPS > 0 {

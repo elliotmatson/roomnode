@@ -1,13 +1,16 @@
 {{define "content"}}
-<section class="card narrow">
-  <h1>Welcome to roomnode</h1>
-  <p>Choose an admin password for this device's dashboard. You can add single sign-on later.</p>
-  <form method="post" action="/setup">
+<h2>Welcome to roomnode</h2>
+<p>Choose an admin password for this device's dashboard. You'll need it to change settings, so keep it somewhere safe.</p>
+<form method="post" action="/setup">
+  <div class="rn-field">
     <label for="pw">Admin password</label>
-    <input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required autofocus>
-    <label for="pw2">Confirm password</label>
-    <input id="pw2" type="password" name="confirm" autocomplete="new-password" minlength="{{.MinPassword}}" required>
-    <button type="submit">Set password</button>
-  </form>
-</section>
+    <span class="rn-reveal"><input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required autofocus></span>
+    <small>At least {{.MinPassword}} characters.</small>
+  </div>
+  <div class="rn-field">
+    <label for="pw2">Type it again</label>
+    <span class="rn-reveal"><input id="pw2" type="password" name="confirm" autocomplete="new-password" minlength="{{.MinPassword}}" required></span>
+  </div>
+  <button type="submit">Set password</button>
+</form>
 {{end}}

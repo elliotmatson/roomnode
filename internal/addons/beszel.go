@@ -30,13 +30,13 @@ func NewBeszel(env Env) *Addon[BeszelSettings] {
 		Name: "beszel", Title: "Beszel agent", Unit: BeszelUnit,
 		Defaults: BeszelSettings{Port: 45876},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "manage_config", Label: "Manage agent settings", Type: "bool",
-				Help: "Off: roomnode only starts and stops the existing beszel-agent.service."},
-			{Key: "key", Label: "Hub public key", Type: "string", Help: "From the Beszel hub's Add System dialog (ssh-ed25519 ...)"},
-			{Key: "port", Label: "Listen port", Type: "int", Help: "Default 45876"},
-			{Key: "hub_url", Label: "Hub URL", Type: "string", Help: "Optional, for agent-initiated connections"},
-			{Key: "token", Label: "Token", Type: "password", Help: "Optional universal/registration token"},
+			{Key: "enabled", Label: "Send system stats to Beszel", Type: "bool", Help: "Beszel is a small monitoring dashboard for CPU, memory and temperature."},
+			{Key: "manage_config", Label: "Let roomnode manage the settings below", Type: "bool",
+				Help: "Off: roomnode only starts and stops the service that was already set up here, and leaves its own settings alone."},
+			{Key: "key", Label: "Hub public key", Type: "string", Placeholder: "ssh-ed25519 …", Help: "Copy it from the Beszel hub's Add System window."},
+			{Key: "port", Label: "Port", Type: "int", Placeholder: "45876", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
+			{Key: "hub_url", Label: "Hub address", Type: "string", Placeholder: "https://beszel.example.com", Advanced: true, Help: "Optional: lets the agent connect to the hub itself."},
+			{Key: "token", Label: "Token", Type: "password", Advanced: true, Help: "Optional registration token from the hub."},
 		},
 		Validate: func(s *BeszelSettings) error {
 			s.Key = strings.TrimSpace(s.Key)

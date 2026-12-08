@@ -18,7 +18,9 @@ is green.
 - **AirPlay:** UxPlay runs with `waylandsink` and is advertised over mDNS
   (seen from a Mac). Selecting AirPlay with nothing mirroring shows the Idle
   screen and reports `src_stat: No Source`. Nobody has mirrored from a phone yet.
-- **Dashboard (:80):** first-run setup, login and `/api/sections` work. The
+- **Dashboard (:80):** grouped pages (Display, Services, System) with real
+  forms, a live overview with a screen preview, and password change. First-run
+  setup, login and `/api/sections` work. The
   existing `satellite.service` and `beszel-agent.service` are adopted
   (shown as enabled and running) and were not restarted or changed.
 
@@ -58,8 +60,9 @@ is green.
   layout is unchecked, because downloading it means accepting NDI's license.
   NDI has no web page for the SDK license (it ships inside the SDK), so the
   dashboard links to docs.ndi.video's SDK licensing page.
-- **OIDC** is hand-written on the standard library and supports RS256 ID tokens
-  only. It needs a security review before production use.
+- **Sign-in:** the device dashboard uses a local admin password only. OIDC
+  settings are ignored and dropped on devices (`auth.AllowOIDC` is false);
+  the OIDC code stays for the orchestrator.
 - **Orchestrator:** machine-to-machine auth to the device dashboard API is a
   TODO. The device's content URLs need a device key, so the kiosk browser can't
   load them directly yet.

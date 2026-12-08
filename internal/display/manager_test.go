@@ -79,6 +79,7 @@ type fakePlayer struct {
 	mu        sync.Mutex
 	running   bool
 	connected bool
+	pin       string
 	target    string
 	starts    int
 	onChange  func()
@@ -111,6 +112,9 @@ func (p *fakePlayer) Status() players.Status {
 	st := players.Status{Running: p.running, Connected: p.running && p.connected, Target: p.target}
 	if p.running {
 		st.PID = p.pid
+	}
+	if p.running {
+		st.PIN = p.pin
 	}
 	if st.Connected && p.kind == sources.KindAirPlay {
 		st.Resolution, st.FrameRate = "1170x2532", "30"
@@ -253,8 +257,8 @@ func TestAirPlayOverridesWebAndReturns(t *testing.T) {
 	}
 }
 
-func TestManualModeIgnoresAirPlay(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","mode":"manual"}`)
+func TestAirPlayOverrideOffIgnoresAirPlay(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","airplay_override":false}`)
 	r.src.Select("Web")
 	r.p[sources.KindAirPlay].setConnected(true)
 	time.Sleep(30 * time.Millisecond)
@@ -282,7 +286,10 @@ func TestSelectAirPlayWithoutPhoneShowsIdle(t *testing.T) {
 }
 
 func TestNDILostFallsBackAfterGrace(t *testing.T) {
-	r := newRig(t, `{"rules":"ndi lost after 60ms -> Idle"}`)
+	old := ndiGrace
+	ndiGrace = 60 * time.Millisecond
+	t.Cleanup(func() { ndiGrace = old })
+	r := newRig(t, "")
 	ndi := r.p[sources.KindNDI]
 	if err := r.src.Select("CAM1"); err != nil {
 		t.Fatal(err)
@@ -315,8 +322,7 @@ func TestSetValidation(t *testing.T) {
 	r := newRig(t, "")
 	before := r.m.Get()
 	for _, bad := range []string{
-		`{"rotation":45}`, `{"mode":"sometimes"}`, `{"resolution":"big"}`,
-		`{"airplay_pin":"12"}`, `{"rules":"ndi vanishes -> Idle"}`, `{"web_url":"example.com"}`,
+		`{"rotation":45}`, `{"resolution":"big"}`, `{"web_url":"example.com"}`,
 		`{"slides_interval":0}`, `{"unknown_key":1}`,
 	} {
 		if err := r.m.Set(json.RawMessage(bad)); err == nil {
@@ -326,7 +332,7 @@ func TestSetValidation(t *testing.T) {
 	if r.m.Get() != before {
 		t.Fatal("invalid Set changed settings")
 	}
-	good := json.RawMessage(`{"web_url":"https://a.example","airplay_pin":"1234"}`)
+	good := json.RawMessage(`{"web_url":"https://a.example","airplay_require_code":true}`)
 	if err := r.m.Set(good); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +340,7 @@ func TestSetValidation(t *testing.T) {
 	if err := r.m.Set(good); err != nil || r.p[sources.KindIdle].starts != starts {
 		t.Fatal("second identical Set should be a no-op")
 	}
-	if got := r.m.Get().(Settings); got.WebURL != "https://a.example" || got.Rules != DefaultRules {
+	if got := r.m.Get().(Settings); got.WebURL != "https://a.example" || !got.AirPlayCode || !got.AirPlayOverride {
 		t.Fatalf("%+v", got)
 	}
 	if len(r.m.Fields()) == 0 {
@@ -395,3 +401,96 @@ func getJSON(t *testing.T, url string, v any) {
 }
 
 func jsonString(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+func (p *fakePlayer) setPIN(pin string) {
+	p.mu.Lock()
+	p.pin = pin
+	f := p.onChange
+	p.mu.Unlock()
+	f()
+}
+
+func TestAirPlayCodeShownOnIdleScreen(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","airplay_require_code":true}`)
+	r.src.Select("Web")
+	ap := r.p[sources.KindAirPlay]
+	ap.setPIN("4821")
+	eventually(t, func() bool { return r.showing() == "Idle" })
+	if in := r.m.IdleInfo(); in.Code != "4821" {
+		t.Fatalf("idle info %+v", in)
+	}
+	if a := r.m.AirPlay(); a.Code != "4821" || !a.RequireCode {
+		t.Fatalf("airplay %+v", a)
+	}
+	// The phone typed it and starts mirroring: AirPlay takes the screen.
+	ap.setPIN("")
+	ap.setConnected(true)
+	eventually(t, func() bool { return r.showing() == "AirPlay" })
+	ap.setConnected(false)
+	eventually(t, func() bool { return r.showing() == "Web" })
+	// Nobody typed it: the code times out and the selection returns.
+	ap.setPIN("1111")
+	eventually(t, func() bool { return r.showing() == "Idle" })
+	ap.setPIN("")
+	eventually(t, func() bool { return r.showing() == "Web" })
+}
+
+func TestLegacySettingsMigrate(t *testing.T) {
+	for _, tc := range []struct {
+		raw            string
+		override, code bool
+	}{
+		{`{"mode":"auto","rules":"AirPlay overrides web, slides, idle\nndi lost after 5s -> Idle","airplay_pin":""}`, true, false},
+		{`{"mode":"manual","rules":"AirPlay overrides all"}`, false, false},
+		{`{"mode":"auto","rules":"ndi lost -> Idle"}`, false, false},
+		{`{"mode":"auto","airplay_pin":"1234"}`, true, true},
+		{`{"mode":"manual","airplay_override":true}`, true, false},
+		{`{}`, true, false},
+	} {
+		s, err := parseSettings(json.RawMessage(tc.raw))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.raw, err)
+		}
+		if s.AirPlayOverride != tc.override || s.AirPlayCode != tc.code {
+			t.Errorf("%s: override=%v code=%v", tc.raw, s.AirPlayOverride, s.AirPlayCode)
+		}
+	}
+	// A whole display section from the previous version loads.
+	old := `{"output":"","resolution":"","rotation":0,"mode":"auto","rules":"AirPlay overrides web, slides, idle\nndi lost after 5s -> Idle\nairplay lost -> Idle","web_url":"https://example.com","slides_dir":"/var/lib/roomnode/slides","slides_interval":5,"slides_transition":"fade","airplay_enabled":true,"airplay_name":"","airplay_pin":"","airplay_fps":30,"ndi_viewer_cmd":"","idle_logo":"","idle_message":"","chromium_path":"chromium","uxplay_path":"uxplay"}`
+	if _, err := parseSettings(json.RawMessage(old)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetupInfo(t *testing.T) {
+	m := New(Options{Compositor: &fakeComp{}})
+	if in := m.IdleInfo(); in.Setup {
+		t.Fatal("setup without a check")
+	}
+	needs := true
+	m.SetSetup(func() bool { return needs }, 80)
+	srv := httptest.NewServer(m.Handler())
+	defer srv.Close()
+	var in IdleInfo
+	getJSON(t, srv.URL+"/idle/info", &in)
+	if !in.Setup || in.Hostname == "" {
+		t.Fatalf("%+v", in)
+	}
+	if len(in.URLs) > 0 {
+		res, _ := http.Get(srv.URL + "/idle/qr.svg")
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/svg+xml" {
+			t.Fatal(res.Status)
+		}
+	}
+	needs = false
+	if res, _ := http.Get(srv.URL + "/idle/qr.svg"); res.StatusCode != 404 {
+		t.Fatal("qr served after setup")
+	}
+	got := DashboardURLs([]string{"fd00::5", "10.0.0.5"}, 8080)
+	if strings.Join(got, " ") != "http://10.0.0.5:8080/ http://[fd00::5]:8080/" {
+		t.Fatal(got)
+	}
+	if got := DashboardURLs([]string{"10.0.0.5"}, 80); got[0] != "http://10.0.0.5/" {
+		t.Fatal(got)
+	}
+}

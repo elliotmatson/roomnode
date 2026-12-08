@@ -7,7 +7,7 @@
 //	GET  :8080/about      connection check, needs HostName; Format "PLAY"
 //	GET  :8080/List       object whose keys are source names
 //	GET  :8080/connectTo  {"sourceName": "..."}
-//	POST :8080/connectTo  {"sourceName": "..."} -> {"success": true}
+//	POST :8080/connectTo  {"sourceName": "..."} -> {"sourceName": "..."}
 //	GET  :8080/refresh    rescan sources
 //	GET  :8080/reboot     reboot device
 //	GET  :8080/restart    restart video
@@ -29,6 +29,9 @@ type Device struct {
 	IPAddress       string
 	SerialNumber    string
 	FirmwareVersion string
+	// Network, if set, is asked for the current address and MAC address
+	// on each /about (they can change after boot).
+	Network func() (ip, mac string)
 }
 
 // Hooks are device actions the API can trigger.
@@ -73,16 +76,29 @@ func (s *Server) run(f func()) {
 	}
 }
 
+// about mirrors a BirdDog PLAY. Companion only needs HostName (connection
+// check) and Format "PLAY" (decode mode); the rest match what a PLAY's own
+// dashboard shows, for other tools.
 func (s *Server) about(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string]any{
+	ip, mac := s.dev.IPAddress, ""
+	if s.dev.Network != nil {
+		if i, m := s.dev.Network(); i != "" {
+			ip, mac = i, m
+		}
+	}
+	out := map[string]any{
 		"HostName":            s.dev.HostName,
-		"IPAddress":           s.dev.IPAddress,
+		"IPAddress":           ip,
 		"SerialNumber":        s.dev.SerialNumber,
 		"FirmwareVersion":     s.dev.FirmwareVersion,
 		"Format":              "PLAY", // decode-only model: module skips /operationmode
-		"Status":              "active",
-		"NetworkConfigMethod": "dhcp",
-	})
+		"Status":              "Active",
+		"NetworkConfigMethod": "DHCP",
+	}
+	if mac != "" {
+		out["MacAddress"] = mac
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) list(w http.ResponseWriter, _ *http.Request) {
@@ -115,7 +131,10 @@ func (s *Server) postConnectTo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("source selected", "source", body.SourceName)
-	writeJSON(w, map[string]any{"success": true})
+	// Companion's module ignores {"success": true} but takes sourceName
+	// from any other reply to update its decode_source variable and the
+	// "decode source" feedback right away.
+	writeJSON(w, map[string]any{"sourceName": body.SourceName})
 }
 
 func (s *Server) action(f func() error) http.HandlerFunc {

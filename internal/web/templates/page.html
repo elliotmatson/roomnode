@@ -1,0 +1,146 @@
+{{define "content"}}
+{{if eq .Extra "sources"}}
+<section class="rn-card">
+  <h2>Show on screen</h2>
+  {{template "tiles" .}}
+  {{if .CanRefresh}}
+  <form method="post" action="/refresh" style="margin-top:1rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" class="secondary small">Look for NDI sources again</button>
+    <small class="rn-muted">NDI sources on the network appear here by themselves; this checks right away.</small>
+  </form>
+  {{end}}
+</section>
+
+{{else if eq .Extra "airplay"}}{{with .Over.AirPlay}}
+<section class="rn-card">
+  <h2>Right now</h2>
+  {{template "airplay-card" .}}
+</section>
+{{end}}
+
+{{else if eq .Extra "ndi"}}
+<section class="rn-card">
+  <h2>NDI sources on the network</h2>
+  {{$n := 0}}
+  <ul>{{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n = 1}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
+  {{if eq $n 0}}<p class="rn-muted">None found yet. NDI cameras and computers on the same network show up here by themselves.</p>{{end}}
+  {{if .CanRefresh}}
+  <form method="post" action="/refresh">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="back" value="ndi">
+    <button type="submit" class="secondary small">Look again</button>
+  </form>
+  {{end}}
+</section>
+
+{{else if eq .Extra "device"}}{{$o := .Over}}
+<div class="rn-grid two">
+<section class="rn-card">
+  <h2>About this device</h2>
+  <dl class="rn-kv">
+    <dt>Device name</dt><dd>{{.Device.Hostname}}</dd>
+    {{if .Device.Version}}<dt>Software</dt><dd>roomnode {{.Device.Version}}</dd>{{end}}
+    {{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
+    {{with .Device.System}}
+    {{if .UptimeText}}<dt>Running for</dt><dd>{{.UptimeText}}</dd>{{end}}
+    {{if .Load}}<dt>Load</dt><dd>{{.Load}}{{if .CPUs}} <span class="rn-muted">({{.CPUs}} processors)</span>{{end}}</dd>{{end}}
+    {{if .Memory}}<dt>Memory</dt><dd>{{.Memory}}</dd>{{end}}
+    {{end}}
+  </dl>
+  {{if .CanIdentify}}
+  <form method="post" action="/identify" style="margin-top:.75rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" class="secondary">Show the name on screen</button>
+  </form>
+  {{end}}
+</section>
+<section class="rn-card">
+  <h2>Remote access</h2>
+  <dl class="rn-kv">
+    {{with $o.Tailscale}}<dt>Tailscale</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}</dd>{{range .Rows}}{{if or (eq .Label "Name") (eq .Label "Addresses")}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}{{end}}{{else}}<dt>Tailscale</dt><dd>Not set up</dd>{{end}}
+    {{with $o.Fleet}}<dt>Orchestrator</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}</dd>{{end}}
+  </dl>
+</section>
+</div>
+<section class="rn-card">
+  <h2>Network</h2>
+  {{if .Device.System.Interfaces}}
+  <table class="rn-table">
+    <thead><tr><th>Connection</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
+    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{join .IPs ", "}}</td><td>{{if .Speed}}{{.Speed}}{{else}}<span class="rn-muted">—</span>{{end}}</td><td class="rn-code">{{.MAC}}</td></tr>{{end}}</tbody>
+  </table>
+  {{else}}<p class="rn-muted">No network connections found.</p>{{end}}
+  <p class="rn-muted"><small>The dashboard is at http://&lt;address&gt;/ from any computer on the same network.</small></p>
+</section>
+
+{{else if eq .Extra "password"}}
+<section class="rn-card">
+  <h2>Change the admin password</h2>
+  <form method="post" action="/system/password" style="max-width:26rem">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="form" value="password">
+    <div class="rn-field{{if .PasswordErrors.current}} rn-invalid{{end}}">
+      <label for="cur">Current password</label>
+      <span class="rn-reveal"><input id="cur" type="password" name="current" autocomplete="current-password" required></span>
+      {{with .PasswordErrors.current}}<small class="rn-error" role="alert">{{.}}</small>{{end}}
+    </div>
+    <div class="rn-field{{if .PasswordErrors.password}} rn-invalid{{end}}">
+      <label for="new">New password</label>
+      <span class="rn-reveal"><input id="new" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required></span>
+      {{with .PasswordErrors.password}}<small class="rn-error" role="alert">{{.}}</small>{{end}}
+      <small>At least {{.MinPassword}} characters.</small>
+    </div>
+    <div class="rn-field{{if .PasswordErrors.confirm}} rn-invalid{{end}}">
+      <label for="confirm">Type the new password again</label>
+      <span class="rn-reveal"><input id="confirm" type="password" name="confirm" autocomplete="new-password" minlength="{{.MinPassword}}" required></span>
+      {{with .PasswordErrors.confirm}}<small class="rn-error" role="alert">{{.}}</small>{{end}}
+    </div>
+    <button type="submit">Change password</button>
+    <p class="rn-muted"><small>Anyone else logged in to this dashboard will be logged out.</small></p>
+  </form>
+</section>
+
+{{else if eq .Extra "restart"}}
+<div class="rn-grid two">
+<section class="rn-card">
+  <h2>Restart the screen</h2>
+  <p>Restarts AirPlay, the web page and the other players. Use this if the picture is stuck. Takes a few seconds.</p>
+  {{if .CanRestart}}
+  <form method="post" action="/system/restart">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" name="what" value="display" class="secondary">Restart the screen</button>
+  </form>
+  {{else}}<p class="rn-muted">Not available on this device.</p>{{end}}
+</section>
+<section class="rn-card">
+  <h2>Restart the device</h2>
+  <p>Turns the whole device off and on again. The screen goes dark and this dashboard is away for about a minute.</p>
+  {{if .CanReboot}}
+  <form method="post" action="/system/restart">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" name="what" value="reboot" class="danger" data-confirm="Restart the whole device now? The screen will go dark for about a minute.">Restart the device</button>
+  </form>
+  {{else}}<p class="rn-muted">Not available on this device.</p>{{end}}
+</section>
+</div>
+{{end}}
+
+{{range .Blocks}}
+<section class="rn-card">
+  {{if .Title}}<h2>{{.Title}}</h2>{{end}}
+  {{if .Intro}}<p class="rn-muted">{{.Intro}}</p>{{end}}
+  {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
+  {{template "status" .Status}}
+  {{if .NoForm}}<p class="rn-muted">There is nothing to set here.</p>{{else}}
+  <form method="post" action="{{$.Path}}" class="rn-form">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="section" value="{{.Section}}">
+    <input type="hidden" name="group" value="{{.Group}}">
+    {{template "rn-fields" .Fields}}
+    <button type="submit">Save</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+{{end}}

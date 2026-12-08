@@ -1,0 +1,114 @@
+// roomnode device dashboard. Everything here is optional: pages work
+// without JavaScript, this only keeps the overview live and adds
+// conveniences (show/hide passwords, confirm before restarting).
+(function () {
+  'use strict';
+
+  // Show/hide buttons on password fields.
+  document.querySelectorAll('input[type=password]').forEach(function (input) {
+    var wrap = input.parentElement;
+    if (!wrap.classList.contains('rn-reveal')) {
+      wrap = document.createElement('span');
+      wrap.className = 'rn-reveal';
+      input.parentNode.insertBefore(wrap, input);
+      wrap.appendChild(input);
+    }
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'secondary small';
+    b.textContent = 'Show';
+    b.setAttribute('aria-label', 'Show password');
+    b.onclick = function () {
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      b.textContent = show ? 'Hide' : 'Show';
+      b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    };
+    wrap.appendChild(b);
+  });
+
+  // Confirm dangerous buttons.
+  document.querySelectorAll('[data-confirm]').forEach(function (el) {
+    el.addEventListener('click', function (e) {
+      if (!window.confirm(el.getAttribute('data-confirm'))) e.preventDefault();
+    });
+  });
+
+  // Live preview: reload the screenshot every few seconds while visible.
+  document.querySelectorAll('img[data-refresh]').forEach(function (img) {
+    var every = parseInt(img.getAttribute('data-refresh'), 10) || 3000;
+    var base = img.getAttribute('src');
+    img.addEventListener('error', function () { img.classList.add('rn-preview-off'); });
+    img.addEventListener('load', function () { img.classList.remove('rn-preview-off'); });
+    setInterval(function () {
+      if (document.visibilityState !== 'visible') return;
+      var next = new Image();
+      next.onload = function () { img.src = next.src; };
+      next.onerror = function () { img.classList.add('rn-preview-off'); };
+      next.src = base + '?t=' + Date.now();
+    }, every);
+  });
+
+  // Live overview: poll the JSON and update marked elements.
+  var poll = document.querySelector('[data-poll]');
+  if (!poll) return;
+  var url = poll.getAttribute('data-poll');
+
+  function get(obj, path) {
+    return path.split('.').reduce(function (o, k) { return o == null ? undefined : o[k]; }, obj);
+  }
+  function airplayState(a) {
+    if (!a.enabled) return 'Off';
+    if (a.code) return 'Waiting for code';
+    if (a.connected) return a.client || 'Connected';
+    return a.running ? 'Ready' : 'Starting…';
+  }
+  function setDot(el, cls) {
+    el.classList.remove('ok', 'warn', 'bad', 'info');
+    if (cls) el.classList.add(cls);
+    el.querySelectorAll('.rn-dot').forEach(function (d) { setDot(d, cls); });
+  }
+
+  function update(d) {
+    var svc = {};
+    (d.services || []).forEach(function (s) { svc[s.name] = s; });
+    d.svc = {};
+    Object.keys(svc).forEach(function (k) { d.svc[k] = svc[k].text; });
+    if (d.airplay) d.airplay.state = airplayState(d.airplay);
+    if (d.airplay && !d.airplay.client) d.airplay.client = 'the phone';
+
+    document.querySelectorAll('[data-k]').forEach(function (el) {
+      var v = get(d, el.getAttribute('data-k'));
+      if (v !== undefined && v !== null) el.textContent = v;
+    });
+    document.querySelectorAll('[data-show]').forEach(function (el) {
+      el.hidden = !get(d, el.getAttribute('data-show'));
+    });
+    document.querySelectorAll('[data-dot]').forEach(function (el) {
+      var k = el.getAttribute('data-dot');
+      var cls;
+      if (k === 'connected') cls = d.connected ? 'ok' : 'warn';
+      else if (k.indexOf('svc.') === 0) {
+        if (!d.services) return; // light poll: keep the last service dots
+        cls = (svc[k.slice(4)] || {}).dot;
+      }
+      else cls = get(d, k);
+      setDot(el, cls || '');
+    });
+    document.querySelectorAll('[data-source]').forEach(function (el) {
+      el.classList.toggle('active', el.getAttribute('data-source') === d.selected);
+    });
+  }
+
+  var n = 0;
+  function tick() {
+    if (document.visibilityState !== 'visible') return;
+    // Service status runs systemctl; ask for it every 5th poll only.
+    var q = (n++ % 5 === 0) ? '' : '?services=0';
+    fetch(url + q, { credentials: 'same-origin' })
+      .then(function (r) { if (r.status === 401) location.reload(); return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) update(d); })
+      .catch(function () {});
+  }
+  setInterval(tick, 3000);
+})();

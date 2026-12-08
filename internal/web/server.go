@@ -1,13 +1,27 @@
 // Package web serves the roomnode device dashboard and its JSON API.
 //
-// Pages are rendered with html/template from embedded files (no JS build
-// step, no JavaScript at all): login / first-run setup, an overview with
-// device info, the source switcher and an Identify button, and one
-// auto-generated settings form per registered config.Section.
+// Pages are rendered with html/template from embedded files and use the
+// shared look in internal/ui (served at /ui-static/). A small script
+// (/static/app.js) refreshes the overview and adds conveniences; every
+// page still works without it.
+//
+// Pages are grouped in the sidebar:
+//
+//	Overview      what's on screen (live preview), source tiles, AirPlay,
+//	              network, orchestrator and service status
+//	Display       Sources, AirPlay, Web page, Slides, NDI, Idle screen,
+//	              Screen output (groups of the "display" section's fields)
+//	Services      one page per add-on section
+//	System        Device (network, about), Orchestrator, Password, Restart
+//
+// Every settings page is a form built by ui.Views from the section's
+// config.Field list and read back with ui.Parse.
 //
 // JSON API (all require a session; unsafe methods need X-CSRF-Token):
 //
 //	GET  /api/session              {"user", "csrf_token"}
+//	GET  /api/overview             live overview data (polled by the page)
+//	GET  /api/screen.jpg           a small screenshot of the TV
 //	GET  /api/sections             [{name,title,fields,value,status}]
 //	GET  /api/sections/{name}      {name,title,fields,value,status}
 //	PUT  /api/sections/{name}      body = section JSON -> Store.Set
@@ -16,13 +30,11 @@
 //	GET  /api/sources              {"sources": [...], "status": {...}}
 //	POST /api/select               {"name": "..."} (or "sourceName")
 //	POST /api/identify
-//
-// TODO(orchestrator): machine-to-machine auth (device enrollment token)
-// for the orchestrator; today the API accepts only dashboard sessions.
 package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -34,14 +46,16 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
+	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
+	"github.com/elliotmatson/roomnode/internal/ui"
 )
 
 // DefaultAddr is the dashboard's default listen address.
@@ -55,27 +69,38 @@ var templateFS embed.FS
 //go:embed static
 var staticFS embed.FS
 
-// InfoRow is one label/value line on the overview.
+// InfoRow is one label/value line.
 type InfoRow struct{ Label, Value string }
 
-// DeviceInfo describes the device on the overview page.
+// DeviceInfo describes the device.
 type DeviceInfo struct {
 	Hostname string
-	Rows     []InfoRow // e.g. Version, Model, IP addresses, Uptime
+	Version  string
+	System   SystemInfo
+	Rows     []InfoRow // extra lines for the Device page (model, serial…)
 }
 
 // Options configures a Server. Store, Auth and Sources are required; the
 // Auth must also be registered in the Store (it is the "auth" section).
+// Every func may be nil; the matching feature is then hidden.
 type Options struct {
 	Store   *store.Store
 	Auth    *auth.Auth
 	Sources *sources.Manager
 	// Device is called per page view; nil shows only "roomnode".
 	Device func() DeviceInfo
-	// Identify flashes/shows something so a person can find the box;
-	// nil hides the button and makes /api/identify return 501.
+	// Identify shows something on the TV so a person can find the box.
 	Identify func() error
-	Log      *slog.Logger
+	// AirPlay reports the AirPlay receiver (name, code, connected device).
+	AirPlay func() display.AirPlayInfo
+	// Screen returns a small JPEG of what is on the TV.
+	Screen func(ctx context.Context) ([]byte, error)
+	// RestartDisplay restarts the screen's players; Reboot restarts the
+	// device; RefreshSources looks for NDI sources again.
+	RestartDisplay func() error
+	Reboot         func() error
+	RefreshSources func()
+	Log            *slog.Logger
 }
 
 // Server is the dashboard.
@@ -98,8 +123,12 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	for _, p := range []string{"login", "setup", "overview", "section", "error"} {
-		t, err := template.ParseFS(templateFS, "templates/layout.html", "templates/"+p+".html")
+	funcs := template.FuncMap{"join": strings.Join}
+	for _, p := range []string{"login", "setup", "overview", "page", "error"} {
+		t, err := ui.Templates(template.New("").Funcs(funcs))
+		if err == nil {
+			t, err = t.ParseFS(templateFS, "templates/layout.html", "templates/parts.html", "templates/"+p+".html")
+		}
 		if err != nil {
 			return nil, fmt.Errorf("web: template %s: %w", p, err)
 		}
@@ -110,27 +139,31 @@ func New(o Options) (*Server, error) {
 
 // Handler returns the dashboard's http.Handler.
 func (s *Server) Handler() http.Handler {
-	a := s.o.Auth
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /ui-static/", http.StripPrefix("/ui-static/", ui.Handler()))
 
 	mux.HandleFunc("GET /login", s.loginPage)
 	mux.HandleFunc("POST /login", s.loginSubmit)
 	mux.HandleFunc("GET /setup", s.setupPage)
 	mux.HandleFunc("POST /setup", s.setupSubmit)
-	mux.HandleFunc("GET /auth/oidc/start", s.oidcStart)
-	mux.HandleFunc("GET /auth/oidc/callback", s.oidcCallback)
 
 	prot := http.NewServeMux()
 	prot.HandleFunc("POST /logout", s.logout)
 	prot.HandleFunc("GET /{$}", s.overview)
-	prot.HandleFunc("GET /sections/{name}", s.sectionPage)
-	prot.HandleFunc("POST /sections/{name}", s.sectionSubmit)
+	for _, p := range []string{"/display/{group}", "/settings/{name}", "/system", "/system/password", "/system/restart"} {
+		prot.HandleFunc("GET "+p, s.specPage)
+		prot.HandleFunc("POST "+p, s.specSubmit)
+	}
+	prot.HandleFunc("GET /sections/{name}", s.oldSectionPage)
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
+	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 
 	prot.HandleFunc("GET /api/session", s.apiSession)
+	prot.HandleFunc("GET /api/overview", s.apiOverview)
+	prot.HandleFunc("GET /api/screen.jpg", s.apiScreen)
 	prot.HandleFunc("GET /api/sections", s.apiSections)
 	prot.HandleFunc("GET /api/sections/{name}", s.apiSection)
 	prot.HandleFunc("PUT /api/sections/{name}", s.apiSetSection)
@@ -139,7 +172,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("GET /api/sources", s.apiSources)
 	prot.HandleFunc("POST /api/select", s.apiSelect)
 	prot.HandleFunc("POST /api/identify", s.apiIdentify)
-	mux.Handle("/", a.Require(prot))
+	mux.Handle("/", s.o.Auth.Require(prot))
 
 	return securityHeaders(http.MaxBytesHandler(mux, maxBody))
 }
@@ -150,48 +183,165 @@ func securityHeaders(h http.Handler) http.Handler {
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("X-Frame-Options", "DENY")
 		hd.Set("Referrer-Policy", "same-origin")
-		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'none'; frame-ancestors 'none'; form-action 'self'")
-		hd.Set("Cache-Control", "no-store")
+		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")
+		if !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasPrefix(r.URL.Path, "/ui-static/") {
+			hd.Set("Cache-Control", "no-store")
+		}
 		h.ServeHTTP(w, r)
 	})
 }
 
-// ---- page rendering ----
+// ---- pages and navigation ----
 
-type sectionLink struct {
-	Name, Title, LoadError string
+type navItem struct {
+	Href, Label string
+	Active      bool
+}
+
+type navGroup struct {
+	Title string
+	Items []navItem
+}
+
+// pageSpec describes one settings page: some forms (blocks) plus an
+// optional extra part (template "extra-<Extra>").
+type pageSpec struct {
+	Path, Nav, Title, Intro, Extra string
+	Blocks                         []blockSpec
+}
+
+type blockSpec struct {
+	Section, Group, Title, Intro string
+}
+
+// block is a rendered form.
+type block struct {
+	blockSpec
+	Fields []ui.FieldView
+	Status *statusView
+	Error  string
+	Saved  bool
+	NoForm bool // the section has no fields
 }
 
 type page struct {
-	Title       string
-	Device      DeviceInfo
-	Session     *auth.Session
-	CSRF        string
-	Sections    []sectionLink
-	Error       string
-	Notice      string
-	OIDC        bool
-	MinPassword int
+	Title, Intro, Path string
+	Nav                []navGroup
+	Device             DeviceInfo
+	Session            *auth.Session
+	CSRF               string
+	Error, Notice      string
+	MinPassword        int
 
-	// overview
-	Status      sources.Status
-	Sources     []sources.Source
-	CanIdentify bool
-
-	// section
-	Section    sectionLink
-	Fields     []fieldView
-	RawJSON    string
-	StatusJSON string
-	// ActionLabel/ActionURL come from a status with a StatusAction method,
-	// e.g. the Tailscale login link.
-	ActionLabel, ActionURL string
+	Extra   string
+	Blocks  []*block
+	Over    *overviewJSON
+	Sources []sources.Source
+	// Feature switches.
+	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
+	PasswordErrors                                            map[string]string
+	LoadErrors                                                []InfoRow
 }
 
-type fieldView struct {
-	config.Field
-	Value   string
-	Checked bool
+// Display groups, in sidebar order.
+var displayGroups = []struct{ Group, Slug, Title, Intro string }{
+	{display.GroupAirPlay, "airplay", "AirPlay", "Let people mirror an iPhone, iPad or Mac to this screen, like an Apple TV."},
+	{display.GroupWeb, "web", "Web page", "A web page to show full screen when the Web source is selected."},
+	{display.GroupSlides, "slides", "Slides", "Pictures shown one after another when the Slides source is selected."},
+	{display.GroupNDI, "ndi", "NDI", "Show video from NDI cameras and computers on the network."},
+	{display.GroupIdle, "idle", "Idle screen", "What the screen shows when nothing else is selected: a clock, a message and, if you like, this device's name and address."},
+	{display.GroupOutput, "output", "Screen output", "How the picture is sent to the TV or projector."},
+}
+
+// core sections have their own place in the sidebar; every other section
+// is a service (add-on).
+var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true}
+
+func (s *Server) specs() []pageSpec {
+	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Sources", Extra: "sources",
+		Intro: "Choose what the screen shows. Companion and the orchestrator can switch it too."}}
+	groups := map[string]bool{}
+	ungrouped := false
+	if sec, ok := s.o.Store.Section("display"); ok {
+		if sch, ok := sec.(config.Schema); ok {
+			for _, f := range sch.Fields() {
+				if f.Group == "" {
+					ungrouped = true
+				}
+				groups[f.Group] = true
+			}
+		}
+	}
+	_, hasNDI := s.o.Store.Section("ndi")
+	for _, g := range displayGroups {
+		p := pageSpec{Path: "/display/" + g.Slug, Nav: "Display", Title: g.Title, Intro: g.Intro, Extra: g.Slug}
+		if g.Group == display.GroupNDI && hasNDI {
+			p.Blocks = append(p.Blocks, blockSpec{Section: "ndi", Title: "NDI support",
+				Intro: "NDI needs NDI's own software. roomnode downloads it from NDI once you accept their license."})
+		}
+		if groups[g.Group] {
+			p.Blocks = append(p.Blocks, blockSpec{Section: "display", Group: g.Group})
+		}
+		if len(p.Blocks) > 0 {
+			out = append(out, p)
+		}
+	}
+	if ungrouped {
+		out = append(out, pageSpec{Path: "/settings/display", Nav: "Display", Title: "Display settings",
+			Blocks: []blockSpec{{Section: "display"}}})
+	}
+	for _, sec := range s.o.Store.Sections() {
+		if !core[sec.Name()] {
+			out = append(out, pageSpec{Path: "/settings/" + sec.Name(), Nav: "Services", Title: sec.Title(),
+				Blocks: []blockSpec{{Section: sec.Name()}}})
+		}
+	}
+	out = append(out, pageSpec{Path: "/system", Nav: "System", Title: "Device", Extra: "device",
+		Intro: "This device's name, network and software."})
+	if _, ok := s.o.Store.Section("fleet"); ok {
+		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
+			Intro:  "The orchestrator lets you see and manage all your roomnode devices in one place.",
+			Blocks: []blockSpec{{Section: "fleet"}}})
+	}
+	out = append(out,
+		pageSpec{Path: "/system/password", Nav: "System", Title: "Password", Extra: "password",
+			Intro:  "The admin password protects this dashboard.",
+			Blocks: []blockSpec{{Section: "auth", Title: "Logins"}}},
+		pageSpec{Path: "/system/restart", Nav: "System", Title: "Restart", Extra: "restart",
+			Intro: "Fix a stuck screen, or restart the whole device."},
+	)
+	return out
+}
+
+// spec finds the page for path. Any registered section has a page at
+// /settings/{name}, even when it also appears elsewhere.
+func (s *Server) spec(path string) (pageSpec, bool) {
+	for _, p := range s.specs() {
+		if p.Path == path {
+			return p, true
+		}
+	}
+	if name, ok := strings.CutPrefix(path, "/settings/"); ok {
+		if sec, ok := s.o.Store.Section(name); ok {
+			return pageSpec{Path: path, Title: sec.Title(), Blocks: []blockSpec{{Section: name}}}, true
+		}
+	}
+	return pageSpec{}, false
+}
+
+func (s *Server) nav(active string) []navGroup {
+	groups := []navGroup{{Items: []navItem{{Href: "/", Label: "Overview", Active: active == "/"}}}}
+	idx := map[string]int{}
+	for _, p := range s.specs() {
+		i, ok := idx[p.Nav]
+		if !ok {
+			groups = append(groups, navGroup{Title: p.Nav})
+			i = len(groups) - 1
+			idx[p.Nav] = i
+		}
+		groups[i].Items = append(groups[i].Items, navItem{Href: p.Path, Label: p.Title, Active: p.Path == active})
+	}
+	return groups
 }
 
 func (s *Server) device() DeviceInfo {
@@ -202,32 +352,30 @@ func (s *Server) device() DeviceInfo {
 }
 
 func (s *Server) newPage(r *http.Request, title string) *page {
-	p := &page{Title: title, Device: s.device(), MinPassword: auth.MinPasswordLen}
+	p := &page{Title: title, Path: r.URL.Path, Device: s.device(), MinPassword: auth.MinPasswordLen,
+		HasScreen: s.o.Screen != nil, CanIdentify: s.o.Identify != nil, CanRestart: s.o.RestartDisplay != nil,
+		CanReboot: s.o.Reboot != nil, CanRefresh: s.o.RefreshSources != nil}
 	if sess, ok := auth.FromContext(r); ok {
 		p.Session, p.CSRF = sess, sess.CSRF
-		loadErrs := s.o.Store.LoadErrors()
-		for _, sec := range s.o.Store.Sections() {
-			l := sectionLink{Name: sec.Name(), Title: sec.Title()}
-			if e := loadErrs[sec.Name()]; e != nil {
-				l.LoadError = e.Error()
-			}
-			p.Sections = append(p.Sections, l)
-		}
+		p.Nav = s.nav(r.URL.Path)
 	}
 	return p
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p *page) {
+	var buf bytes.Buffer
+	if err := s.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
+		s.log.Error("render", "page", name, "err", err)
+		http.Error(w, "page error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := s.pages[name].ExecuteTemplate(w, "layout", p); err != nil {
-		s.log.Error("render", "page", name, "err", err)
-	}
+	w.Write(buf.Bytes())
 }
 
 func (s *Server) errorPage(w http.ResponseWriter, r *http.Request, status int, msg string) {
-	p := s.newPage(r, msg)
-	s.render(w, status, "error", p)
+	s.render(w, status, "error", s.newPage(r, msg))
 }
 
 // ---- login / setup ----
@@ -241,10 +389,7 @@ func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	p := s.newPage(r, "Log in")
-	p.OIDC = s.o.Auth.OIDCEnabled()
-	p.Error = r.URL.Query().Get("error")
-	s.render(w, http.StatusOK, "login", p)
+	s.render(w, http.StatusOK, "login", s.newPage(r, "Log in"))
 }
 
 func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
@@ -262,8 +407,7 @@ func (s *Server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.newPage(r, "Log in")
-	p.OIDC = s.o.Auth.OIDCEnabled()
-	p.Error = err.Error()
+	p.Error = sentence(err.Error())
 	status := http.StatusUnauthorized
 	if errors.Is(err, auth.ErrRateLimited) {
 		status = http.StatusTooManyRequests
@@ -280,8 +424,7 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // setupSubmit sets the first admin password. It only works while no
-// password exists; afterwards the password is changed from the auth
-// settings page (behind login).
+// password exists; afterwards it is changed on the Password page.
 func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	if !auth.SameOrigin(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
@@ -299,13 +442,13 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		p.Error = msg
 		s.render(w, http.StatusBadRequest, "setup", p)
 	}
-	if pw != confirm {
-		fail("passwords do not match")
+	if msg := checkNewPassword(pw, confirm); msg != "" {
+		fail(msg)
 		return
 	}
 	raw, _ := json.Marshal(map[string]string{"password": pw})
 	if err := s.o.Store.Set(s.o.Auth.Name(), raw); err != nil {
-		fail(err.Error())
+		fail(sentence(err.Error()))
 		return
 	}
 	s.log.Info("dashboard admin password set (first-run setup)", "ip", auth.ClientIP(r))
@@ -316,195 +459,252 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+func checkNewPassword(pw, confirm string) string {
+	switch {
+	case pw == "":
+		return "Please choose a password."
+	case len(pw) < auth.MinPasswordLen:
+		return fmt.Sprintf("The password is too short: use at least %d characters.", auth.MinPasswordLen)
+	case pw != confirm:
+		return "The two passwords do not match. Please type the same password twice."
+	}
+	return ""
+}
+
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.o.Auth.Logout(w, r)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
-	if err := s.o.Auth.OIDCStart(w, r, r.URL.Query().Get("next")); err != nil {
-		s.log.Warn("oidc start failed", "err", err)
-		s.errorPage(w, r, http.StatusBadGateway, "Single sign-on unavailable: "+err.Error())
-	}
-}
+// ---- settings pages ----
 
-func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
-	next, err := s.o.Auth.OIDCCallback(w, r)
-	if err != nil {
-		s.log.Warn("oidc login failed", "err", err, "ip", auth.ClientIP(r))
-		status := http.StatusUnauthorized
-		if errors.Is(err, auth.ErrOIDCDenied) {
-			status = http.StatusForbidden
+func (s *Server) oldSectionPage(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	for _, p := range s.specs() {
+		for _, b := range p.Blocks {
+			if b.Section == name {
+				http.Redirect(w, r, p.Path, http.StatusSeeOther)
+				return
+			}
 		}
-		s.errorPage(w, r, status, "Sign-in failed: "+err.Error())
-		return
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/"+url.PathEscape(name), http.StatusSeeOther)
 }
 
-// ---- dashboard pages ----
-
-func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	p := s.newPage(r, "Overview")
-	p.Status = s.o.Sources.Status()
-	p.Sources = s.o.Sources.List()
-	p.CanIdentify = s.o.Identify != nil
-	switch r.URL.Query().Get("msg") {
-	case "identify":
-		p.Notice = "Identifying…"
-	}
-	p.Error = r.URL.Query().Get("error")
-	s.render(w, http.StatusOK, "overview", p)
-}
-
-func (s *Server) sectionPage(w http.ResponseWriter, r *http.Request) {
-	sec, ok := s.o.Store.Section(r.PathValue("name"))
+func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
+	sp, ok := s.spec(r.URL.Path)
 	if !ok {
-		s.errorPage(w, r, http.StatusNotFound, "No such settings page")
+		s.errorPage(w, r, http.StatusNotFound, "This page doesn't exist")
 		return
 	}
-	p := s.sectionView(r, sec, nil)
-	if r.URL.Query().Get("saved") == "1" {
+	p := s.buildPage(r, sp, nil)
+	if saved := r.URL.Query().Get("saved"); saved != "" {
 		p.Notice = "Saved."
+		for _, b := range p.Blocks {
+			b.Saved = b.Section == saved
+		}
 	}
-	s.render(w, http.StatusOK, "section", p)
+	switch r.URL.Query().Get("msg") {
+	case "password":
+		p.Notice = "Password changed."
+	case "restart":
+		p.Notice = "The screen is restarting."
+	case "reboot":
+		p.Notice = "The device is restarting. This page will work again in about a minute."
+	case "refresh":
+		p.Notice = "Looking for NDI sources…"
+	}
+	if e := r.URL.Query().Get("error"); e != "" {
+		p.Error = e
+	}
+	s.render(w, http.StatusOK, "page", p)
 }
 
-// sectionView builds the form; if override is non-nil its values (the
-// rejected submission) are shown instead of the current settings.
-func (s *Server) sectionView(r *http.Request, sec config.Section, override map[string]any) *page {
-	p := s.newPage(r, sec.Title())
-	p.Section = sectionLink{Name: sec.Name(), Title: sec.Title()}
-	cur := override
-	if cur == nil {
-		cur = toMap(sec.Get())
-	}
-	if sch, ok := sec.(config.Schema); ok {
-		for _, f := range sch.Fields() {
-			fv := fieldView{Field: f}
-			if v, ok := cur[f.Key]; ok && v != nil && f.Type != "password" {
-				switch x := v.(type) {
-				case bool:
-					fv.Checked = x
-				case string:
-					fv.Value = x
-				case json.Number:
-					fv.Value = x.String()
-				default:
-					b, _ := json.Marshal(x)
-					fv.Value = string(b)
-				}
-			}
-			p.Fields = append(p.Fields, fv)
+// formState carries a rejected submission back into its block.
+type formState struct {
+	section, group string
+	values         map[string]any
+	errs           ui.FieldErrors
+	msg            string
+}
+
+func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
+	p := s.newPage(r, sp.Title)
+	p.Intro, p.Extra = sp.Intro, sp.Extra
+	le := s.o.Store.LoadErrors()
+	for _, bs := range sp.Blocks {
+		sec, ok := s.o.Store.Section(bs.Section)
+		if !ok {
+			continue
 		}
-	} else {
-		b, _ := json.MarshalIndent(sec.Get(), "", "  ")
-		p.RawJSON = string(b)
-	}
-	if st := sec.Status(); st != nil {
-		b, _ := json.MarshalIndent(st, "", "  ")
-		p.StatusJSON = string(b)
-		if a, ok := st.(interface{ StatusAction() (string, string) }); ok {
-			if label, u := a.StatusAction(); strings.HasPrefix(u, "https://") {
-				p.ActionLabel, p.ActionURL = label, u
-			}
+		b := &block{blockSpec: bs}
+		vals := toMap(sec.Get())
+		var errs ui.FieldErrors
+		if fs != nil && fs.section == bs.Section && fs.group == bs.Group {
+			vals, errs, b.Error = fs.values, fs.errs, fs.msg
 		}
+		fields := groupFields(sec, bs.Group)
+		b.Fields = ui.Views("", fields, vals, errs)
+		b.NoForm = len(fields) == 0
+		if bs.Group == "" {
+			b.Status = friendlyStatus(sec.Status())
+		}
+		if e := le[bs.Section]; e != nil && b.Error == "" {
+			b.Error = "The saved settings for this page could not be used, so defaults are in effect: " + sentence(e.Error())
+		}
+		p.Blocks = append(p.Blocks, b)
+	}
+	switch sp.Extra {
+	case "sources", "ndi":
+		p.Sources = s.o.Sources.List()
+		sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
+		p.Over = s.overviewData(r.Context(), false)
+	case "airplay", "device":
+		p.Over = s.overviewData(r.Context(), sp.Extra == "device")
 	}
 	return p
 }
 
-func (s *Server) sectionSubmit(w http.ResponseWriter, r *http.Request) {
-	sec, ok := s.o.Store.Section(r.PathValue("name"))
+func groupFields(sec config.Section, group string) []config.Field {
+	sch, ok := sec.(config.Schema)
 	if !ok {
-		s.errorPage(w, r, http.StatusNotFound, "No such settings page")
+		return nil
+	}
+	var out []config.Field
+	for _, f := range sch.Fields() {
+		if group == "" || f.Group == group {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (s *Server) specSubmit(w http.ResponseWriter, r *http.Request) {
+	sp, ok := s.spec(r.URL.Path)
+	if !ok {
+		s.errorPage(w, r, http.StatusNotFound, "This page doesn't exist")
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		s.errorPage(w, r, http.StatusBadRequest, "Bad form")
+		s.errorPage(w, r, http.StatusBadRequest, "The form could not be read")
 		return
 	}
-	var raw json.RawMessage
-	var submitted map[string]any
-	if sch, ok := sec.(config.Schema); ok {
-		vals, err := formToValues(toMap(sec.Get()), sch.Fields(), r)
-		submitted = vals
-		if err == nil {
-			raw, err = json.Marshal(vals)
-		}
-		if err != nil {
-			p := s.sectionView(r, sec, vals)
-			p.Error = err.Error()
-			s.render(w, http.StatusBadRequest, "section", p)
+	switch sp.Extra {
+	case "password":
+		if r.PostForm.Get("form") == "password" {
+			s.passwordSubmit(w, r, sp)
 			return
 		}
-	} else {
-		raw = json.RawMessage(r.PostFormValue("json"))
-	}
-	if err := s.o.Store.Set(sec.Name(), raw); err != nil {
-		p := s.sectionView(r, sec, submitted)
-		if submitted == nil {
-			p.RawJSON = string(raw)
-		}
-		p.Error = err.Error()
-		s.render(w, http.StatusBadRequest, "section", p)
+	case "restart":
+		s.restartSubmit(w, r)
 		return
 	}
-	http.Redirect(w, r, "/sections/"+sec.Name()+"?saved=1", http.StatusSeeOther)
+	name, group := r.PostForm.Get("section"), r.PostForm.Get("group")
+	var bs *blockSpec
+	for i := range sp.Blocks {
+		if sp.Blocks[i].Section == name && sp.Blocks[i].Group == group {
+			bs = &sp.Blocks[i]
+		}
+	}
+	sec, ok := s.o.Store.Section(name)
+	if bs == nil || !ok {
+		s.errorPage(w, r, http.StatusBadRequest, "These settings don't belong on this page")
+		return
+	}
+	fields := groupFields(sec, group)
+	next, errs := ui.Parse("", fields, toMap(sec.Get()), r.PostForm)
+	if errs != nil {
+		p := s.buildPage(r, sp, &formState{name, group, next, errs, "Some settings need fixing. See the notes below."})
+		s.render(w, http.StatusBadRequest, "page", p)
+		return
+	}
+	raw, _ := json.Marshal(next)
+	if err := s.o.Store.Set(name, raw); err != nil {
+		p := s.buildPage(r, sp, &formState{name, group, next, nil, "Not saved: " + sentence(strings.TrimPrefix(err.Error(), name+": "))})
+		s.render(w, http.StatusBadRequest, "page", p)
+		return
+	}
+	s.log.Info("settings changed on dashboard", "section", name, "group", group, "ip", auth.ClientIP(r))
+	http.Redirect(w, r, sp.Path+"?saved="+url.QueryEscape(name), http.StatusSeeOther)
 }
 
-// formToValues overlays the form onto the current settings so keys the
-// form doesn't cover survive. Empty password fields are omitted (meaning
-// "unchanged"); unchecked checkboxes are false.
-func formToValues(cur map[string]any, fields []config.Field, r *http.Request) (map[string]any, error) {
-	if cur == nil {
-		cur = map[string]any{}
+func (s *Server) passwordSubmit(w http.ResponseWriter, r *http.Request, sp pageSpec) {
+	cur, pw, confirm := r.PostForm.Get("current"), r.PostForm.Get("password"), r.PostForm.Get("confirm")
+	errs := map[string]string{}
+	limited := false
+	if cur == "" {
+		errs["current"] = "Please type your current password."
+	} else if err := s.o.Auth.CheckCurrent(r, cur); err != nil {
+		errs["current"] = sentence(err.Error())
+		limited = errors.Is(err, auth.ErrRateLimited)
 	}
-	var errs []error
-	for _, f := range fields {
-		v := r.PostForm.Get(f.Key)
-		switch f.Type {
-		case "bool":
-			cur[f.Key] = v == "on" || v == "true"
-		case "int":
-			if v == "" {
-				delete(cur, f.Key)
-				continue
-			}
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: must be a whole number", f.Label))
-				cur[f.Key] = v
-				continue
-			}
-			cur[f.Key] = n
-		case "password":
-			if v == "" {
-				delete(cur, f.Key)
-			} else {
-				cur[f.Key] = v
-			}
-		case "select":
-			if v != "" && len(f.Options) > 0 && !contains(f.Options, v) {
-				errs = append(errs, fmt.Errorf("%s: invalid choice", f.Label))
-			}
-			cur[f.Key] = v
-		default: // string, text
-			cur[f.Key] = v
-		}
-		if f.Required && f.Type != "bool" && f.Type != "password" && v == "" {
-			errs = append(errs, fmt.Errorf("%s is required", f.Label))
+	if msg := checkNewPassword(pw, confirm); msg != "" {
+		if pw != "" && len(pw) >= auth.MinPasswordLen {
+			errs["confirm"] = msg
+		} else {
+			errs["password"] = msg
 		}
 	}
-	return cur, errors.Join(errs...)
+	if len(errs) == 0 {
+		raw, _ := json.Marshal(map[string]string{"password": pw})
+		if err := s.o.Store.Set(s.o.Auth.Name(), raw); err != nil {
+			errs["password"] = sentence(err.Error())
+		}
+	}
+	if len(errs) > 0 {
+		p := s.buildPage(r, sp, nil)
+		p.PasswordErrors = errs
+		p.Error = "The password was not changed."
+		status := http.StatusBadRequest
+		if limited {
+			status = http.StatusTooManyRequests
+		}
+		s.render(w, status, "page", p)
+		return
+	}
+	// Changing the password ends every session; start a new one here.
+	s.log.Info("dashboard admin password changed", "ip", auth.ClientIP(r))
+	if _, err := s.o.Auth.StartSession(w, r, auth.AdminUser); err != nil {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, sp.Path+"?msg=password", http.StatusSeeOther)
 }
 
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if x == y {
-			return true
-		}
+func (s *Server) restartSubmit(w http.ResponseWriter, r *http.Request) {
+	var (
+		fn  func() error
+		msg string
+	)
+	switch r.PostForm.Get("what") {
+	case "display":
+		fn, msg = s.o.RestartDisplay, "restart"
+	case "reboot":
+		fn, msg = s.o.Reboot, "reboot"
 	}
-	return false
+	if fn == nil {
+		s.errorPage(w, r, http.StatusBadRequest, "That isn't available on this device")
+		return
+	}
+	s.log.Warn("restart requested on dashboard", "what", r.PostForm.Get("what"), "ip", auth.ClientIP(r))
+	if err := fn(); err != nil {
+		http.Redirect(w, r, "/system/restart?error="+url.QueryEscape("It didn't work: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/system/restart?msg="+msg, http.StatusSeeOther)
+}
+
+// sentence capitalizes an error message and ends it with a full stop.
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "?") && !strings.HasSuffix(s, "!") {
+		s += "."
+	}
+	return s
 }
 
 func toMap(v any) map[string]any {
@@ -521,12 +721,162 @@ func toMap(v any) map[string]any {
 	return m
 }
 
-func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
-	if err := s.o.Sources.Select(r.PostFormValue("name")); err != nil {
-		http.Redirect(w, r, "/?error="+url.QueryEscape("Could not switch: "+err.Error()), http.StatusSeeOther)
+// ---- overview ----
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	p := s.newPage(r, "Overview")
+	p.Over = s.overviewData(r.Context(), true)
+	p.Sources = s.o.Sources.List()
+	sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
+	switch r.URL.Query().Get("msg") {
+	case "identify":
+		p.Notice = "Look at the screen: it is showing this device's name."
+	}
+	p.Error = r.URL.Query().Get("error")
+	for name, e := range s.o.Store.LoadErrors() {
+		p.LoadErrors = append(p.LoadErrors, InfoRow{name, sentence(e.Error())})
+	}
+	s.render(w, http.StatusOK, "overview", p)
+}
+
+type serviceJSON struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	Href  string `json:"href"`
+	Dot   string `json:"dot"`
+	Text  string `json:"text"`
+}
+
+type overviewJSON struct {
+	Hostname   string               `json:"hostname"`
+	Version    string               `json:"version,omitempty"`
+	Uptime     string               `json:"uptime,omitempty"`
+	Load       string               `json:"load,omitempty"`
+	Memory     string               `json:"memory,omitempty"`
+	Selected   string               `json:"selected"`
+	Showing    string               `json:"showing"`
+	Reason     string               `json:"reason"`
+	Connected  bool                 `json:"connected"`
+	SignalText string               `json:"signal"`
+	Resolution string               `json:"resolution,omitempty"`
+	FrameRate  string               `json:"frame_rate,omitempty"`
+	AirPlay    *display.AirPlayInfo `json:"airplay,omitempty"`
+	IPs        []string             `json:"ips"`
+	Interfaces []Interface          `json:"interfaces,omitempty"`
+	Tailscale  *statusView          `json:"tailscale,omitempty"`
+	Fleet      *statusView          `json:"fleet,omitempty"`
+	NDI        *statusView          `json:"ndi,omitempty"`
+	Services   []serviceJSON        `json:"services,omitempty"`
+}
+
+// overviewData gathers the live state. services also asks every add-on
+// for its status (systemctl calls), run in parallel.
+func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON {
+	d := s.device()
+	st := s.o.Sources.Status()
+	o := &overviewJSON{Hostname: d.Hostname, Version: d.Version, Uptime: d.System.UptimeText, Load: d.System.Load,
+		Memory: d.System.Memory, Selected: st.Current, Showing: st.Current, Connected: st.Connected,
+		Resolution: st.Resolution, FrameRate: st.FrameRate, Interfaces: d.System.Interfaces, IPs: []string{}}
+	for _, it := range d.System.Interfaces {
+		o.IPs = append(o.IPs, it.IPs...)
+	}
+	if sec, ok := s.o.Store.Section("display"); ok {
+		m := toMap(sec.Status())
+		if v := str(m["showing"]); v != "" {
+			o.Showing = v
+		}
+		// "selected" is the normal case; only say why when something
+		// else (AirPlay, a lost signal, a code) decided the screen.
+		if r := str(m["reason"]); r != "selected" {
+			o.Reason = sentence(r)
+		}
+	}
+	o.SignalText = "No signal"
+	if o.Connected {
+		o.SignalText = "Connected"
+	}
+	if s.o.AirPlay != nil {
+		a := s.o.AirPlay()
+		o.AirPlay = &a
+	}
+	if sec, ok := s.o.Store.Section("fleet"); ok {
+		o.Fleet = friendlyStatus(sec.Status())
+	}
+	if sec, ok := s.o.Store.Section("ndi"); ok {
+		o.NDI = friendlyStatus(sec.Status())
+	}
+	if !services {
+		return o
+	}
+	var (
+		mu sync.Mutex
+		wg sync.WaitGroup
+	)
+	for _, sec := range s.o.Store.Sections() {
+		if core[sec.Name()] {
+			continue
+		}
+		i := len(o.Services)
+		o.Services = append(o.Services, serviceJSON{Name: sec.Name(), Title: sec.Title(), Href: "/settings/" + sec.Name()})
+		wg.Add(1)
+		go func(sec config.Section) {
+			defer wg.Done()
+			v := friendlyStatus(sec.Status())
+			mu.Lock()
+			defer mu.Unlock()
+			if v != nil {
+				o.Services[i].Dot, o.Services[i].Text = v.Dot, v.Text
+				if sec.Name() == "tailscale" {
+					o.Tailscale = v
+				}
+			}
+		}(sec)
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	cp := *o
+	cp.Services = append([]serviceJSON(nil), o.Services...)
+	return &cp
+}
+
+func (s *Server) apiOverview(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.overviewData(r.Context(), r.URL.Query().Get("services") != "0"))
+}
+
+func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
+	if s.o.Screen == nil {
+		http.Error(w, "no screen preview on this device", http.StatusNotFound)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	b, err := s.o.Screen(ctx)
+	if err != nil {
+		s.log.Debug("screen capture failed", "err", err)
+		http.Error(w, "screen preview unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Write(b)
+}
+
+func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
+	back := "/"
+	if r.PostFormValue("back") == "sources" {
+		back = "/display/sources"
+	}
+	if err := s.o.Sources.Select(r.PostFormValue("name")); err != nil {
+		http.Redirect(w, r, back+"?error="+url.QueryEscape("Could not switch: "+err.Error()), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
 }
 
 func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +889,19 @@ func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/?msg=identify", http.StatusSeeOther)
+}
+
+func (s *Server) refreshSubmit(w http.ResponseWriter, r *http.Request) {
+	back := "/display/sources"
+	if r.PostFormValue("back") == "ndi" {
+		back = "/display/ndi"
+	}
+	if s.o.RefreshSources == nil {
+		http.Redirect(w, r, back, http.StatusSeeOther)
+		return
+	}
+	s.o.RefreshSources()
+	http.Redirect(w, r, back+"?msg=refresh", http.StatusSeeOther)
 }
 
 // ---- JSON API ----

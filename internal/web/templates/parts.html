@@ -1,0 +1,40 @@
+{{define "status"}}{{if .}}
+<div class="rn-status">
+  <p class="rn-row"><span class="rn-pill {{.Dot}}"><span class="rn-dot {{.Dot}}"></span>{{.Text}}</span>
+  {{if .ActionURL}}<a class="rn-btn small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{.ActionLabel}}</a>{{end}}</p>
+  {{if .Error}}<div class="rn-msg bad">{{.Error}}</div>{{end}}
+  {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+  {{if .Raw}}<details class="rn-more"><summary>Technical details</summary><pre>{{.Raw}}</pre></details>{{end}}
+</div>
+{{end}}{{end}}
+
+{{define "airplay-state"}}{{if not .Enabled}}Off{{else if .Code}}Waiting for code{{else if .Connected}}{{if .Client}}{{.Client}}{{else}}Connected{{end}}{{else if .Running}}Ready{{else}}Starting…{{end}}{{end}}
+
+{{define "airplay-card"}}
+<dl class="rn-kv">
+  <dt>Status</dt><dd data-k="airplay.state">{{template "airplay-state" .}}</dd>
+  {{if .Enabled}}
+  <dt>Name on phones</dt><dd>{{.Name}}</dd>
+  <dt>Takes over the screen</dt><dd>{{if .Override}}Yes{{else}}No, only when selected{{end}}</dd>
+  <dt>Code required</dt><dd>{{if .RequireCode}}Yes{{else}}No{{end}}</dd>
+  {{end}}
+</dl>
+<div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>
+  <span class="rn-muted">Code to type on <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
+  <span class="rn-big" data-k="airplay.code">{{.Code}}</span>
+</div>
+{{end}}
+
+{{define "tiles"}}
+<form method="post" action="/select" class="rn-tiles" style="margin-top:1rem">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  {{if eq .Extra "sources"}}<input type="hidden" name="back" value="sources">{{end}}
+  {{range .Sources}}
+  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $.Over.Selected}} active{{end}}" data-source="{{.Name}}">
+    {{.Name}}<small>{{template "kind" .Kind}}</small>
+  </button>
+  {{end}}
+</form>
+{{end}}
+
+{{define "kind"}}{{if eq (print .) "ndi"}}NDI video{{else if eq (print .) "airplay"}}Phones and Macs{{else if eq (print .) "web"}}Web page{{else if eq (print .) "slides"}}Pictures{{else if eq (print .) "idle"}}Clock and message{{else}}{{.}}{{end}}{{end}}

@@ -44,7 +44,12 @@ func get(t *testing.T, h http.Handler, path string) map[string]any {
 func TestAboutLooksLikePlay(t *testing.T) {
 	s, _, _ := setup(t)
 	about := get(t, s.API(), "/about")
-	if about["HostName"] != "roomnode-test" || about["Format"] != "PLAY" {
+	if about["HostName"] != "roomnode-test" || about["Format"] != "PLAY" || about["Status"] != "Active" || about["NetworkConfigMethod"] != "DHCP" {
+		t.Fatalf("unexpected /about: %v", about)
+	}
+	s.dev.Network = func() (string, string) { return "10.0.42.146", "d4:20:00:a0:44:b1" }
+	about = get(t, s.API(), "/about")
+	if about["IPAddress"] != "10.0.42.146" || about["MacAddress"] != "d4:20:00:a0:44:b1" {
 		t.Fatalf("unexpected /about: %v", about)
 	}
 }
@@ -68,7 +73,9 @@ func TestConnectToSwitchesSource(t *testing.T) {
 		strings.NewReader(`{"sourceName":"CAM1 (Studio)"}`)))
 	var res map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &res)
-	if res["success"] != true {
+	// Companion's module sets decode_source from sourceName (a reply with
+	// "success" is ignored), so the reply names the new source.
+	if res["sourceName"] != "CAM1 (Studio)" || res["success"] != nil {
 		t.Fatalf("POST /connectTo: %v", res)
 	}
 	if len(sw.shown) != 1 || sw.shown[0] != "CAM1 (Studio)" {

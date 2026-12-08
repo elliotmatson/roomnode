@@ -358,6 +358,31 @@ func TestTailscaleUp(t *testing.T) {
 	}
 }
 
+func TestTailscaleAdoptsRunningDaemon(t *testing.T) {
+	r := newRig()
+	r.svc.States[TailscaleUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	r.run.Out["tailscale status --json --peers=false"] = `{"BackendState":"Running","Self":{"DNSName":"nuc.ts.net."}}`
+	a := NewTailscale(r.env)
+	AdoptAll(context.Background(), []config.Section{a})
+	if !a.Settings().Enabled {
+		t.Fatal("a running tailscaled was not adopted as enabled")
+	}
+	// The store saved the adopted defaults; loading them at the next start
+	// must neither turn Tailscale off nor reset it with `tailscale up`.
+	b, _ := json.Marshal(a.Settings())
+	set(t, a, string(b))
+	for _, c := range r.run.Calls {
+		if strings.HasPrefix(c, "tailscale up") || c == "tailscale down" {
+			t.Errorf("unexpected %q", c)
+		}
+	}
+	for _, c := range r.svc.Calls {
+		if strings.HasPrefix(c, "disable") || strings.HasPrefix(c, "stop") || strings.HasPrefix(c, "restart") {
+			t.Errorf("unexpected service call %q", c)
+		}
+	}
+}
+
 func TestTailscaleLoginLink(t *testing.T) {
 	r := newRig()
 	up := "tailscale up --reset --timeout=5s --accept-routes=false --hostname=room1"

@@ -3,29 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.Title}} · {{.Device.Hostname}} · roomnode</title>
-<link rel="stylesheet" href="/static/style.css">
+<title>{{.Title}} · {{.Device.Hostname}}</title>
+<link rel="stylesheet" href="/ui-static/roomnode.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/ui-static/form.js" defer></script>
+<script src="/static/app.js" defer></script>
 </head>
-<body>
-<header>
-  <a class="brand" href="/">roomnode</a>
-  <span class="host">{{.Device.Hostname}}</span>
-  {{if .Session}}
-  <nav>
-    <a href="/">Overview</a>
-    {{range .Sections}}<a href="/sections/{{.Name}}">{{.Title}}</a>{{end}}
-  </nav>
-  <form method="post" action="/logout" class="logout">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <span class="user">{{.Session.User}}</span>
-    <button type="submit">Log out</button>
-  </form>
+{{if .Session}}
+<body class="rn">
+<aside class="rn-side">
+  <a class="rn-brand" href="/"><b>{{.Device.Hostname}}</b><span>roomnode{{if .Device.Version}} {{.Device.Version}}{{end}}</span></a>
+  <nav class="rn-nav">
+  {{range .Nav}}
+    {{if .Title}}<h6>{{.Title}}</h6>{{end}}
+    {{range .Items}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}>{{.Label}}</a>{{end}}
   {{end}}
-</header>
-<main>
-{{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
-{{if .Notice}}<p class="msg ok" role="status">{{.Notice}}</p>{{end}}
-{{template "content" .}}
+  </nav>
+  <form class="rn-side-foot" method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <button type="submit" class="secondary small">Log out</button>
+  </form>
+</aside>
+<main class="rn-main">
+  <div class="rn-head"><h1>{{.Title}}</h1>{{if .Intro}}<p>{{.Intro}}</p>{{end}}</div>
+  {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div class="rn-msg ok" role="status">{{.Notice}}</div>{{end}}
+  {{template "content" .}}
 </main>
 </body>
+{{else}}
+<body class="rn rn-bare">
+<main class="rn-main">
+  <div class="rn-card narrow">
+    <p class="rn-muted rn-center">{{.Device.Hostname}} · roomnode</p>
+    {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
+    {{template "content" .}}
+  </div>
+</main>
+</body>
+{{end}}
 </html>{{end}}

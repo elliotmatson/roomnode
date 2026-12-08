@@ -113,8 +113,8 @@ func TestSupervisorStartFailureRetries(t *testing.T) {
 
 func TestUxPlayArgsAndLogParsing(t *testing.T) {
 	l := newLauncher()
-	u := NewUxPlay(UxPlayConfig{Name: "Room 101", Resolution: "1920x1080", FPS: 30, PIN: "1234"}, Common{Start: l.start})
-	want := []string{"-n", "Room 101", "-nh", "-vs", "waylandsink", "-nohold", "-s", "1920x1080", "-fps", "30", "-pin", "1234"}
+	u := NewUxPlay(UxPlayConfig{Name: "Room 101", Resolution: "1920x1080", FPS: 30, RandomPIN: true}, Common{Start: l.start})
+	want := []string{"-n", "Room 101", "-nh", "-vs", "waylandsink", "-nohold", "-s", "1920x1080", "-fps", "30", "-pin"}
 	if !reflect.DeepEqual(u.Args(), want) {
 		t.Fatalf("args %q", u.Args())
 	}
@@ -160,6 +160,37 @@ func TestUxPlayArgsAndLogParsing(t *testing.T) {
 	if u.Status().Running {
 		t.Fatal("running after stop")
 	}
+}
+
+func TestUxPlayPIN(t *testing.T) {
+	if got := ParsePIN(`*** CLIENT MUST NOW ENTER PIN = "0427" AS AIRPLAY PASSWORD`); got != "0427" {
+		t.Fatalf("ParsePIN = %q", got)
+	}
+	if got := ParsePIN("client sent PAIR-PIN-START request"); got != "" {
+		t.Fatalf("ParsePIN = %q", got)
+	}
+	old := PINTimeout
+	PINTimeout = 50 * time.Millisecond
+	defer func() { PINTimeout = old }()
+
+	l := newLauncher()
+	u := NewUxPlay(UxPlayConfig{RandomPIN: true}, Common{Start: l.start})
+	u.Start(context.Background(), "")
+	p := l.next(t)
+	eventually(t, func() bool { return u.Status().Running })
+	io.WriteString(p.out, "connection request from Anna's iPhone (iPhone15,2) with deviceID = 1A:2B\nclient sent PAIR-PIN-START request\n*** CLIENT MUST NOW ENTER PIN = \"5309\" AS AIRPLAY PASSWORD\n")
+	eventually(t, func() bool { st := u.Status(); return st.PIN == "5309" && st.Client == "Anna's iPhone" })
+	if u.Status().Connected {
+		t.Fatal("connected while the code is still being typed")
+	}
+	io.WriteString(p.out, "pair-pin-setup success\n")
+	eventually(t, func() bool { st := u.Status(); return st.PIN == "" && st.Connected })
+
+	// A code nobody types disappears after PINTimeout.
+	io.WriteString(p.out, "*** CLIENT MUST NOW ENTER PIN = \"1111\" AS AIRPLAY PASSWORD\n")
+	eventually(t, func() bool { return u.Status().PIN == "1111" })
+	eventually(t, func() bool { return u.Status().PIN == "" })
+	u.Stop()
 }
 
 func TestUxPlayParseTable(t *testing.T) {
