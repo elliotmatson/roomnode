@@ -71,29 +71,60 @@ becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
 
 ## Installing
 
-- **NUC:** write the image to a USB stick (8 GB or more), for example with
-  balenaEtcher or Raspberry Pi Imager ("Use custom"), or
-  `xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
+- **NUC:** two ways onto a USB stick, both ending at the same installer:
+  - the **installer ISO** (`roomnode-nuc-*.iso`): copy it onto a
+    [Ventoy](https://www.ventoy.net) stick as a file, or write it with
+    balenaEtcher, Raspberry Pi Imager ("Use custom") or `dd`. It runs
+    roomnode from memory (needs 4 GB of RAM or more), so nothing is read
+    from the stick after the first minute; see "Installer ISO" below.
+  - the **disk image** (`roomnode-nuc-*.img.xz`), written to a stick of 8 GB
+    or more with balenaEtcher, Raspberry Pi Imager or
+    `xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
+    The stick is a complete roomnode disk. Ventoy can't start it.
+
   In the NUC's firmware setup (F2) turn off Secure Boot (GRUB is not
   signed), then start from the stick (F10 boot menu). Plug in a keyboard.
 
   Before the kiosk starts, the **installer** (`cmd/roomnode-installer`,
   `roomnode-installer.service`) lists the NUC's internal disks. Type a
   disk's number, then `ERASE`, and it:
-  1. gives the disk the stick's partition layout (fresh partition UUIDs,
+  1. gives the disk the roomnode partition layout (fresh partition UUIDs,
      data partition filling the disk);
-  2. copies the boot partition and the running system slot, verifying both
-     by reading them back, resets the boot state to slot A and clears slot B;
+  2. copies the boot partition and the system (the stick's running slot, or
+     the ISO's image), verifying both by reading them back, resets the boot
+     state to slot A and clears slot B;
   3. creates an empty data partition (the device starts fresh: new
      machine-id, first-run setup);
-  4. adds a "roomnode" UEFI boot entry first in the boot order;
+  4. adds a "roomnode" UEFI boot entry first in the boot order, and sets it
+     as the next boot (BootNext), so the restart goes to the disk even if
+     the firmware prefers USB;
   5. waits for the stick to be pulled out, then restarts from the disk.
 
-  Pressing Enter without a number runs roomnode from the stick instead; so
-  does booting with `roomnode.noinstall` on the kernel command line. The
-  installer is only offered when the system started from a USB or removable
-  disk and an internal disk of 8 GB or more exists. A 4K-sector target disk
-  is refused for now.
+  Pressing Enter without a number runs roomnode from the stick instead (from
+  the ISO: from memory, and nothing is kept); so does booting with
+  `roomnode.noinstall` on the kernel command line. The installer is only
+  offered when the system started from a USB or removable disk or from the
+  ISO, and an internal disk of 8 GB or more exists. USB and removable disks
+  are never offered as targets, so a Ventoy stick is safe. A 4K-sector
+  target disk is refused for now.
+
+  If the installer was started with a serial console (`console=ttyS*`), the
+  installed system keeps it (grubenv `EXTRA_CMDLINE`, appended by
+  `grub.cfg`).
+
+  **Installer ISO** (`image/scripts/make-iso.sh`, built by `build.sh nuc`):
+  a hybrid ISO made by `grub-mkrescue` (UEFI only) holding the image's own
+  kernel and initramfs plus two extra initramfs pieces: the boot partition
+  and the partition layout (gzip'd), and the root squashfs (just the
+  squashfs, not the whole 3 GB slot) in 64 MB pieces. GRUB loads them all,
+  and `local-top/roomnode-live` in the initramfs moves them to
+  `/run/roomnode-live` and attaches the root as `/dev/loop0` (`root=` on the
+  ISO's command line). `roomnode.live` also makes `local-bottom/roomnode`
+  keep `/var` in memory and ignore any `roomnode-data` partition, such as
+  one left on the disk by an earlier install, and the command line masks
+  `efi.mount` and `systemd-repart.service` for the same reason. Ventoy works
+  because nothing after GRUB reads the ISO: Ventoy lets GRUB see the ISO as
+  a CD, but the running Linux system can't.
 - **Pi 4 / Pi 5:** flash the `.img.xz` with Raspberry Pi Imager ("Use custom")
   or `dd` to an SD card / NVMe. There is no installer: the card is the
   system. The EEPROM must be recent enough for GPT boot and `tryboot_a_b`
@@ -305,8 +336,8 @@ config can never cause a reboot loop.
   matrix nuc (ubuntu-24.04) / pi4, pi5 (ubuntu-24.04-arm native; set
   `qemu: true` + an x86 runner to cross-build via binfmt instead), mkosi via
   `systemd/mkosi@v25.3`, then the RAUC bundle. Artifacts per target:
-  `roomnode-<target>-<ver>.img.xz`, `.raucb`, `.sha256`. Tags publish them as
-  a GitHub release. **Needs the signing secrets above for tags.**
+  `roomnode-<target>-<ver>.img.xz`, `.raucb`, `.sha256`, and for the NUC
+  the installer `.iso`. Tags publish them as a GitHub release. **Needs the signing secrets above for tags.**
 
 ## Packages
 
@@ -406,11 +437,14 @@ Ordered by how likely they are to bite on first boot:
 9. Secure Boot is not supported (unsigned GRUB).
 10. **USB installer:** real NUC firmware and disks. The `image-boot`
     workflow (`image/scripts/qemu-install-test.sh`) runs the whole flow in
-    QEMU after each successful `image` run: OVMF boots the image as a USB
-    stick, the installer is driven through the QEMU monitor (disk 1, ERASE)
-    onto a blank NVMe disk, the stick is unplugged, the installer restarts
-    the VM, and the installed system must serve its dashboard without
-    offering the installer again. Screenshots of each screen and the serial
+    QEMU after each successful `image` run, three ways: the disk image on a
+    stick, the ISO written to a stick, and the ISO as a file on a Ventoy
+    stick (Ventoy's release, checksum pinned). OVMF boots the stick, the
+    installer is driven through the QEMU monitor (disk 1, ERASE) onto a
+    blank NVMe disk, the stick is unplugged, the installer restarts the VM,
+    and the installed system must serve its dashboard without offering the
+    installer again or failing to mount anything. The VM has 4 GB of RAM,
+    the ISO's stated minimum. Screenshots of each screen and the serial
     log are kept as artifacts. Until that workflow has passed once, treat
     the flow as unverified. On hardware, still unverified: `efibootmgr` on
     real NUC firmware, and USB sticks that report themselves as fixed disks.

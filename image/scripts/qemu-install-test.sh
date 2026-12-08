@@ -1,28 +1,44 @@
 #!/bin/bash
-# Boot a roomnode NUC image in QEMU as a USB stick, run the installer onto a
-# blank NVMe disk, pull the stick, and check the installed system comes up.
+# Boot a roomnode NUC image in QEMU from a USB stick, run the installer onto
+# a blank NVMe disk, pull the stick, and check the installed system comes up.
 #
-#   image/scripts/qemu-install-test.sh IMAGE OUTDIR
+#   image/scripts/qemu-install-test.sh IMAGE OUTDIR [MODE]
 #
-# IMAGE is roomnode-nuc-*.img.xz or a .raw. OUTDIR gets serial.log, the
-# screenshots (NN-stage.png) and qemu.log. Exit 0 on success.
+# IMAGE is roomnode-nuc-*.img.xz (or a .raw) or the installer .iso. MODE is
+#   img     the disk image written to the stick (IMAGE is .img.xz/.raw)
+#   iso     the ISO written to the stick, as Etcher or dd would (default
+#           for an .iso)
+#   ventoy  the ISO as a file on a Ventoy stick; VENTOY_DIR is an unpacked
+#           ventoy-*-linux.tar.gz. Needs root (sudo) to make the stick.
+# OUTDIR gets serial.log, the screenshots (NN-stage.png) and qemu.log.
+# Exit 0 on success.
 #
 # Needs qemu-system-x86, OVMF (non-Secure-Boot firmware), mtools, socat,
-# curl, jq, xz, sfdisk. Uses KVM when /dev/kvm is usable, else TCG (very
-# slow).
+# curl, jq, xz, sfdisk, and for the ISO modes xorriso. Uses KVM when
+# /dev/kvm is usable, else TCG (very slow).
 #
 # The image's kernel console is the screen only. For the test, a copy of the
-# image gets "console=ttyS0" (with "quiet loglevel=3 console=tty1" dropped)
-# in the ESP's grub.cfg, edited with mtools without mounting anything. tty1
-# still shows the installer and kiosk; only kernel and systemd messages move
-# to the serial port. The installer copies the ESP, so the installed system
-# keeps the serial console too. The installer notes each screen in the
-# kernel log ("roomnode-installer: stage=..."), which is how this script
-# follows it. Nothing else in the image is changed.
+# image gets "console=ttyS0" (with "quiet loglevel=3" dropped) in its
+# grub.cfg: the ESP's, edited with mtools, or the ISO's, edited with
+# xorriso. tty1 still shows the installer and kiosk; only kernel and systemd
+# messages move to the serial port. The installed system keeps the serial
+# console: the disk image's ESP is copied as it is, and from the ISO the
+# installer carries console=ttyS* over (grubenv EXTRA_CMDLINE). The
+# installer notes each screen in the kernel log ("roomnode-installer:
+# stage=..."), which is how this script follows it. Nothing else in the
+# image is changed.
+#
+# QEMU runs with -no-reboot: when the installer restarts the computer QEMU
+# exits, and the script starts it again with the same disk and firmware
+# settings (so the installer's boot entry counts) and no stick.
 set -euo pipefail
 
-img=${1:?usage: $0 IMAGE OUTDIR}
-out=${2:?usage: $0 IMAGE OUTDIR}
+img=${1:?usage: $0 IMAGE OUTDIR [MODE]}
+out=${2:?usage: $0 IMAGE OUTDIR [MODE]}
+mode=${3:-}
+if [ -z "$mode" ]; then
+  case "$img" in *.iso) mode=iso ;; *) mode=img ;; esac
+fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=${WORK:-$out/work}
@@ -32,8 +48,12 @@ BOOT_TIMEOUT=${BOOT_TIMEOUT:-900}
 INSTALL_TIMEOUT=${INSTALL_TIMEOUT:-1200}
 REBOOT_TIMEOUT=${REBOOT_TIMEOUT:-900}
 HTTP_PORT=${HTTP_PORT:-8080}
+# The ISO runs from memory; 4 GB is the smallest computer it supports.
+MEMORY=${MEMORY:-4096}
 
 log() { echo "[$(date +%H:%M:%S)] $*" >&2; }
+sudo=
+[ "$(id -u)" = 0 ] || sudo=sudo
 
 ovmf_code=
 ovmf_vars=
@@ -50,27 +70,76 @@ if [ -z "$ovmf_code" ] || [ ! -f "$ovmf_vars" ]; then
   exit 1
 fi
 
-# --- the stick: a copy of the image with a serial console ---------------
 stick=$work/stick.raw
-log "preparing USB stick image from $img"
-case "$img" in
-  *.xz) xz -dc "$img" >"$stick" ;;
-  *) cp "$img" "$stick" ;;
+case "$mode" in
+img)
+  # --- the stick: a copy of the disk image with a serial console --------
+  log "preparing USB stick image from $img"
+  case "$img" in
+    *.xz) xz -dc "$img" >"$stick" ;;
+    *) cp "$img" "$stick" ;;
+  esac
+  start=$(sfdisk -J "$stick" | jq -r '.partitiontable.partitions[] | select(.name == "roomnode-esp") | .start')
+  if [ -z "$start" ] || [ "$start" = null ]; then
+    log "no roomnode-esp partition in $img"
+    exit 1
+  fi
+  esp="$stick@@$((start * 512))"
+  export MTOOLS_SKIP_CHECK=1
+  mcopy -n -i "$esp" ::/EFI/BOOT/grub.cfg "$work/grub.cfg"
+  sed -i 's/ quiet loglevel=3 console=tty1 / console=ttyS0,115200 /' "$work/grub.cfg"
+  if ! grep -q 'console=ttyS0,115200 ' "$work/grub.cfg"; then
+    log "could not add the serial console to grub.cfg"
+    exit 1
+  fi
+  mcopy -o -i "$esp" "$work/grub.cfg" ::/EFI/BOOT/grub.cfg
+  ;;
+iso|ventoy)
+  # --- the ISO with a serial console --------------------------------------
+  log "adding a serial console to $img"
+  iso=$work/roomnode.iso
+  rm -f "$iso"
+  xorriso -osirrox on -indev "$img" -extract /boot/grub/grub.cfg "$work/grub.cfg" >/dev/null 2>&1
+  chmod u+w "$work/grub.cfg"
+  sed -i 's/ quiet loglevel=3 console=tty1$/ console=tty1 console=ttyS0,115200/' "$work/grub.cfg"
+  if ! grep -q 'console=ttyS0,115200$' "$work/grub.cfg"; then
+    log "could not add the serial console to the ISO's grub.cfg"
+    exit 1
+  fi
+  xorriso -indev "$img" -outdev "$iso" -boot_image any replay \
+    -map "$work/grub.cfg" /boot/grub/grub.cfg >"$work/xorriso.log" 2>&1 ||
+    { cat "$work/xorriso.log" >&2; exit 1; }
+  if [ "$mode" = iso ]; then
+    # Written to the stick byte for byte, as Etcher or dd would.
+    cp "$iso" "$stick"
+    truncate -s 8G "$stick"
+  else
+    # --- a Ventoy stick with the ISO on it --------------------------------
+    [ -x "${VENTOY_DIR:-}/Ventoy2Disk.sh" ] || { log "VENTOY_DIR must be an unpacked ventoy-*-linux.tar.gz"; exit 1; }
+    log "making a Ventoy stick"
+    rm -f "$stick"
+    truncate -s 8G "$stick"
+    loop=$($sudo losetup -f --show -P "$stick")
+    (cd "$VENTOY_DIR" && printf 'y\ny\n' | $sudo ./Ventoy2Disk.sh -I -g "$loop") >"$work/ventoy.log" 2>&1 ||
+      { cat "$work/ventoy.log" >&2; $sudo losetup -d "$loop"; exit 1; }
+    $sudo partprobe "$loop" 2>/dev/null || true
+    sleep 2
+    mkdir -p "$work/ventoy"
+    $sudo mount -t exfat "${loop}p1" "$work/ventoy"
+    $sudo cp "$iso" "$work/ventoy/roomnode.iso"
+    $sudo mkdir -p "$work/ventoy/ventoy"
+    printf '%s\n' '{"control":[{"VTOY_DEFAULT_IMAGE":"/roomnode.iso"},{"VTOY_MENU_TIMEOUT":"5"}]}' |
+      $sudo tee "$work/ventoy/ventoy/ventoy.json" >/dev/null
+    $sudo umount "$work/ventoy"
+    $sudo losetup -d "$loop"
+    $sudo chown "$(id -u):$(id -g)" "$stick"
+  fi
+  ;;
+*)
+  log "unknown mode $mode (img, iso or ventoy)"
+  exit 2
+  ;;
 esac
-start=$(sfdisk -J "$stick" | jq -r '.partitiontable.partitions[] | select(.name == "roomnode-esp") | .start')
-if [ -z "$start" ] || [ "$start" = null ]; then
-  log "no roomnode-esp partition in $img"
-  exit 1
-fi
-esp="$stick@@$((start * 512))"
-export MTOOLS_SKIP_CHECK=1
-mcopy -n -i "$esp" ::/EFI/BOOT/grub.cfg "$work/grub.cfg"
-sed -i 's/ quiet loglevel=3 console=tty1"/ console=ttyS0,115200"/' "$work/grub.cfg"
-if ! grep -q 'console=ttyS0,115200"' "$work/grub.cfg"; then
-  log "could not add the serial console to grub.cfg"
-  exit 1
-fi
-mcopy -o -i "$esp" "$work/grub.cfg" ::/EFI/BOOT/grub.cfg
 
 # --- the computer -----------------------------------------------------------
 qemu-img create -q -f qcow2 "$work/internal.qcow2" 16G
@@ -81,27 +150,44 @@ if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
   accel=kvm
   cpu=host
 fi
-log "starting QEMU ($accel)"
 mon=$work/monitor.sock
 serial=$out/serial.log
 : >"$serial"
-qemu-system-x86_64 \
-  -machine "q35,accel=$accel" -cpu "$cpu" -smp 2 -m 4096 \
-  -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
-  -drive "if=pflash,format=raw,unit=1,file=$work/vars.fd" \
-  -device qemu-xhci,id=xhci \
-  -drive "if=none,id=stick,format=raw,file=$stick" \
-  -device usb-storage,bus=xhci.0,drive=stick,id=usbstick,removable=on,bootindex=0 \
-  -drive "if=none,id=nvm,format=qcow2,file=$work/internal.qcow2" \
-  -device nvme,serial=roomnode-test,drive=nvm,bootindex=1 \
-  -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HTTP_PORT-:80" \
-  -device virtio-net-pci,netdev=n0 \
-  -vga std -display none \
-  -serial "file:$serial" \
-  -monitor "unix:$mon,server,nowait" \
-  >"$out/qemu.log" 2>&1 &
-qpid=$!
-trap 'kill "$qpid" 2>/dev/null || true' EXIT
+qpid=
+trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null || true' EXIT
+
+# start_qemu [stick]: start the computer, with the USB stick in or not.
+start_qemu() {
+  local usb=()
+  if [ "${1:-}" = stick ]; then
+    # shellcheck disable=SC2054 # QEMU options are comma-separated
+    usb=(-drive "if=none,id=stick,format=raw,file=$stick"
+      -device usb-storage,bus=xhci.0,drive=stick,id=usbstick,removable=on,bootindex=0)
+  fi
+  rm -f "$mon"
+  log "starting QEMU ($accel, $MEMORY MB${1:+, USB stick in})"
+  qemu-system-x86_64 \
+    -machine "q35,accel=$accel" -cpu "$cpu" -smp 2 -m "$MEMORY" -no-reboot \
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=$ovmf_code" \
+    -drive "if=pflash,format=raw,unit=1,file=$work/vars.fd" \
+    -device qemu-xhci,id=xhci \
+    "${usb[@]}" \
+    -drive "if=none,id=nvm,format=qcow2,file=$work/internal.qcow2" \
+    -device nvme,serial=roomnode-test,drive=nvm,bootindex=1 \
+    -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:$HTTP_PORT-:80" \
+    -device virtio-net-pci,netdev=n0 \
+    -vga std -display none \
+    -chardev "file,id=s0,path=$serial,append=on" -serial chardev:s0 \
+    -monitor "unix:$mon,server,nowait" \
+    >>"$out/qemu.log" 2>&1 &
+  qpid=$!
+  for _ in $(seq 1 50); do
+    [ -S "$mon" ] && return 0
+    sleep 0.2
+  done
+  return 1
+}
+start_qemu stick
 
 monitor() { printf '%s\n' "$*" | socat - "UNIX-CONNECT:$mon" >/dev/null; }
 shot_n=0
@@ -149,10 +235,6 @@ fail() {
   exit 1
 }
 
-for _ in $(seq 1 50); do
-  [ -S "$mon" ] && break
-  sleep 0.2
-done
 [ -S "$mon" ] || fail "QEMU monitor socket did not appear"
 
 # 1. installer menu (the stick boots, first-boot setup runs, then the menu).
@@ -172,17 +254,18 @@ shot progress
 wait_stage "done" "$INSTALL_TIMEOUT" || fail "install did not finish"
 sleep 2
 shot "done"
-# 4. pull the stick: the installer restarts the computer by itself.
-boots=$(grep -c 'Linux version' "$serial" || true)
+# 4. pull the stick: the installer restarts the computer by itself, and
+# QEMU (-no-reboot) exits.
 monitor "device_del usbstick"
 log "USB stick removed"
 wait_stage restarting 60 || fail "installer did not notice the stick was removed"
 t=0
-while [ "$(grep -c 'Linux version' "$serial" || true)" -le "$boots" ]; do
+while kill -0 "$qpid" 2>/dev/null; do
   [ "$t" -ge 180 ] && fail "the computer did not restart"
   sleep 5
   t=$((t + 5))
 done
+start_qemu || fail "QEMU monitor socket did not appear after the restart"
 log "restarted; the internal disk is the only disk left"
 menus=$(count menu)
 # 5. the installed system answers. (The stick's own roomnoded also served the

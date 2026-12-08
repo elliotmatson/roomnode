@@ -10,12 +10,18 @@ is erased.**
 - A USB keyboard (only for the install).
 - A wired network cable. You set roomnode up from another computer on the
   same network.
-- A USB stick of 8 GB or more. This gets erased too.
-- The roomnode NUC image, a file named something like `roomnode-nuc-….img.xz`.
+- A USB stick of 8 GB or more. This gets erased too, unless you use Ventoy.
+- The roomnode NUC installer, a file named something like
+  `roomnode-nuc-….iso`. (The `roomnode-nuc-….img.xz` disk image works too,
+  written the same way, but not with Ventoy.)
+- At least 4 GB of memory in the NUC.
 
-## 1. Write the image to the USB stick
+## 1. Put the installer on the USB stick
 
-On any computer:
+**If you already use [Ventoy](https://www.ventoy.net):** copy the `.iso`
+file onto your Ventoy stick like any other file. That's all; skip to step 2.
+
+Otherwise, on any computer:
 
 1. Install [balenaEtcher](https://etcher.balena.io) or
    [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
@@ -26,7 +32,8 @@ On any computer:
      image, choose the USB stick, then write.
 3. Wait until it says it's finished, then remove the stick.
 
-You don't need to unzip the `.xz` file first; both tools read it as it is.
+If you use the `.img.xz` disk image, you don't need to unzip it first; both
+tools read it as it is.
 
 ## 2. Change one firmware setting
 
@@ -44,7 +51,11 @@ operating system starts.
 
 1. As the NUC restarts, press **F10** a few times. A boot menu appears.
 2. Pick the USB stick. It's often listed by its brand name, e.g.
-   "UEFI: SanDisk".
+   "UEFI: SanDisk". With Ventoy, pick the roomnode `.iso` from Ventoy's
+   menu next.
+
+The installer loads into the NUC's memory first, which takes a minute or two
+from a USB stick.
 
 ## 4. The installer
 
@@ -67,7 +78,8 @@ inside the NUC, for example:
    The NUC restarts by itself from its own disk.
 
 If you press **Enter** on the first screen without typing a number, roomnode
-runs from the USB stick instead of installing. That's handy for a quick test.
+runs without installing. That's handy for a quick test, but nothing you
+change is kept when the NUC restarts.
 
 ## 5. First start
 

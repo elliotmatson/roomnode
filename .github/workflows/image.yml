@@ -75,6 +75,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rauc xz-utils gnupg squashfs-tools
+          if [ "${{ matrix.target }}" = nuc ]; then
+            # installer ISO (image/scripts/make-iso.sh)
+            sudo apt-get install -y --no-install-recommends \
+              grub-common grub-efi-amd64-bin xorriso mtools cpio jq fdisk
+          fi
           # mkosi builds in unprivileged user namespaces, which Ubuntu
           # 24.04 restricts via AppArmor by default.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -134,6 +139,10 @@ jobs:
           disk="$(ls "$out"/roomnode-${{ matrix.target }}*.raw | grep -vE '\.(root|boot)\.raw$' | head -n1)"
           xz -T0 -6 -c "$disk" >"$dist/$name.img.xz"
           cp "$out/roomnode-${{ matrix.target }}-${VERSION}.raucb" "$dist/$name.raucb"
+          # NUC installer ISO: not compressed, Ventoy boots it as a file.
+          if [ -f "$out/roomnode-${{ matrix.target }}.iso" ]; then
+            cp "$out/roomnode-${{ matrix.target }}.iso" "$dist/$name.iso"
+          fi
           (cd "$dist" && sha256sum ./* >"$name.sha256")
           ls -lh "$dist"
           echo "DIST=$dist" >>"$GITHUB_ENV"

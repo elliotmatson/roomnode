@@ -165,6 +165,9 @@ func (r *fakeRun) Run(_ context.Context, stdin, name string, args ...string) (st
 		if len(args) == 0 {
 			return "BootCurrent: 0001\nBoot0003* roomnode\tHD(1,GPT,...)\nBoot0001* UEFI: SanDisk\n", nil
 		}
+		if args[0] == "--create" {
+			return "BootCurrent: 0001\nBootOrder: 0004,0001\nBoot0001* UEFI: SanDisk\nBoot0004* roomnode\tHD(1,GPT,...)\n", nil
+		}
 	}
 	return "", nil
 }
@@ -187,12 +190,16 @@ func TestInstall(t *testing.T) {
 	target, _ := ReadDisk("nvme0n1")
 	r := &fakeRun{t: t, f: f}
 	var steps []string
-	in := &Installer{Run: r, Slot: "B", ProcMounts: mounts, Progress: func(s string, _, _ int64) {
+	in := &Installer{Run: r, ProcMounts: mounts, ExtraCmdline: "console=ttyS0,115200", Progress: func(s string, _, _ int64) {
 		if len(steps) == 0 || steps[len(steps)-1] != s {
 			steps = append(steps, s)
 		}
 	}}
-	if err := in.Install(context.Background(), boot, target); err != nil {
+	src, err := DiskSource(context.Background(), r, boot, "B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Install(context.Background(), src, target); err != nil {
 		t.Fatal(err)
 	}
 	// The slot the stick runs (B) becomes slot A on the disk.
@@ -211,25 +218,80 @@ func TestInstall(t *testing.T) {
 	joined := strings.Join(r.calls, "\n")
 	for _, want := range []string{
 		"wipefs --all " + filepath.Join(f.dev, "nvme0n1"),
-		"ORDER=A B A_OK=1 A_TRY=0 B_OK=0 B_TRY=0",
+		"ORDER=A B A_OK=1 A_TRY=0 B_OK=0 B_TRY=0 EXTRA_CMDLINE=console=ttyS0,115200",
 		"mkfs.ext4 -F -q -L roomnode-data " + filepath.Join(f.dev, "nvme0n1p4"),
 		"efibootmgr --quiet --bootnum 0003 --delete-bootnum",
-		"efibootmgr --quiet --create --disk " + filepath.Join(f.dev, "nvme0n1") + " --part 1 --label roomnode",
+		"efibootmgr --create --disk " + filepath.Join(f.dev, "nvme0n1") + " --part 1 --label roomnode",
+		"efibootmgr --quiet --bootnext 0004",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in:\n%s", want, joined)
 		}
 	}
-	if len(steps) < 5 || steps[0] != "Reading the USB stick's layout" {
+	if len(steps) < 5 || steps[0] != "Reading the roomnode layout" {
 		t.Errorf("steps = %q", steps)
 	}
 
 	// Installing onto the stick itself, or a mounted disk, is refused.
-	if err := in.Install(context.Background(), boot, boot); err == nil {
+	if err := in.Install(context.Background(), src, boot); err == nil {
 		t.Fatal("installed onto the stick")
 	}
 	f.write(mounts, filepath.Join(f.dev, "nvme0n1p4")+" /mnt ext4 rw 0 0\n")
-	if err := in.Install(context.Background(), boot, target); err == nil || !strings.Contains(err.Error(), "in use") {
+	if err := in.Install(context.Background(), src, target); err == nil || !strings.Contains(err.Error(), "in use") {
 		t.Fatalf("mounted target: %v", err)
+	}
+}
+
+// The installer ISO runs from memory: the image files are the source, and
+// the root image may be shorter than the partition (just the squashfs).
+func TestInstallLive(t *testing.T) {
+	f := newFakeSys(t)
+	f.disk("nvme0n1", "pci", "Samsung SSD 980", 500e9, false)
+	f.disk("sdb", "usb", "Ventoy", 32e9, true)
+	dir := t.TempDir()
+	esp := bytes.Repeat([]byte("E"), 1<<20)
+	root := bytes.Repeat([]byte("R"), 1<<20+4096)
+	f.write(filepath.Join(dir, "layout.sfdisk"), stickDump)
+	f.write(filepath.Join(dir, "esp.img"), string(esp))
+	f.write(filepath.Join(dir, "root.img"), string(root))
+	mounts := filepath.Join(t.TempDir(), "mounts")
+	f.write(mounts, "/dev/loop0 / squashfs ro 0 0\n")
+
+	src, err := LiveSource(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disks, _ := Disks()
+	tg := Targets(disks, src.Disk)
+	if len(tg) != 1 || tg[0].Name != "nvme0n1" {
+		t.Fatalf("targets = %+v (the Ventoy stick must never be one)", tg)
+	}
+	r := &fakeRun{t: t, f: f}
+	in := &Installer{Run: r, ProcMounts: mounts}
+	if err := in.Install(context.Background(), src, tg[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(f.dev, "nvme0n1p2")); !bytes.Equal(got[:len(root)], root) {
+		t.Fatal("root image not copied")
+	}
+	if got, _ := os.ReadFile(filepath.Join(f.dev, "nvme0n1p1")); !bytes.Equal(got, esp) {
+		t.Fatal("ESP image not copied")
+	}
+	if strings.Contains(strings.Join(r.calls, "\n"), "sfdisk --dump") {
+		t.Fatal("read a disk's layout while running from memory")
+	}
+
+	if _, err := LiveSource(t.TempDir()); err == nil {
+		t.Fatal("empty directory accepted")
+	}
+}
+
+func TestCmdline(t *testing.T) {
+	c := "BOOT_IMAGE=/boot/vmlinuz root=/dev/loop0 roomnode.live quiet console=ttyS0,115200 console=tty1 console=ttyS1"
+	if !Live(c) || Live("root=PARTUUID=x roomnode.livex") {
+		t.Fatal("Live")
+	}
+	if got := SerialConsoles(c); got != "console=ttyS0,115200 console=ttyS1" {
+		t.Fatalf("SerialConsoles = %q", got)
 	}
 }

@@ -13,6 +13,10 @@
 # /var on tmpfs, so the dashboard can report the problem.
 #
 # Factory reset: create /data/factory-reset and reboot.
+#
+# The installer ISO (roomnode.live, see local-top/roomnode-live) runs from
+# memory: no data partition is used, even one left on the computer's disk by
+# an earlier install, and /var lives in memory too.
 PREREQ=""
 prereqs() { echo "$PREREQ"; }
 case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
@@ -57,10 +61,20 @@ mount_data() {
   mount -t ext4 -o noatime "$DATA_DEV" "$DATA"
 }
 
-mkdir -p "$VOLATILE"
-mount -t tmpfs -o mode=0755,size=64m tmpfs "$VOLATILE"
+LIVE=
+grep -qw roomnode.live /proc/cmdline && LIVE=1
 
-if mount_data; then
+mkdir -p "$VOLATILE"
+if [ -n "$LIVE" ]; then
+  # /var's changes live here too, e.g. a test run of the kiosk.
+  mount -t tmpfs -o mode=0755,size=25% tmpfs "$VOLATILE"
+else
+  mount -t tmpfs -o mode=0755,size=64m tmpfs "$VOLATILE"
+fi
+
+if [ -n "$LIVE" ]; then
+  VAR_BASE=$VOLATILE/var
+elif mount_data; then
   if [ -e "$DATA/factory-reset" ]; then
     log_warning_msg "roomnode: factory reset requested, wiping /data"
     rm -rf "$DATA/overlay" "$DATA/state" "$DATA/factory-reset"

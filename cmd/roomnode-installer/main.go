@@ -1,11 +1,13 @@
 // roomnode-installer offers to install roomnode on the computer's internal
-// disk when a NUC starts from a roomnode USB stick.
+// disk when a NUC starts from a roomnode USB stick: the disk image written
+// to a stick, or the installer ISO (written to a stick, or a file on a
+// Ventoy stick), which runs roomnode from memory.
 //
 // roomnode-installer.service runs it on tty1 before the kiosk starts:
-// `--check` (ExecCondition) succeeds only when the system booted from a USB
-// stick and an internal disk is there to install to. Choosing not to
-// install, or having nothing to install to, exits so the kiosk starts as
-// usual from the stick.
+// `--check` (ExecCondition) succeeds only when the system started from a USB
+// stick or the ISO and an internal disk is there to install to. Choosing not
+// to install, or having nothing to install to, exits so the kiosk starts as
+// usual.
 package main
 
 import (
@@ -43,9 +45,14 @@ func main() {
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 
-	boot, disks, err := discover()
+	cmdline, _ := os.ReadFile("/proc/cmdline")
+	live := installer.Live(string(cmdline))
+	boot, disks, err := discover(live)
 	if *check {
-		if err != nil || !installer.FromRemovable(disks, boot.Name) || len(installer.Targets(disks, boot.Name)) == 0 {
+		if err != nil || len(installer.Targets(disks, boot.Name)) == 0 {
+			os.Exit(1)
+		}
+		if !live && !installer.FromRemovable(disks, boot.Name) {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -68,10 +75,10 @@ func main() {
 		}
 		close(lines)
 	}()
-	ui := &screen{lines: lines, ctx: ctx}
+	ui := &screen{lines: lines, ctx: ctx, live: live}
 
 	for {
-		boot, disks, err = discover()
+		boot, disks, err = discover(live)
 		if err != nil {
 			log.Error("installer: cannot read disks", "err", err)
 			return
@@ -91,14 +98,24 @@ func main() {
 		if !ui.confirm(target) {
 			continue
 		}
-		log.Info("installer: installing", "from", boot.Name, "to", target.Name, "model", target.Model)
+		log.Info("installer: installing", "from", boot.Name, "live", live, "to", target.Name, "model", target.Model)
 		if *dryRun {
 			ui.message(bold+"Dry run:"+reset+" nothing was written.", "Press Enter to go back.")
 			continue
 		}
-		in := &installer.Installer{Run: installer.Exec{}, Slot: bootSlot(), Progress: ui.progress}
+		in := &installer.Installer{Run: installer.Exec{}, Progress: ui.progress,
+			ExtraCmdline: installer.SerialConsoles(string(cmdline))}
 		mark("installing")
-		if err := in.Install(ctx, boot, target); err != nil {
+		var src installer.Source
+		if live {
+			src, err = installer.LiveSource(installer.LiveDir)
+		} else {
+			src, err = installer.DiskSource(ctx, in.Run, boot, bootSlot(string(cmdline)))
+		}
+		if err == nil {
+			err = in.Install(ctx, src, target)
+		}
+		if err != nil {
 			mark("error")
 			log.Error("installer: failed", "err", err)
 			ui.message(red+"The install didn't finish."+reset+"\n\n  "+err.Error(), "Press Enter to go back and try again.")
@@ -108,7 +125,19 @@ func main() {
 		if err := pin(); err != nil {
 			log.Warn("installer: cannot lock into memory", "err", err)
 		}
-		if ui.done(boot.Name) {
+		// The stick to wait for: the disk it booted from, or, running from
+		// memory, any USB or removable disk (the ISO's stick, or Ventoy's).
+		var sticks []string
+		if live {
+			for _, d := range disks {
+				if d.USB || d.Removable {
+					sticks = append(sticks, d.Name)
+				}
+			}
+		} else {
+			sticks = []string{boot.Name}
+		}
+		if ui.done(sticks) {
 			if err := hardRestart(); err != nil {
 				log.Error("installer: restart failed", "err", err)
 			}
@@ -118,7 +147,13 @@ func main() {
 	}
 }
 
-func discover() (installer.Disk, []installer.Disk, error) {
+// discover finds the boot disk and the disks in the computer. Running from
+// memory there is no boot disk: the zero Disk is returned with the others.
+func discover(live bool) (installer.Disk, []installer.Disk, error) {
+	if live {
+		disks, err := installer.Disks()
+		return installer.Disk{}, disks, err
+	}
 	name, err := installer.BootDisk()
 	if err != nil {
 		return installer.Disk{}, nil, err
@@ -137,15 +172,15 @@ func discover() (installer.Disk, []installer.Disk, error) {
 
 var slotRe = regexp.MustCompile(`\brauc\.slot=([AB])\b`)
 
-func bootSlot() string {
-	b, _ := os.ReadFile("/proc/cmdline")
-	if m := slotRe.FindSubmatch(b); m != nil {
+func bootSlot(cmdline string) string {
+	if m := slotRe.FindStringSubmatch(cmdline); m != nil {
 		return string(m[1])
 	}
 	return "A"
 }
 
 type screen struct {
+	live    bool
 	lines   <-chan string
 	ctx     context.Context
 	lastPct int
@@ -182,7 +217,12 @@ func (s *screen) choose(targets []installer.Disk) (int, bool) {
 			fmt.Printf("    %d)  %s%s\n", i+1, d.Describe(), note)
 		}
 		fmt.Print("\n  Type the number of a disk and press Enter to install roomnode on it.\n")
-		fmt.Print("  Or just press Enter to run roomnode from the USB stick instead.\n\n")
+		if s.live {
+			fmt.Print("  Or just press Enter to try roomnode without installing it\n")
+			fmt.Print("  (nothing is kept when the computer restarts).\n\n")
+		} else {
+			fmt.Print("  Or just press Enter to run roomnode from the USB stick instead.\n\n")
+		}
 		if msg != "" {
 			fmt.Print("  " + red + msg + reset + "\n\n")
 		}
@@ -232,28 +272,34 @@ func (s *screen) message(text, prompt string) {
 	s.read()
 }
 
-// done waits for the USB stick to be unplugged (so the computer starts from
-// its own disk) or for R, then returns so the caller restarts. It reports
-// whether the stick was pulled out.
-func (s *screen) done(stick string) bool {
+// done waits for one of the sticks to be unplugged (so the computer starts
+// from its own disk) or for R, then returns so the caller restarts. It
+// reports whether a stick was pulled out.
+func (s *screen) done(sticks []string) bool {
 	mark("done")
 	header()
 	fmt.Print("  " + green + "roomnode is installed." + reset + "\n\n")
-	fmt.Print("  Unplug the USB stick now. The computer restarts by itself once it's out.\n\n")
-	fmt.Print("  (To restart with the stick still in, type R and press Enter.)\n\n  > ")
+	if len(sticks) > 0 {
+		fmt.Print("  Unplug the USB stick now. The computer restarts by itself once it's out.\n\n")
+		fmt.Print("  (To restart with the stick still in, type R and press Enter.)\n\n  > ")
+	} else {
+		fmt.Print("  Take out the installer disc or stick, then press Enter to restart.\n\n  > ")
+	}
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
 		select {
 		case l, ok := <-s.lines:
-			if !ok || strings.EqualFold(l, "r") {
+			if !ok || strings.EqualFold(l, "r") || len(sticks) == 0 {
 				return false
 			}
 		case <-t.C:
-			if _, err := os.Stat(installer.SysRoot + "/block/" + stick); os.IsNotExist(err) {
-				mark("restarting")
-				fmt.Print("\n\n  Restarting...\n")
-				return true
+			for _, stick := range sticks {
+				if _, err := os.Stat(installer.SysRoot + "/block/" + stick); os.IsNotExist(err) {
+					mark("restarting")
+					fmt.Print("\n\n  Restarting...\n")
+					return true
+				}
 			}
 		case <-s.ctx.Done():
 			return false

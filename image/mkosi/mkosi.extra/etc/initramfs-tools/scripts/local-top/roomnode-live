@@ -1,0 +1,39 @@
+#!/bin/sh
+# Installer ISO (image/scripts/make-iso.sh): run roomnode from memory.
+#
+# With "roomnode.live" on the command line, GRUB has loaded the system image
+# into memory along with this initramfs: /roomnode-live holds the boot
+# partition (esp.img), the partition layout (layout.sfdisk) and the root
+# squashfs in 64 MB pieces (root.img.*). They move to /run/roomnode-live,
+# which survives into the running system for roomnode-installer, and the
+# root image becomes /dev/loop0, the root= the ISO's grub.cfg names.
+#
+# Nothing is read from the stick after GRUB, so the ISO boots the same
+# written to a stick, from a CD, or as a file on a Ventoy stick, and the
+# stick can be pulled once the installer is up.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in prereqs) prereqs; exit 0 ;; esac
+
+grep -qw roomnode.live /proc/cmdline || exit 0
+
+. /scripts/functions
+
+src=/roomnode-live
+dst=/run/roomnode-live
+[ -s "$src/layout.sfdisk" ] || panic "roomnode: the installer files didn't load; write the ISO again or try another USB port"
+
+# The initramfs gives /run a tenth of memory; the root image needs more.
+mount -o remount,size=90% /run || panic "roomnode: cannot make room for the system in memory"
+mkdir -p "$dst"
+mv "$src/layout.sfdisk" "$src/esp.img" "$dst/" || panic "roomnode: not enough memory for the installer (4 GB needed)"
+# One piece at a time, so memory holds the image about once, not twice.
+: >"$dst/root.img"
+for piece in "$src"/root.img.*; do
+  cat "$piece" >>"$dst/root.img" || panic "roomnode: not enough memory for the installer (4 GB needed)"
+  rm -f "$piece"
+done
+
+modprobe loop
+busybox losetup -r /dev/loop0 "$dst/root.img" || panic "roomnode: cannot attach the system image"
+exit 0

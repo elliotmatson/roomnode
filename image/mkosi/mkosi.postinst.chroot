@@ -125,7 +125,7 @@ arm64)
     done
     [ -n "$dtbdir" ] || { log "no DTBs for $kv"; exit 1; }
     cp "$dtbdir"/bcm271*-rpi-*.dtb "$boot"/
-    cp -r "$(dirname "$dtbdir")/overlays/." "$boot/overlays/"
+    cp -R "$(dirname "$dtbdir")/overlays/." "$boot/overlays/"
     staged=$((staged + 1))
     log "staged Pi boot files for kernel $kv ($kimg)"
   done

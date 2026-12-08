@@ -1,10 +1,13 @@
 name: image-boot
 
-# Boots the NUC image built by the "image" workflow in QEMU (UEFI, as a USB
-# stick), runs the installer onto a blank NVMe disk, pulls the stick, and
-# checks the installed system's dashboard answers. Screenshots of every
-# installer screen and the serial log are uploaded either way.
-# See image/scripts/qemu-install-test.sh.
+# Boots the NUC image built by the "image" workflow in QEMU (UEFI, from a
+# USB stick), runs the installer onto a blank NVMe disk, pulls the stick, and
+# checks the installed system's dashboard answers. Three ways in:
+#   img     the disk image written to the stick
+#   iso     the installer ISO written to the stick (Etcher, Imager, dd)
+#   ventoy  the installer ISO as a file on a Ventoy stick
+# Screenshots of every installer screen and the serial log are uploaded
+# either way. See image/scripts/qemu-install-test.sh.
 
 on:
   workflow_run:
@@ -26,9 +29,18 @@ concurrency:
 
 jobs:
   nuc-install:
+    name: nuc-install (${{ matrix.mode }})
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [img, iso, ventoy]
+    env:
+      VENTOY_VERSION: 1.1.19
+      # sha256.txt of the Ventoy release
+      VENTOY_SHA256: 7eaa775fc5ecaef75ee81b5f0e98c976560db8e1d4032190ea8d70144da1e4a9
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,7 +58,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf mtools socat jq xz-utils fdisk curl
+            qemu-system-x86 qemu-utils ovmf mtools socat jq xz-utils fdisk curl \
+            xorriso parted exfatprogs
+
+      - name: Ventoy
+        if: matrix.mode == 'ventoy'
+        run: |
+          f="ventoy-$VENTOY_VERSION-linux.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" \
+            "https://github.com/ventoy/Ventoy/releases/download/v$VENTOY_VERSION/$f"
+          echo "$VENTOY_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "VENTOY_DIR=$RUNNER_TEMP/ventoy-$VENTOY_VERSION" >>"$GITHUB_ENV"
 
       - name: work space
         # The image is ~6.5 GB uncompressed; /mnt has more room than /.
@@ -67,12 +90,16 @@ jobs:
           echo "testing image run $RUN_ID"
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc -D /mnt/work/dl
           ls -lh /mnt/work/dl
-          echo "IMAGE=$(ls /mnt/work/dl/*.img.xz | head -n1)" >>"$GITHUB_ENV"
+          if [ "${{ matrix.mode }}" = img ]; then
+            echo "IMAGE=$(ls /mnt/work/dl/*.img.xz | head -n1)" >>"$GITHUB_ENV"
+          else
+            echo "IMAGE=$(ls /mnt/work/dl/*.iso | head -n1)" >>"$GITHUB_ENV"
+          fi
 
       - name: install from USB in QEMU
         env:
           WORK: /mnt/work/vm
-        run: image/scripts/qemu-install-test.sh "$IMAGE" "$RUNNER_TEMP/boot-test"
+        run: image/scripts/qemu-install-test.sh "$IMAGE" "$RUNNER_TEMP/boot-test" "${{ matrix.mode }}"
 
       - name: tail of serial log
         if: always()
@@ -81,7 +108,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: nuc-install-test
+          name: nuc-install-test-${{ matrix.mode }}
           path: |
             ${{ runner.temp }}/boot-test/*.png
             ${{ runner.temp }}/boot-test/*.log

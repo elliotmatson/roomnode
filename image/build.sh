@@ -9,6 +9,7 @@
 #                  (default: image/rauc/keys/dev/ca.cert.pem from gen-dev-keys.sh)
 #   MKOSI          mkosi binary (default: mkosi)
 #   MKOSI_ARGS     extra mkosi arguments
+#   NO_ISO=1       skip the NUC installer ISO
 #
 # Steps: cross-build roomnoded (CGO_ENABLED=0), stage it plus the RAUC
 # keyring into an extra tree, layer any deploy/*/rootfs trees from other
@@ -149,6 +150,22 @@ if [ "$target" = nuc ] && command -v unsquashfs >/dev/null 2>&1; then
     esac
     echo "==> root partition checks passed"
   fi
+fi
+
+# NUC only: the installer ISO (image/scripts/make-iso.sh), for Ventoy and for
+# anyone who'd rather write an ISO. NO_ISO=1 skips it.
+if [ "$target" = nuc ] && [ "${NO_ISO:-}" != 1 ]; then
+  outdir="$here/mkosi/mkosi.output"
+  disk='' root=''
+  for f in "$outdir/roomnode-$target"*.raw; do
+    case "$f" in
+      *.root.raw) root=${root:-$f} ;;
+      *.boot.raw) ;;
+      *) disk=${disk:-$f} ;;
+    esac
+  done
+  [ -n "$disk" ] && [ -n "$root" ] || { echo "error: no disk or root image in $outdir" >&2; exit 1; }
+  "$here/scripts/make-iso.sh" "$disk" "$root" "$outdir/roomnode-$target.iso" "$VERSION"
 fi
 
 echo "==> outputs in $here/mkosi/mkosi.output:"
