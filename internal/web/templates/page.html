@@ -34,6 +34,39 @@
   {{end}}
 </section>
 
+{{else if eq .Extra "media"}}{{with .Media}}{{$csrf := $.CSRF}}
+<section class="rn-card">
+  <h2>Storage</h2>
+  <div class="rn-meter" role="img" aria-label="{{.Used}} of {{.Quota}} used"><span class="rn-meter-{{.Percent}}"></span></div>
+  <p class="rn-muted rn-mt-s"><small>{{.Used}} of {{.Quota}} used by pictures · {{.Free}} free on the device. Uploads that would fill the device are refused.</small></p>
+</section>
+{{range .Areas}}{{$area := .Area}}
+<section class="rn-card">
+  <h2>{{.Title}}</h2>
+  <p class="rn-muted">{{.Help}}</p>
+  <form method="post" action="/media/upload" enctype="multipart/form-data" class="rn-upload">
+    <input type="hidden" name="csrf_token" value="{{$csrf}}">
+    <input type="hidden" name="area" value="{{.Area}}">
+    <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
+    <button type="submit">Upload</button>
+  </form>
+  {{if .Files}}
+  <ul class="rn-thumbs">
+    {{range .Files}}<li>
+      <img src="/media/{{$area}}/{{.Name}}" alt="" loading="lazy">
+      <div class="rn-thumb-meta"><span title="{{.Name}}">{{.Name}}</span><small class="rn-muted">{{.Size}}</small></div>
+      <form method="post" action="/media/delete">
+        <input type="hidden" name="csrf_token" value="{{$csrf}}">
+        <input type="hidden" name="area" value="{{$area}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit" class="secondary small" data-confirm="Delete {{.Name}}?">Delete</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="rn-muted rn-mt">Nothing here yet.</p>{{end}}
+</section>
+{{end}}{{end}}
+
 {{else if eq .Extra "device"}}{{$o := .Over}}
 <div class="rn-grid two">
 <section class="rn-card">

@@ -1,0 +1,75 @@
+package web
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"mime/multipart"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/elliotmatson/roomnode/internal/media"
+)
+
+func withMedia(lib **media.Library) func(*env, *Options) {
+	return func(e *env, o *Options) {
+		d := e.t.TempDir()
+		*lib = media.New(filepath.Join(d, "slides"), filepath.Join(d, "media"))
+		o.Media = *lib
+	}
+}
+
+func upload(t *testing.T, e *env, csrf, area, name string, data []byte) *http.Response {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	mw.WriteField("csrf_token", csrf)
+	mw.WriteField("area", area)
+	fw, _ := mw.CreateFormFile("files", name)
+	fw.Write(data)
+	mw.Close()
+	req, _ := http.NewRequest("POST", e.srv.URL+"/media/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", e.srv.URL)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
+func TestMediaUploadListDelete(t *testing.T) {
+	var lib *media.Library
+	e := newEnv(t, withMedia(&lib))
+	csrf := e.setupAndLogin()
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+
+	resp := upload(t, e, csrf, media.Slides, "Welcome.png", pic.Bytes())
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "msg=uploaded") {
+		t.Fatalf("upload: %d %s", resp.StatusCode, loc)
+	}
+	_, body := e.do("GET", "/display/media", nil, nil)
+	if !strings.Contains(body, `/media/slides/Welcome.png`) {
+		t.Fatal("media page should list the upload")
+	}
+	resp, _ = e.do("GET", "/media/slides/Welcome.png", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("thumbnail: %d", resp.StatusCode)
+	}
+	resp = upload(t, e, csrf, media.Pictures, "x.html", []byte("<html><script>alert(1)</script>"))
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "error=media-type") {
+		t.Fatalf("non-picture: %s", loc)
+	}
+	resp = upload(t, e, "wrong", media.Pictures, "a.png", pic.Bytes())
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("csrf: %d", resp.StatusCode)
+	}
+	resp, _ = e.postForm("/media/delete", map[string][]string{"csrf_token": {csrf}, "area": {"slides"}, "name": {"Welcome.png"}})
+	if fs, _ := lib.List(media.Slides); len(fs) != 0 || !strings.Contains(resp.Header.Get("Location"), "msg=deleted") {
+		t.Fatalf("delete: %v", fs)
+	}
+}

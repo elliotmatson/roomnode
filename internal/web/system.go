@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -121,6 +122,9 @@ func humanBytes(b float64) string {
 	const gb = 1 << 30
 	if b >= gb {
 		return fmt.Sprintf("%.1f GB", b/gb)
+	}
+	if b < 1<<20 {
+		return fmt.Sprintf("%.0f KB", math.Ceil(b/(1<<10)))
 	}
 	return fmt.Sprintf("%.0f MB", b/(1<<20))
 }

@@ -37,9 +37,10 @@ type Settings struct {
 	AirPlayCode bool `json:"airplay_require_code"`
 	AirPlayFPS  int  `json:"airplay_fps"`
 
-	IdleLogo     string `json:"idle_logo"` // path to an image file under MediaRoot
-	IdleMessage  string `json:"idle_message"`
-	IdleShowInfo bool   `json:"idle_show_info"` // device name and addresses at the bottom
+	IdleLogo       string `json:"idle_logo"`       // path to an image file under MediaRoot
+	IdleBackground string `json:"idle_background"` // likewise, shown behind the clock
+	IdleMessage    string `json:"idle_message"`
+	IdleShowInfo   bool   `json:"idle_show_info"` // device name and addresses at the bottom
 }
 
 // MediaRoot is the only directory the slides folder and the idle logo may
@@ -99,6 +100,9 @@ func (s Settings) Validate() error {
 	}
 	if s.IdleLogo != "" && (!underMediaRoot(s.IdleLogo) || !imageExtRE.MatchString(s.IdleLogo)) {
 		errs = append(errs, fmt.Errorf("logo must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
+	}
+	if s.IdleBackground != "" && (!underMediaRoot(s.IdleBackground) || !imageExtRE.MatchString(s.IdleBackground)) {
+		errs = append(errs, fmt.Errorf("background must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
 	}
 	if s.SlidesInterval < 1 || s.SlidesInterval > 86400 {
 		errs = append(errs, errors.New("seconds per slide must be between 1 and 86400"))
@@ -170,6 +174,24 @@ const (
 	GroupOutput  = "output"
 )
 
+// pictureField is a choice of the pictures uploaded on the Media page.
+func (m *Manager) pictureField(key, label, help string) config.Field {
+	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "select", Help: help,
+		Choices: []config.Option{{Value: "", Label: "None"}}}
+	if m.opt.Pictures != nil {
+		for _, p := range m.opt.Pictures() {
+			f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p)})
+		}
+	}
+	// Keep a value set before the Media page (a path typed by hand).
+	cur := m.settings()
+	p := map[string]string{"idle_logo": cur.IdleLogo, "idle_background": cur.IdleBackground}[key]
+	if p != "" && !slices.ContainsFunc(f.Choices, func(o config.Option) bool { return o.Value == p }) {
+		f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p)})
+	}
+	return f
+}
+
 // Fields implements config.Schema.
 func (m *Manager) Fields() []config.Field {
 	return []config.Field{
@@ -191,14 +213,14 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut (no transition)"}}},
 		{Group: GroupSlides, Key: "slides_dir", Label: "Slides folder", Type: "string", Advanced: true,
-			Help: "Pictures (JPG, PNG, WebP, GIF, SVG) in this folder on the device are shown in name order. Must be inside /var/lib/roomnode."},
+			Help: "Upload slides on the Media page. Pictures in this folder on the device are shown in name order; it must be inside /var/lib/roomnode."},
 
 		{Group: GroupIdle, Key: "idle_message", Label: "Message", Type: "string", Placeholder: "Welcome!",
 			Help: "Shown under the clock when nothing else is on screen."},
 		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
 			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
-		{Group: GroupIdle, Key: "idle_logo", Label: "Logo file", Type: "string", Advanced: true,
-			Help: "A picture inside /var/lib/roomnode on the device, shown above the clock."},
+		m.pictureField("idle_logo", "Logo", "Shown above the clock. Upload pictures on the Media page."),
+		m.pictureField("idle_background", "Background", "Shown behind the clock, darkened so the text stays readable."),
 
 		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},

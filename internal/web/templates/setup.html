@@ -4,7 +4,7 @@
 <form method="post" action="/setup">
   <div class="rn-field">
     <label for="code">Setup code</label>
-    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus>
+    <input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus>
     <small>The six-digit code on the screen this device is connected to.</small>
   </div>
   <div class="rn-field">
@@ -18,9 +18,9 @@
   </div>
   {{if .SetupName}}
   <div class="rn-field">
-    <label for="name">Device name <small class="rn-muted">(optional)</small></label>
-    <input id="name" name="name" maxlength="63" pattern="[A-Za-z0-9 _.\-]*" placeholder="{{.Device.Hostname}}">
-    <small>Shown on the network and in AirPlay, for example "chapel" or "room-204".</small>
+    <label for="name">Device name</label>
+    <input id="name" type="text" name="name" maxlength="63" pattern="[A-Za-z0-9 _.\-]*" placeholder="{{.Device.Hostname}}">
+    <small>Optional. Shown on the network and in AirPlay, for example "chapel" or "room-204".</small>
   </div>
   {{if .Zones}}
   <div class="rn-field">

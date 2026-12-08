@@ -37,6 +37,14 @@ func (m *Manager) Handler() http.Handler {
 		}
 		http.ServeFile(w, r, logo)
 	})
+	mux.HandleFunc("GET /idle/background", func(w http.ResponseWriter, r *http.Request) {
+		bg := m.settings().IdleBackground
+		if bg == "" {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, bg)
+	})
 	mux.HandleFunc("GET /slides/list", m.slidesList)
 	mux.HandleFunc("GET /slides/img/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
@@ -121,7 +129,7 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	s := m.settings()
 	host, _ := os.Hostname()
 	ap := m.AirPlay()
-	in := IdleInfo{Hostname: host, IPs: localIPs(), Message: s.IdleMessage, Logo: s.IdleLogo != "", ShowInfo: s.IdleShowInfo}
+	in := IdleInfo{Hostname: host, IPs: localIPs(), Message: s.IdleMessage, Logo: s.IdleLogo != "", Background: s.IdleBackground != "", ShowInfo: s.IdleShowInfo}
 	if ap.Enabled {
 		in.AirPlay = ap.Name
 		in.Code, in.Client = ap.Code, ap.Client

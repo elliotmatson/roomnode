@@ -53,6 +53,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -93,6 +94,9 @@ type Options struct {
 	Device func() DeviceInfo
 	// Identify shows something on the TV so a person can find the box.
 	Identify func() error
+	// Media is the picture library (slides, logos, backgrounds); nil hides
+	// the Media page.
+	Media *media.Library
 	// NDIReady reports whether NDI's software is installed. Until it is,
 	// picking an NDI source opens the NDI page to accept the license
 	// instead of failing. nil: not checked.
@@ -177,6 +181,9 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
+	prot.HandleFunc("POST /media/upload", s.mediaUpload)
+	prot.HandleFunc("POST /media/delete", s.mediaDelete)
+	prot.HandleFunc("GET /media/{area}/{name}", s.mediaFile)
 
 	prot.HandleFunc("GET /api/session", s.apiSession)
 	prot.HandleFunc("GET /api/overview", s.apiOverview)
@@ -191,7 +198,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /api/identify", s.apiIdentify)
 	mux.Handle("/", s.o.Auth.Require(prot))
 
-	return s.checkHost(securityHeaders(http.MaxBytesHandler(mux, maxBody)))
+	return s.checkHost(securityHeaders(limitBody(mux)))
 }
 
 func securityHeaders(h http.Handler) http.Handler {
@@ -262,6 +269,7 @@ type page struct {
 	// Setup: offer a name and time zone.
 	SetupName bool
 	Zones     []string
+	Media *mediaPage
 	// NetPending: new network settings must be confirmed by this time.
 	NetPending string
 }
@@ -308,6 +316,10 @@ func (s *Server) specs() []pageSpec {
 		if len(p.Blocks) > 0 {
 			out = append(out, p)
 		}
+	}
+	if s.o.Media != nil {
+		out = append(out, pageSpec{Path: "/display/media", Nav: "Display", Title: "Media", Extra: "media",
+			Intro: "Pictures stored on this device: slides for the Slides source, and logos and backgrounds for the idle screen."})
 	}
 	if ungrouped {
 		out = append(out, pageSpec{Path: "/settings/display", Nav: "Display", Title: "Display settings",
@@ -617,6 +629,10 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Password saved. Now choose what this screen shows."
 	case "net-kept":
 		p.Notice = "The new network settings are kept."
+	case "uploaded":
+		p.Notice = "Uploaded."
+	case "deleted":
+		p.Notice = "Deleted."
 	case "ndi-setup":
 		p.Notice = "To show NDI video, roomnode needs NDI's software first. Tick \"I accept NDI's license\" below and save: it downloads (about 70 MB), then you can pick the NDI source again."
 	}
@@ -635,6 +651,9 @@ type formState struct {
 func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	p := s.newPage(r, sp.Title)
 	p.Intro, p.Extra = sp.Intro, sp.Extra
+	if sp.Extra == "media" {
+		p.Media = s.mediaView()
+	}
 	le := s.o.Store.LoadErrors()
 	for _, bs := range sp.Blocks {
 		sec, ok := s.o.Store.Section(bs.Section)
@@ -818,6 +837,20 @@ func errorText(code string) string {
 		return "Identify isn't available on this device."
 	case "restart":
 		return "That didn't work. Try again, or turn the device off and on."
+	case "media-none":
+		return "Choose one or more pictures to upload."
+	case "media-too-much":
+		return "That is too much at once. Upload fewer pictures per go (at most 256 MB)."
+	case "media-type":
+		return "Only JPG, PNG, WebP and GIF pictures can be uploaded."
+	case "media-big":
+		return "That picture is too big: pictures can be at most 40 MB."
+	case "media-full":
+		return "Not enough space on the device. Delete some pictures first."
+	case "media-missing":
+		return "That picture is already gone."
+	case "media":
+		return "Couldn't save that picture. Please try again."
 	}
 	return "Something went wrong. Please try again."
 }

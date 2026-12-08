@@ -19,3 +19,19 @@ body.rn-bare .rn-card.narrow { margin-top:0; }
 
 /* Service status dots in the sidebar. */
 .rn-nav a .rn-dot { margin-left:auto; }
+
+/* Media page */
+.rn-meter { height:.6rem; border-radius:99px; background:var(--line); overflow:hidden; }
+.rn-meter span { display:block; height:100%; background:var(--accent); border-radius:99px; }
+.rn-meter-0{width:0%}.rn-meter-1{width:1%}.rn-meter-2{width:2%}.rn-meter-3{width:3%}.rn-meter-4{width:4%}.rn-meter-5{width:5%}.rn-meter-6{width:6%}.rn-meter-7{width:7%}.rn-meter-8{width:8%}.rn-meter-9{width:9%}.rn-meter-10{width:10%}.rn-meter-11{width:11%}.rn-meter-12{width:12%}.rn-meter-13{width:13%}.rn-meter-14{width:14%}.rn-meter-15{width:15%}.rn-meter-16{width:16%}.rn-meter-17{width:17%}.rn-meter-18{width:18%}.rn-meter-19{width:19%}.rn-meter-20{width:20%}.rn-meter-21{width:21%}.rn-meter-22{width:22%}.rn-meter-23{width:23%}.rn-meter-24{width:24%}.rn-meter-25{width:25%}.rn-meter-26{width:26%}.rn-meter-27{width:27%}.rn-meter-28{width:28%}.rn-meter-29{width:29%}.rn-meter-30{width:30%}.rn-meter-31{width:31%}.rn-meter-32{width:32%}.rn-meter-33{width:33%}.rn-meter-34{width:34%}.rn-meter-35{width:35%}.rn-meter-36{width:36%}.rn-meter-37{width:37%}.rn-meter-38{width:38%}.rn-meter-39{width:39%}.rn-meter-40{width:40%}.rn-meter-41{width:41%}.rn-meter-42{width:42%}.rn-meter-43{width:43%}.rn-meter-44{width:44%}.rn-meter-45{width:45%}.rn-meter-46{width:46%}.rn-meter-47{width:47%}.rn-meter-48{width:48%}.rn-meter-49{width:49%}.rn-meter-50{width:50%}.rn-meter-51{width:51%}.rn-meter-52{width:52%}.rn-meter-53{width:53%}.rn-meter-54{width:54%}.rn-meter-55{width:55%}.rn-meter-56{width:56%}.rn-meter-57{width:57%}.rn-meter-58{width:58%}.rn-meter-59{width:59%}.rn-meter-60{width:60%}.rn-meter-61{width:61%}.rn-meter-62{width:62%}.rn-meter-63{width:63%}.rn-meter-64{width:64%}.rn-meter-65{width:65%}.rn-meter-66{width:66%}.rn-meter-67{width:67%}.rn-meter-68{width:68%}.rn-meter-69{width:69%}.rn-meter-70{width:70%}.rn-meter-71{width:71%}.rn-meter-72{width:72%}.rn-meter-73{width:73%}.rn-meter-74{width:74%}.rn-meter-75{width:75%}.rn-meter-76{width:76%}.rn-meter-77{width:77%}.rn-meter-78{width:78%}.rn-meter-79{width:79%}.rn-meter-80{width:80%}.rn-meter-81{width:81%}.rn-meter-82{width:82%}.rn-meter-83{width:83%}.rn-meter-84{width:84%}.rn-meter-85{width:85%}.rn-meter-86{width:86%}.rn-meter-87{width:87%}.rn-meter-88{width:88%}.rn-meter-89{width:89%}.rn-meter-90{width:90%}.rn-meter-91{width:91%}.rn-meter-92{width:92%}.rn-meter-93{width:93%}.rn-meter-94{width:94%}.rn-meter-95{width:95%}.rn-meter-96{width:96%}.rn-meter-97{width:97%}.rn-meter-98{width:98%}.rn-meter-99{width:99%}.rn-meter-100{width:100%}
+.rn-upload { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; margin-top:.5rem; }
+.rn-upload input[type=file] { flex:1 1 16rem; }
+.rn-thumbs { list-style:none; margin:1rem 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(11rem,1fr)); gap:.8rem; }
+.rn-thumbs li { border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; background:var(--bg); display:flex; flex-direction:column; }
+.rn-thumbs img { width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; display:block; }
+.rn-thumb-meta { display:flex; justify-content:space-between; gap:.5rem; padding:.45rem .6rem 0; font-size:13px; min-width:0; }
+.rn-thumb-meta span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rn-thumbs form { padding:.45rem .6rem .6rem; }
+.rn-upload input[type=file] { color:var(--muted); font:inherit; }
+.rn-upload input[type=file]::file-selector-button { font:inherit; margin-right:.75rem; padding:.4rem .8rem; border-radius:6px;
+  border:1px solid var(--line); background:var(--panel); color:var(--fg); cursor:pointer; }

@@ -28,6 +28,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/birddog"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/fleet"
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 	"github.com/elliotmatson/roomnode/internal/screen"
@@ -66,6 +67,16 @@ func main() {
 		// sysSec is set before the display starts serving pages.
 		sysSec *sysconf.Section
 	)
+	display.MediaRoot = *stateDir
+	lib := media.New(filepath.Join(*stateDir, "slides"), filepath.Join(*stateDir, "media"))
+	pictures := func() []string {
+		fs, _ := lib.List(media.Pictures)
+		out := make([]string, len(fs))
+		for i, f := range fs {
+			out[i] = f.Path
+		}
+		return out
+	}
 	idleZone := func() string {
 		if sysSec == nil {
 			return ""
@@ -73,7 +84,7 @@ func main() {
 		return sysSec.Zone()
 	}
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
@@ -257,6 +268,7 @@ func main() {
 	}
 	webOpts.NetworkPending, webOpts.ConfirmNetwork = sysSec.Pending, sysSec.Confirm
 	webOpts.Zones = sysconf.Zones()
+	webOpts.Media = lib
 	webOpts.NDIReady = func() bool {
 		st, _ := ndiRuntime.Status().(ndi.Status)
 		return st.State == ndi.StateInstalled
