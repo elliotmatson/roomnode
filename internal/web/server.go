@@ -213,6 +213,7 @@ func securityHeaders(h http.Handler) http.Handler {
 type navItem struct {
 	Href, Label string
 	Active      bool
+	Svc         string // service section: show its status dot
 }
 
 type navGroup struct {
@@ -369,7 +370,11 @@ func (s *Server) nav(active string) []navGroup {
 			i = len(groups) - 1
 			idx[p.Nav] = i
 		}
-		groups[i].Items = append(groups[i].Items, navItem{Href: p.Path, Label: p.Title, Active: p.Path == active})
+		it := navItem{Href: p.Path, Label: p.Title, Active: p.Path == active}
+		if p.Nav == "Services" {
+			it.Svc = strings.TrimPrefix(p.Path, "/settings/")
+		}
+		groups[i].Items = append(groups[i].Items, it)
 	}
 	return groups
 }

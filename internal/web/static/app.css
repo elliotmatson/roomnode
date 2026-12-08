@@ -16,3 +16,6 @@ body.rn-bare .rn-card.narrow { margin-top:0; }
 .rn-mt { margin-top: 1rem; }
 .rn-mt-s { margin-top: .75rem; }
 .rn-narrow { max-width: 26rem; }
+
+/* Service status dots in the sidebar. */
+.rn-nav a .rn-dot { margin-left:auto; }

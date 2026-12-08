@@ -429,7 +429,7 @@ func TestNavigationGroups(t *testing.T) {
 	_, body := e.do("GET", "/", nil, nil)
 	for _, want := range []string{
 		`<h6>Display</h6>`, `href="/display/sources"`, `href="/settings/display"`,
-		`<h6>Services</h6>`, `href="/settings/nut">NUT</a>`,
+		`<h6>Services</h6>`, `href="/settings/nut">NUT<span class="rn-dot" data-dot="svc.nut"`,
 		`<h6>System</h6>`, `href="/system">Device</a>`, `href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`,
 		`href="/ui-static/roomnode.css"`, `src="/static/app.js"`, `<body class="rn">`,
 	} {

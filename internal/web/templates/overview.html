@@ -43,15 +43,6 @@
   </section>
   {{end}}
 
-  {{if $o.Services}}
-  <section class="rn-card">
-    <h2>Services</h2>
-    <table class="rn-table"><tbody>
-    {{range $o.Services}}<tr><td><a href="{{.Href}}">{{.Title}}</a></td><td><span class="rn-dot {{.Dot}}" data-dot="svc.{{.Name}}"></span> <span data-k="svc.{{.Name}}">{{.Text}}</span></td></tr>{{end}}
-    </tbody></table>
-  </section>
-  {{end}}
-
   <section class="rn-card">
     <h2>System</h2>
     <dl class="rn-kv">
