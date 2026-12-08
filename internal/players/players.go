@@ -54,9 +54,10 @@ var ErrNotConfigured = errors.New("player not configured")
 
 // Common holds settings shared by all players.
 type Common struct {
-	Env   []string // extra environment (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, ...)
-	Start StartFunc
-	Log   *slog.Logger
+	Env     []string        // extra environment (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, ...)
+	EnvFunc func() []string // if set, called at each start; appended after Env
+	Start   StartFunc
+	Log     *slog.Logger
 }
 
 // proc is the shared supervised-process implementation.
@@ -175,7 +176,9 @@ type UxPlay struct {
 // NewUxPlay returns an AirPlay player.
 func NewUxPlay(cfg UxPlayConfig, c Common) *UxPlay {
 	u := &UxPlay{proc: newProc(sources.KindAirPlay, "", c), cfg: cfg}
-	u.build = func(string) (Cmd, error) { return Cmd{Path: or(cfg.Binary, "uxplay"), Args: u.Args(), Env: c.Env}, nil }
+	u.build = func(string) (Cmd, error) {
+		return Cmd{Path: or(cfg.Binary, "uxplay"), Args: u.Args(), Env: c.env()}, nil
+	}
 	u.line = u.parseLine
 	u.sup.OnChange = func() {
 		if !u.sup.State().Running {
@@ -307,7 +310,7 @@ func NewChromium(kind sources.Kind, cfg ChromiumConfig, c Common) *Chromium {
 		if url == "" {
 			return Cmd{}, fmt.Errorf("%s: no URL configured: %w", kind, ErrNotConfigured)
 		}
-		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.Env}, nil
+		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.env()}, nil
 	}
 	return ch
 }
@@ -371,7 +374,7 @@ func NewNDI(cfg NDIConfig, c Common) *NDI {
 		for i := range f {
 			f[i] = strings.ReplaceAll(f[i], "{source}", src)
 		}
-		return Cmd{Path: f[0], Args: f[1:], Env: c.Env}, nil
+		return Cmd{Path: f[0], Args: f[1:], Env: c.env()}, nil
 	}
 	return n
 }
@@ -420,6 +423,14 @@ func SplitCommand(s string) ([]string, error) {
 		return nil, errors.New("empty command")
 	}
 	return out, nil
+}
+
+func (c Common) env() []string {
+	e := append([]string(nil), c.Env...)
+	if c.EnvFunc != nil {
+		e = append(e, c.EnvFunc()...)
+	}
+	return e
 }
 
 func or(s, def string) string {
