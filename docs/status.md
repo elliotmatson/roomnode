@@ -75,7 +75,7 @@ is green.
 - Komodo stack `roomnode-orchestrator` on server `and-docker`. Komodo pulls and redeploys automatically when the image updates.
 - Admin password: the Komodo secret variable `ROOMNODE_ADMIN_PASSWORD`.
 - Data: named volume `orchestrator-data` at /data.
-- Reachable at https://roomnode.tail48658.ts.net (tsdproxy) and http://192.168.150.3:8443 (LAN, no TLS).
+- Reachable only at https://roomnode.tail48658.ts.net (tsdproxy). Port 8443 is published on the Docker host's loopback only (since 2026-12-08), so the plain-HTTP LAN address no longer works. `ROOMNODE_PUBLIC_URL` is set to the tailnet URL.
 - `/healthz` returns 200 on the host.
 - Devices reach it over Tailscale: turn on the Tailscale add-on, then set Fleet → Orchestrator URL to https://roomnode.tail48658.ts.net. The LAN port is blocked from the device VLAN (10.0.42.x).
 - Tested 2026-12-08: the NUC joined the tailnet with the add-on's login link (no auth key) and enrolled with the orchestrator over Tailscale. It shows as dev_75ad57085be69ce5 with its config applied.
