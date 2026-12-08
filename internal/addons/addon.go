@@ -136,10 +136,12 @@ func New[T Settings](spec Spec[T], env Env) *Addon[T] {
 	return a
 }
 
-func (a *Addon[T]) Name() string             { return a.spec.Name }
-func (a *Addon[T]) Title() string            { return a.spec.Title }
-func (a *Addon[T]) Fields() []config.Field   { return a.spec.Fields }
-func (a *Addon[T]) paths() Paths             { return Paths{Dir: path.Join(a.env.BaseDir, a.spec.Name), UnitDir: a.env.UnitDir} }
+func (a *Addon[T]) Name() string           { return a.spec.Name }
+func (a *Addon[T]) Title() string          { return a.spec.Title }
+func (a *Addon[T]) Fields() []config.Field { return a.spec.Fields }
+func (a *Addon[T]) paths() Paths {
+	return Paths{Dir: path.Join(a.env.BaseDir, a.spec.Name), UnitDir: a.env.UnitDir}
+}
 func dropInPath(unitDir, unit string) string { return path.Join(unitDir, unit+".d", "roomnode.conf") }
 
 // Settings returns a copy of the current (unredacted) settings.

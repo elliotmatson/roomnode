@@ -125,8 +125,10 @@ func NewNUT(env Env) *Addon[NUTSettings] {
 			}
 			return plan, nil
 		},
-		Version:     []string{"upsd", "-V"},
-		Redact:      func(s NUTSettings) NUTSettings { return mapNUTPasswords(s, func(string, string) string { return Redacted }) },
+		Version: []string{"upsd", "-V"},
+		Redact: func(s NUTSettings) NUTSettings {
+			return mapNUTPasswords(s, func(string, string) string { return Redacted })
+		},
 		KeepSecrets: keepNUTSecrets,
 	}, env)
 }

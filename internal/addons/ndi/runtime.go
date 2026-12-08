@@ -132,9 +132,9 @@ type Runtime struct {
 	dir string
 	dl  Downloader
 
-	mu     sync.Mutex
-	cur    Settings
-	status Status
+	mu       sync.Mutex
+	cur      Settings
+	status   Status
 	cancel   context.CancelFunc
 	inflight Settings
 	wg       sync.WaitGroup
@@ -170,7 +170,7 @@ func (r *Runtime) Fields() []config.Field {
 		{Key: "size", Label: "Expected size (bytes)", Type: "int", Help: "Optional"},
 		{Key: "arch_dir", Label: "Library directory", Type: "select",
 			Options: []string{"x86_64-linux-gnu", "aarch64-rpi4-linux-gnueabi", "aarch64-linux-gnu", "arm-rpi4-linux-gnueabihf"},
-			Help: "SDK lib/ subdirectory for this device"},
+			Help:    "SDK lib/ subdirectory for this device"},
 	}
 }
 

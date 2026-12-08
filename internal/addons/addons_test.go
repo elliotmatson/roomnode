@@ -107,9 +107,9 @@ func TestValidationRejectsWithoutChangingState(t *testing.T) {
 		{"ser2net", func(e Env) any2 { return NewSer2net(e) },
 			`{"enabled":true,"ports":"/dev/ttyUSB0 2000"}`,
 			[]string{
-				`{"ports":"/dev/ttyUSB0 2000 12345"}`,                 // bad baud
-				`{"ports":"/dev/ttyUSB0 2000\n/dev/ttyUSB1 2000"}`,    // dup port
-				`{"ports":"/etc/passwd 2000"}`,                        // not /dev
+				`{"ports":"/dev/ttyUSB0 2000 12345"}`,                  // bad baud
+				`{"ports":"/dev/ttyUSB0 2000\n/dev/ttyUSB1 2000"}`,     // dup port
+				`{"ports":"/etc/passwd 2000"}`,                         // not /dev
 				`{"ports":[{"device":"/dev/ttyS0","tcp_port":70000}]}`, // port range
 				`{"bogus":1}`, // unknown field
 			}},
