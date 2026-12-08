@@ -1,17 +1,1168 @@
 package server
 
+// The admin UI: server-rendered html/template pages (templates/) styled
+// with the shared roomnode stylesheet (internal/ui, served at /ui-static/)
+// plus a small orchestrator stylesheet and script (static/). Layout follows
+// the device dashboard: sidebar, header, cards. The device page talks to the
+// device through the command channel and refreshes itself every few seconds.
+
 import (
 	"context"
 	"crypto/sha256"
+	"embed"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
+	"github.com/elliotmatson/roomnode/internal/ui"
 )
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+var funcs = template.FuncMap{
+	"ago":  ago,
+	"join": strings.Join,
+	"keys": sortedKeys,
+	"when": func(t time.Time) string {
+		if t.Unix() <= 0 {
+			return "never"
+		}
+		return t.Local().Format("Jan 2, 15:04")
+	},
+	"whenp": func(t *time.Time) string {
+		if t == nil {
+			return ""
+		}
+		return t.Local().Format("Jan 2, 15:04")
+	},
+	"bytes": func(n int64) string {
+		switch {
+		case n >= 1<<30:
+			return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+		case n >= 1<<20:
+			return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+		case n >= 1<<10:
+			return fmt.Sprintf("%.0f KB", float64(n)/(1<<10))
+		}
+		return fmt.Sprintf("%d B", n)
+	},
+	"addonDot": addonDot,
+	"cmdLabel": cmdLabel,
+	"cmdDot": func(state string) string {
+		switch state {
+		case "done":
+			return "ok"
+		case "failed", "expired":
+			return "bad"
+		}
+		return "info"
+	},
+	"pct": func(f float64) string { return strconv.FormatFloat(f*100, 'f', -1, 64) + "%" },
+	"stage": func(r rollout) string {
+		if r.Stage < len(r.Stages) {
+			return fmt.Sprintf("%d%%", r.Stages[r.Stage])
+		}
+		return ""
+	},
+	"fields": func(f []fieldView) fieldsForm { return fieldsForm{Fields: f} },
+	"trunc": func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n-1]) + "…"
+		}
+		return s
+	},
+	"asset": assetURL,
+}
+
+// assetURL adds a content hash to a stylesheet or script URL so browsers
+// pick up a new version right after an upgrade despite the short cache.
+func assetURL(p string) string {
+	var fsys fs.FS
+	var name string
+	switch {
+	case strings.HasPrefix(p, "/ui-static/"):
+		fsys, name = ui.Static, strings.TrimPrefix(p, "/ui-static/")
+	case strings.HasPrefix(p, "/ui/static/"):
+		fsys, name = staticFS, "static/"+strings.TrimPrefix(p, "/ui/static/")
+	default:
+		return p
+	}
+	b, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return p
+	}
+	sum := sha256.Sum256(b)
+	return p + "?v=" + hex.EncodeToString(sum[:4])
+}
+
+func ago(t time.Time) string {
+	if t.Unix() <= 0 {
+		return "never"
+	}
+	d := time.Since(t)
+	switch {
+	case d < 10*time.Second:
+		return "just now"
+	case d < time.Minute:
+		return fmt.Sprintf("%d seconds ago", int(d.Seconds()))
+	case d < 2*time.Minute:
+		return "a minute ago"
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes ago", int(d.Minutes()))
+	case d < 2*time.Hour:
+		return "an hour ago"
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d hours ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+}
+
+func addonDot(state string) string {
+	switch {
+	case state == "running" || state == "active":
+		return "ok"
+	case strings.HasPrefix(state, "error"), state == "failed":
+		return "bad"
+	case state == "stopped" || state == "inactive" || state == "disabled" || state == "":
+		return ""
+	}
+	return "warn"
+}
+
+func cmdLabel(c commandInfo) string {
+	switch c.Type {
+	case fleetapi.CmdSelectSource:
+		var a fleetapi.SelectSourceArgs
+		json.Unmarshal(c.Args, &a)
+		return "Show " + a.Source
+	case fleetapi.CmdIdentify:
+		return "Identify"
+	case fleetapi.CmdRestart:
+		return "Restart roomnode"
+	case fleetapi.CmdReboot:
+		return "Reboot"
+	case fleetapi.CmdSetSection:
+		var a fleetapi.SetSectionArgs
+		json.Unmarshal(c.Args, &a)
+		return "Change settings: " + a.Section
+	case fleetapi.CmdPreview:
+		return "Refresh preview"
+	}
+	return c.Type
+}
+
+// parsePages builds one template set per page: layout + fields + the page.
+func parsePages() (map[string]*template.Template, error) {
+	names, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*template.Template{}
+	for _, n := range names {
+		base := strings.TrimSuffix(filepath.Base(n), ".html")
+		if base == "layout" || base == "fields" {
+			continue
+		}
+		t, err := template.New(base).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/fields.html", n)
+		if err != nil {
+			return nil, fmt.Errorf("template %s: %w", n, err)
+		}
+		out[base] = t
+	}
+	return out, nil
+}
+
+// pageData is what every page template gets.
+type pageData struct {
+	Title  string
+	Nav    string // active sidebar entry
+	User   string
+	CSRF   string
+	Notice string
+	Error  string
+	Rooms  []roomLink
+	Live   int    // seconds between live refreshes; 0 = off
+	Plain  bool   // no sidebar (login)
+	Body   string // template to render inside the layout
+	D      any    // page data
+}
+
+type roomLink struct {
+	ID, Name, Dot string
+	Active        bool
+}
+
+func (s *Server) render(w http.ResponseWriter, status int, name string, p *pageData) {
+	t, ok := s.pages[name]
+	if !ok {
+		s.log.Error("render: no such page", "page", name)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	var buf strings.Builder
+	if err := t.ExecuteTemplate(&buf, "layout", p); err != nil {
+		s.log.Error("render", "page", name, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; form-action 'self' https:")
+	w.WriteHeader(status)
+	io.WriteString(w, buf.String())
+}
+
+// page starts a pageData for a signed-in admin, with any flash message
+// passed in the query (?notice= / ?error=).
+func (s *Server) page(r *http.Request, ss session, title, nav string) *pageData {
+	p := &pageData{Title: title, Nav: nav, User: ss.User, CSRF: ss.CSRF(),
+		Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error")}
+	p.Rooms, _ = s.roomLinks(r.Context())
+	return p
+}
+
+func (s *Server) renderLogin(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	d := map[string]any{
+		"Password": s.passwordEnabled(),
+		"Next":     safeNext(r.FormValue("next")),
+		"SSO":      s.oidc != nil,
+	}
+	if s.oidc != nil {
+		d["SSOName"] = s.oidc.cfg.ProviderName
+	}
+	s.render(w, status, "login", &pageData{Title: "Sign in", Plain: true, Error: msg, D: d})
+}
+
+// uiFail shows an error: JSON for script requests, a page otherwise.
+func (s *Server) uiFail(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if wantsJSON(r) {
+		writeJSON(w, status, map[string]any{"ok": false, "error": msg})
+		return
+	}
+	p := &pageData{Title: "Something went wrong", Error: msg, Plain: status == http.StatusUnauthorized}
+	if ss, ok := s.sessionFrom(r); ok {
+		p = s.page(r, ss, "Something went wrong", "")
+		p.Error = msg
+	}
+	s.render(w, status, "error", p)
+}
+
+func wantsJSON(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "application/json")
+}
+
+// back redirects to a page with a flash message.
+func back(w http.ResponseWriter, r *http.Request, to, notice, errMsg string) {
+	q := url.Values{}
+	if notice != "" {
+		q.Set("notice", notice)
+	}
+	if errMsg != "" {
+		q.Set("error", errMsg)
+	}
+	if len(q) > 0 {
+		to += "?" + q.Encode()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// ---- device views ----
+
+// deviceView adds what the pages show about a device.
+type deviceView struct {
+	fleetapi.Device
+	Name      string
+	Dot       string // ok, warn, bad
+	StateText string
+	Sync      string // "in sync", "updating", "error"
+	SyncDot   string
+	Can       map[string]bool
+}
+
+func (s *Server) view(d fleetapi.Device) deviceView {
+	v := deviceView{Device: d, Name: deviceName(d), Can: map[string]bool{}}
+	since := time.Since(d.LastSeen)
+	poll := time.Duration(s.opts.PollSeconds) * time.Second
+	switch {
+	case d.Live || since < poll*5/2:
+		v.Dot, v.StateText = "ok", "Online"
+	case since < 10*time.Minute:
+		v.Dot, v.StateText = "warn", "Not responding"
+	default:
+		v.Dot, v.StateText = "bad", "Offline"
+	}
+	switch {
+	case d.ConfigError != "":
+		v.Sync, v.SyncDot = "settings error", "bad"
+	case d.DesiredConfigVersion != "" && d.AppliedConfigVersion != d.DesiredConfigVersion:
+		v.Sync, v.SyncDot = "updating settings", "warn"
+	default:
+		v.Sync, v.SyncDot = "settings in sync", "ok"
+	}
+	for _, c := range d.Capabilities {
+		v.Can[c] = true
+	}
+	return v
+}
+
+func deviceName(d fleetapi.Device) string {
+	switch {
+	case d.Label != "":
+		return d.Label
+	case d.Hostname != "":
+		return d.Hostname
+	}
+	return d.ID
+}
+
+func (s *Server) roomLinks(ctx context.Context) ([]roomLink, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,label,status_json,last_seen FROM devices`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []roomLink
+	for rows.Next() {
+		var d fleetapi.Device
+		var st string
+		var seen int64
+		if err := rows.Scan(&d.ID, &d.Label, &st, &seen); err != nil {
+			return nil, err
+		}
+		json.Unmarshal([]byte(st), &d.Status)
+		d.LastSeen = time.Unix(seen, 0)
+		d.Live = s.hub.live(d.ID)
+		v := s.view(d)
+		out = append(out, roomLink{ID: d.ID, Name: v.Name, Dot: v.Dot})
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, rows.Err()
+}
+
+func (s *Server) deviceWithDesired(ctx context.Context, id string) (fleetapi.Device, error) {
+	d, err := s.loadDevice(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	if _, v, err := s.desiredConfig(ctx, d); err == nil {
+		d.DesiredConfigVersion = v
+	}
+	return d, nil
+}
+
+// ---- routes ----
+
+func (s *Server) uiRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /ui-static/", http.StripPrefix("/ui-static/", cacheShort(ui.Handler())))
+	sub, _ := fs.Sub(staticFS, "static")
+	mux.Handle("GET /ui/static/", http.StripPrefix("/ui/static/", cacheShort(http.FileServerFS(sub))))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/ui/", http.StatusFound) })
+	mux.HandleFunc("GET /ui", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/ui/", http.StatusFound) })
+
+	mux.HandleFunc("GET /ui/login", s.uiLoginPage)
+	mux.HandleFunc("POST /ui/login", s.uiLogin)
+	mux.HandleFunc("POST /ui/logout", s.uiLogout)
+	mux.HandleFunc("GET /ui/auth/start", s.oidcStart)
+	mux.HandleFunc("GET /ui/auth/callback", s.oidcCallback)
+
+	h := func(p string, f func(http.ResponseWriter, *http.Request, session)) {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			ss, ok := s.uiSession(w, r)
+			if !ok {
+				return
+			}
+			f(w, r, ss)
+		})
+	}
+	h("GET /ui/{$}", s.uiFleet)
+	h("GET /ui/devices/{id}", s.uiDevice)
+	h("GET /ui/devices/{id}/preview", func(w http.ResponseWriter, r *http.Request, _ session) { s.previewGet(w, r) })
+	h("POST /ui/devices/{id}/command", s.uiCommand)
+	h("POST /ui/devices/{id}/info", s.uiDeviceInfo)
+	h("POST /ui/devices/{id}/delete", s.uiDeviceDelete)
+	h("GET /ui/devices/{id}/settings/{section}", s.uiSettings)
+	h("POST /ui/devices/{id}/settings/{section}", s.uiSettingsSave)
+	h("GET /ui/devices/{id}/layer", s.uiLayer)
+	h("POST /ui/devices/{id}/layer", s.uiLayerSave)
+	h("GET /ui/config", s.uiLayer)
+	h("POST /ui/config", s.uiLayerSave)
+	h("GET /ui/groups", s.uiGroups)
+	h("POST /ui/groups", s.uiGroupCreate)
+	h("GET /ui/groups/{name}", s.uiLayer)
+	h("POST /ui/groups/{name}", s.uiLayerSave)
+	h("POST /ui/groups/{name}/delete", s.uiGroupDelete)
+	h("GET /ui/tokens", s.uiTokens)
+	h("POST /ui/tokens", s.uiTokenCreate)
+	h("GET /ui/content", s.uiContent)
+	h("POST /ui/content", s.uiContentUpload)
+	h("POST /ui/content/{name}/delete", s.uiContentDelete)
+	h("GET /ui/releases", s.uiReleases)
+	h("POST /ui/releases", s.uiReleaseCreate)
+	h("POST /ui/rollouts", s.uiRolloutCreate)
+	h("POST /ui/rollouts/{id}/{action}", s.uiRolloutAction)
+}
+
+func cacheShort(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		h.ServeHTTP(w, r)
+	})
+}
+
+// ---- fleet overview ----
+
+func (s *Server) uiFleet(w http.ResponseWriter, r *http.Request, ss session) {
+	devs, err := s.listDevices(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	views := make([]deviceView, 0, len(devs))
+	counts := map[string]int{}
+	for _, d := range devs {
+		v := s.view(d)
+		views = append(views, v)
+		counts[v.Dot]++
+		if v.SyncDot != "ok" {
+			counts["sync"]++
+		}
+	}
+	sort.Slice(views, func(i, j int) bool { return strings.ToLower(views[i].Name) < strings.ToLower(views[j].Name) })
+	p := s.page(r, ss, "Rooms", "devices")
+	p.Live = 5
+	p.D = map[string]any{"Devices": views, "Counts": counts, "Total": len(views)}
+	s.render(w, http.StatusOK, "fleet", p)
+}
+
+// ---- device page ----
+
+type sectionLink struct {
+	Name, Title, Group string
+	HasForm            bool
+}
+
+func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
+	id := r.PathValue("id")
+	d, err := s.deviceWithDesired(r.Context(), id)
+	if err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist (it may have been removed).")
+		return
+	}
+	s.hub.watched(id)
+	secs, _ := s.deviceSections(r.Context(), id)
+	var links []sectionLink
+	for _, sec := range secs {
+		links = append(links, sectionLink{Name: sec.Name, Title: sec.Title, Group: sec.Group, HasForm: len(sec.Fields) > 0})
+	}
+	cmds, _ := s.recentCommands(r.Context(), id, 8)
+	groups, _ := s.listGroups(r.Context())
+	member := map[string]bool{}
+	for _, g := range d.Groups {
+		member[g] = true
+	}
+	type groupBox struct {
+		Name   string
+		Member bool
+	}
+	var boxes []groupBox
+	for _, g := range groups {
+		boxes = append(boxes, groupBox{g.Name, member[g.Name]})
+		delete(member, g.Name)
+	}
+	for g := range member { // member of a group that has no config yet
+		boxes = append(boxes, groupBox{g, true})
+	}
+	sort.Slice(boxes, func(i, j int) bool { return boxes[i].Name < boxes[j].Name })
+	v := s.view(d)
+	p := s.page(r, ss, v.Name, "device:"+id)
+	p.Live = 3
+	_, hasPreview := s.hub.preview(id)
+	p.D = map[string]any{
+		"Dev": v, "Sections": links, "Commands": cmds, "Groups": boxes,
+		"HasPreview": hasPreview, "Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
+	}
+	s.render(w, http.StatusOK, "device", p)
+}
+
+// commandTimeout is how long a click waits for the device's answer.
+func commandTimeout(typ string) time.Duration {
+	if typ == fleetapi.CmdSetSection {
+		return 20 * time.Second
+	}
+	return 8 * time.Second
+}
+
+// outcome turns a command's state into a plain-language result.
+func (s *Server) outcome(c commandInfo) (ok, pending bool, msg string) {
+	switch c.State {
+	case "done":
+		if c.Message == "" {
+			return true, false, "Done."
+		}
+		return true, false, c.Message + "."
+	case "failed":
+		return false, false, "The device couldn't do that: " + c.Message
+	case "expired":
+		return false, false, c.Message
+	}
+	if !s.hub.live(c.DeviceID) {
+		return false, true, "The device isn't connected right now. It will do this if it reconnects within 2 minutes."
+	}
+	return false, true, "Sent. The device hasn't finished yet; check back in a moment."
+}
+
+// runCommand queues a command for the UI and waits briefly for the answer.
+func (s *Server) runCommand(r *http.Request, ss session, id, typ string, args any) (commandInfo, error) {
+	c, err := s.EnqueueCommand(r.Context(), id, typ, args, ss.User)
+	if err != nil {
+		return c, err
+	}
+	return s.WaitCommand(r.Context(), c.ID, commandTimeout(typ))
+}
+
+func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
+	id := r.PathValue("id")
+	typ := r.FormValue("type")
+	var args any
+	if typ == fleetapi.CmdSelectSource {
+		args = fleetapi.SelectSourceArgs{Source: r.FormValue("source")}
+	}
+	c, err := s.runCommand(r, ss, id, typ, args)
+	var ok, pending bool
+	var msg string
+	if err != nil {
+		msg = err.Error()
+	} else {
+		ok, pending, msg = s.outcome(c)
+	}
+	if wantsJSON(r) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": ok, "pending": pending, "message": msg})
+		return
+	}
+	if ok || pending {
+		back(w, r, "/ui/devices/"+id, msg, "")
+	} else {
+		back(w, r, "/ui/devices/"+id, "", msg)
+	}
+}
+
+func (s *Server) uiDeviceInfo(w http.ResponseWriter, r *http.Request, ss session) {
+	id := r.PathValue("id")
+	if _, err := s.loadDevice(r.Context(), id); err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "That device doesn't exist.")
+		return
+	}
+	if err := s.setDeviceLabel(r.Context(), id, r.FormValue("label")); err != nil {
+		back(w, r, "/ui/devices/"+id, "", err.Error())
+		return
+	}
+	groups := r.Form["group"]
+	groups = append(groups, splitList(r.FormValue("new_groups"))...)
+	if err := s.setDeviceGroups(r.Context(), id, groups); err != nil {
+		back(w, r, "/ui/devices/"+id, "", err.Error())
+		return
+	}
+	back(w, r, "/ui/devices/"+id, "Saved.", "")
+}
+
+func (s *Server) uiDeviceDelete(w http.ResponseWriter, r *http.Request, ss session) {
+	id := r.PathValue("id")
+	d, err := s.loadDevice(r.Context(), id)
+	if err != nil {
+		back(w, r, "/ui/", "", "That device was already removed.")
+		return
+	}
+	s.removeDevice(r.Context(), id)
+	s.log.Info("device removed", "id", id, "by", ss.User)
+	back(w, r, "/ui/", "Removed "+deviceName(d)+". To add it back, give it a new enrollment token.", "")
+}
+
+// ---- device settings (live, through the command channel) ----
+
+func (s *Server) settingsSection(r *http.Request) (deviceView, fleetapi.SectionSchema, error) {
+	d, err := s.deviceWithDesired(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return deviceView{}, fleetapi.SectionSchema{}, err
+	}
+	secs, err := s.deviceSections(r.Context(), d.ID)
+	if err != nil {
+		return deviceView{}, fleetapi.SectionSchema{}, err
+	}
+	for _, sec := range secs {
+		if sec.Name == r.PathValue("section") {
+			return s.view(d), sec, nil
+		}
+	}
+	return s.view(d), fleetapi.SectionSchema{}, errors.New("no such settings")
+}
+
+// managedKeys lists the keys of a section that the fleet config (global,
+// group or device layer) sets for this device.
+func (s *Server) managedKeys(ctx context.Context, d fleetapi.Device, section string) []string {
+	b, _, err := s.desiredConfig(ctx, d)
+	if err != nil {
+		return nil
+	}
+	var doc map[string]map[string]any
+	if json.Unmarshal(b, &doc) != nil {
+		return nil
+	}
+	return sortedKeysAny(doc[section])
+}
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session, status int, dv deviceView, sec fleetapi.SectionSchema, vals map[string]any, errMsg string) {
+	p := s.page(r, ss, sec.Title, "device:"+dv.ID)
+	p.Error = errMsg
+	if errMsg == "" {
+		p.Error = r.URL.Query().Get("error")
+	}
+	d := map[string]any{"Dev": dv, "Sec": sec, "Managed": s.managedKeys(r.Context(), dv.Device, sec.Name)}
+	if len(sec.Fields) > 0 {
+		d["Fields"] = fieldViews("", sec.Fields, vals, false)
+	} else {
+		b, _ := json.MarshalIndent(vals, "", "  ")
+		d["JSON"] = string(b)
+	}
+	p.D = d
+	s.render(w, status, "settings", p)
+}
+
+func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request, ss session) {
+	dv, sec, err := s.settingsSection(r)
+	if err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		return
+	}
+	s.hub.watched(dv.ID)
+	s.settingsPage(w, r, ss, http.StatusOK, dv, sec, sec.Values, "")
+}
+
+func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss session) {
+	dv, sec, err := s.settingsSection(r)
+	if err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
+		return
+	}
+	var vals map[string]any
+	if len(sec.Fields) > 0 {
+		vals, err = parseSettingsForm(sec.Fields, r.PostForm)
+		if err != nil {
+			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, submittedValues(sec.Fields, r.PostForm, ""), err.Error())
+			return
+		}
+	} else if err := json.Unmarshal([]byte(r.FormValue("json")), &vals); err != nil || vals == nil {
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, "The settings must be a JSON object: "+fmt.Sprint(err))
+		return
+	}
+	c, err := s.runCommand(r, ss, dv.ID, fleetapi.CmdSetSection, fleetapi.SetSectionArgs{Section: sec.Name, Values: vals})
+	if err != nil {
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, err.Error())
+		return
+	}
+	ok, pending, msg := s.outcome(c)
+	switch {
+	case ok:
+		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": saved on the device.", "")
+	case pending:
+		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": "+msg, "")
+	default:
+		show := vals
+		if len(sec.Fields) > 0 {
+			show = submittedValues(sec.Fields, r.PostForm, "")
+		}
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, msg)
+	}
+}
+
+// ---- groups ----
+
+type groupRow struct {
+	group
+	Members int
+	Keys    []string
+}
+
+func (s *Server) uiGroups(w http.ResponseWriter, r *http.Request, ss session) {
+	gs, err := s.listGroups(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	devs, _ := s.listDevices(r.Context())
+	count := map[string]int{}
+	for _, d := range devs {
+		for _, g := range d.Groups {
+			count[g]++
+		}
+	}
+	var rows []groupRow
+	seen := map[string]bool{}
+	for _, g := range gs {
+		var m map[string]any
+		json.Unmarshal(g.Config, &m)
+		rows = append(rows, groupRow{group: g, Members: count[g.Name], Keys: sortedKeysAny(m)})
+		seen[g.Name] = true
+	}
+	for name, n := range count {
+		if !seen[name] {
+			rows = append(rows, groupRow{group: group{Name: name}, Members: n})
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Priority != rows[j].Priority {
+			return rows[i].Priority < rows[j].Priority
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	p := s.page(r, ss, "Groups", "groups")
+	p.D = rows
+	s.render(w, http.StatusOK, "groups", p)
+}
+
+func (s *Server) uiGroupCreate(w http.ResponseWriter, r *http.Request, ss session) {
+	name := strings.TrimSpace(r.FormValue("name"))
+	prio, _ := strconv.Atoi(r.FormValue("priority"))
+	var exists int
+	if s.db.QueryRowContext(r.Context(), `SELECT 1 FROM groups WHERE name=?`, name).Scan(&exists) == nil {
+		back(w, r, "/ui/groups", "", "A group called "+name+" already exists.")
+		return
+	}
+	if err := s.saveGroup(r.Context(), group{Name: name, Priority: prio}); err != nil {
+		back(w, r, "/ui/groups", "", err.Error())
+		return
+	}
+	back(w, r, "/ui/groups/"+url.PathEscape(name), "Group created. Choose the settings it applies, then add rooms to it from each room's page.", "")
+}
+
+func (s *Server) uiGroupDelete(w http.ResponseWriter, r *http.Request, ss session) {
+	name := r.PathValue("name")
+	s.db.ExecContext(r.Context(), `DELETE FROM groups WHERE name=?`, name)
+	back(w, r, "/ui/groups", "Deleted the group "+name+". Rooms keep the name in their list until you remove it.", "")
+}
+
+// ---- config layers (global, group, device) ----
+
+type layerSection struct {
+	Name, Title string
+	Fields      []fieldView
+	SetCount    int
+	Extra       []string // keys set in the layer that the form doesn't cover
+}
+
+type layerTarget struct {
+	Kind     string // global, group, device
+	Title    string
+	Intro    string
+	Action   string
+	Back     string
+	Nav      string
+	Priority int
+	Exists   bool
+	Raw      json.RawMessage
+}
+
+func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
+	ctx := r.Context()
+	switch {
+	case r.PathValue("name") != "":
+		name := r.PathValue("name")
+		t := layerTarget{Kind: "group", Title: "Group: " + name, Action: "/ui/groups/" + url.PathEscape(name), Back: "/ui/groups", Nav: "groups",
+			Intro: "These settings apply to every room in the group. Rooms in several groups get them merged in priority order (higher wins); a room's own settings win over groups.",
+			Raw:   json.RawMessage("{}")}
+		var c string
+		if err := s.db.QueryRowContext(ctx, `SELECT priority,config_json FROM groups WHERE name=?`, name).Scan(&t.Priority, &c); err == nil {
+			t.Exists, t.Raw = true, json.RawMessage(c)
+		} else if !validGroupName(name) {
+			return t, errors.New("no such group")
+		}
+		return t, nil
+	case r.PathValue("id") != "":
+		d, err := s.loadDevice(ctx, r.PathValue("id"))
+		if err != nil {
+			return layerTarget{}, err
+		}
+		return layerTarget{Kind: "device", Title: deviceName(d) + ": fleet settings", Action: "/ui/devices/" + d.ID + "/layer", Back: "/ui/devices/" + d.ID,
+			Nav: "device:" + d.ID, Exists: true, Raw: d.Config,
+			Intro: "Settings kept by the orchestrator for this room only. They win over group and global settings, and are pushed to the room whenever they change."}, nil
+	}
+	g, err := s.globalConfig(ctx)
+	return layerTarget{Kind: "global", Title: "Settings for every room", Action: "/ui/config", Back: "/ui/", Nav: "config", Exists: true, Raw: g,
+		Intro: "Settings here apply to every room. Groups and a room's own fleet settings can override them."}, err
+}
+
+func layerMap(raw json.RawMessage) map[string]map[string]any {
+	out := map[string]map[string]any{}
+	var m map[string]json.RawMessage
+	json.Unmarshal(raw, &m)
+	for k, v := range m {
+		var sec map[string]any
+		if json.Unmarshal(v, &sec) == nil && sec != nil {
+			out[k] = sec
+		}
+	}
+	return out
+}
+
+// maskLayer hides secrets for the JSON view; unmaskLayer puts the stored
+// ones back for values left masked.
+func maskLayer(raw json.RawMessage, known map[string]fleetapi.SectionSchema) map[string]any {
+	var doc map[string]any
+	json.Unmarshal(raw, &doc)
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	for name, v := range doc {
+		if sec, ok := v.(map[string]any); ok {
+			fleetapi.MaskValues(sec, known[name].Fields)
+		}
+	}
+	return doc
+}
+
+func unmaskLayer(doc map[string]any, old json.RawMessage) {
+	var prev map[string]any
+	json.Unmarshal(old, &prev)
+	for name, v := range doc {
+		sec, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		psec, _ := prev[name].(map[string]any)
+		for k, x := range sec {
+			if x == fleetapi.Masked {
+				if pv, ok := psec[k]; ok {
+					sec[k] = pv
+				} else {
+					delete(sec, k)
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) uiLayer(w http.ResponseWriter, r *http.Request, ss session) {
+	t, err := s.layerTarget(r)
+	if err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "Not found.")
+		return
+	}
+	s.layerPage(w, r, ss, http.StatusOK, t, t.Raw, "")
+}
+
+func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, status int, t layerTarget, raw json.RawMessage, errMsg string) {
+	known, _ := s.knownSections(r.Context())
+	layer := layerMap(raw)
+	var secs []layerSection
+	for _, ks := range known {
+		if len(ks.Fields) == 0 {
+			continue
+		}
+		vals := layer[ks.Name]
+		ls := layerSection{Name: ks.Name, Title: ks.Title, Fields: fieldViews(ks.Name, ks.Fields, vals, true)}
+		covered := map[string]bool{}
+		for _, f := range ks.Fields {
+			covered[f.Key] = true
+		}
+		for k := range vals {
+			if covered[k] {
+				ls.SetCount++
+			} else {
+				ls.Extra = append(ls.Extra, k)
+			}
+		}
+		sort.Strings(ls.Extra)
+		secs = append(secs, ls)
+	}
+	sort.Slice(secs, func(i, j int) bool { return secs[i].Title < secs[j].Title })
+	b, _ := json.MarshalIndent(maskLayer(raw, known), "", "  ")
+	p := s.page(r, ss, t.Title, t.Nav)
+	if errMsg != "" {
+		p.Error = errMsg
+	}
+	p.D = map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	s.render(w, status, "layer", p)
+}
+
+func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session) {
+	t, err := s.layerTarget(r)
+	if err != nil {
+		s.uiFail(w, r, http.StatusNotFound, "Not found.")
+		return
+	}
+	var doc map[string]any
+	if r.FormValue("mode") == "json" {
+		if err := json.Unmarshal([]byte(r.FormValue("json")), &doc); err != nil || doc == nil {
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "That isn't a valid JSON object: "+fmt.Sprint(err))
+			return
+		}
+		unmaskLayer(doc, t.Raw)
+	} else {
+		known, _ := s.knownSections(r.Context())
+		json.Unmarshal(t.Raw, &doc)
+		if doc == nil {
+			doc = map[string]any{}
+		}
+		var errs []error
+		for _, ks := range known {
+			if len(ks.Fields) == 0 || !r.PostForm.Has("sec|"+ks.Name) {
+				continue
+			}
+			sec, _ := doc[ks.Name].(map[string]any)
+			if sec == nil {
+				sec = map[string]any{}
+			}
+			if err := applyLayerForm(sec, ks.Name, ks.Fields, r.PostForm); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", ks.Title, err))
+			}
+			if len(sec) == 0 {
+				delete(doc, ks.Name)
+			} else {
+				doc[ks.Name] = sec
+			}
+		}
+		if err := errors.Join(errs...); err != nil {
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+			return
+		}
+	}
+	raw, _ := json.Marshal(doc)
+	switch t.Kind {
+	case "global":
+		err = s.saveGlobal(r.Context(), raw)
+	case "group":
+		prio := t.Priority
+		if p := r.FormValue("priority"); p != "" {
+			if prio, err = strconv.Atoi(p); err != nil {
+				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "Priority must be a whole number.")
+				return
+			}
+		}
+		err = s.saveGroup(r.Context(), group{Name: r.PathValue("name"), Priority: prio, Config: raw})
+	case "device":
+		_, err = s.db.ExecContext(r.Context(), `UPDATE devices SET config_json=? WHERE id=?`, string(raw), r.PathValue("id"))
+	}
+	if err != nil {
+		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+		return
+	}
+	s.log.Info("fleet settings changed", "layer", t.Kind, "target", r.PathValue("name")+r.PathValue("id"), "by", ss.User)
+	back(w, r, t.Action, "Saved. Rooms pick up the change within a minute.", "")
+}
+
+// ---- enrollment ----
+
+func (s *Server) uiTokens(w http.ResponseWriter, r *http.Request, ss session) {
+	s.tokensPage(w, r, ss, "", "")
+}
+
+func (s *Server) tokensPage(w http.ResponseWriter, r *http.Request, ss session, newTok, errMsg string) {
+	t, err := s.listTokensData(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	gs, _ := s.listGroups(r.Context())
+	p := s.page(r, ss, "Add a room", "tokens")
+	if errMsg != "" {
+		p.Error = errMsg
+	}
+	url := s.opts.PublicURL
+	if url == "" {
+		url = "http://" + r.Host
+		if r.TLS != nil {
+			url = "https://" + r.Host
+		}
+	}
+	p.D = map[string]any{"Tokens": t, "New": newTok, "Groups": gs, "URL": url, "Now": time.Now()}
+	s.render(w, http.StatusOK, "tokens", p)
+}
+
+func (s *Server) uiTokenCreate(w http.ResponseWriter, r *http.Request, ss session) {
+	groups := append(r.Form["group"], splitList(r.FormValue("new_groups"))...)
+	for _, g := range groups {
+		if !validGroupName(g) {
+			s.tokensPage(w, r, ss, "", fmt.Sprintf("Group name %q: use letters, numbers, spaces, - _ or .", g))
+			return
+		}
+	}
+	exp := r.FormValue("expires_in")
+	if exp == "never" {
+		exp = ""
+	}
+	info, err := s.CreateEnrollmentToken(r.Context(), tokenReq{
+		Label: strings.TrimSpace(r.FormValue("label")), Reusable: r.FormValue("reusable") == "on",
+		Groups: groups, ExpiresIn: exp,
+	})
+	if err != nil {
+		s.tokensPage(w, r, ss, "", err.Error())
+		return
+	}
+	s.log.Info("enrollment token created", "id", info.ID, "by", ss.User)
+	s.tokensPage(w, r, ss, info.Token, "")
+}
+
+// ---- content ----
+
+func (s *Server) uiContent(w http.ResponseWriter, r *http.Request, ss session) {
+	c, err := s.listContent(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	p := s.page(r, ss, "Content", "content")
+	p.D = c
+	s.render(w, http.StatusOK, "content", p)
+}
+
+func (s *Server) uiContentUpload(w http.ResponseWriter, r *http.Request, ss session) {
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		back(w, r, "/ui/content", "", "Choose a file to upload.")
+		return
+	}
+	defer f.Close()
+	name := strings.TrimSpace(r.FormValue("name"))
+	if name == "" {
+		name = filepath.Base(hdr.Filename)
+	}
+	if !validContentName(name) {
+		back(w, r, "/ui/content", "", "That file name can't be used. Avoid slashes and leading dots.")
+		return
+	}
+	if _, err := s.storeContent(r.Context(), name, hdr.Header.Get("Content-Type"), f); err != nil {
+		s.internal(w, err)
+		return
+	}
+	back(w, r, "/ui/content", "Uploaded "+name+".", "")
+}
+
+func (s *Server) uiContentDelete(w http.ResponseWriter, r *http.Request, ss session) {
+	n := r.PathValue("name")
+	if !validContentName(n) {
+		back(w, r, "/ui/content", "", "Bad file name.")
+		return
+	}
+	s.db.ExecContext(r.Context(), `DELETE FROM content WHERE name=?`, n)
+	os.Remove(filepath.Join(s.opts.ContentDir, n))
+	back(w, r, "/ui/content", "Deleted "+n+".", "")
+}
+
+// ---- releases & rollouts ----
+
+func (s *Server) uiReleases(w http.ResponseWriter, r *http.Request, ss session) {
+	rel, err := s.listReleases(r.Context())
+	ro, err2 := s.loadRollouts(r.Context(), "")
+	if err := errors.Join(err, err2); err != nil {
+		s.internal(w, err)
+		return
+	}
+	gs, _ := s.listGroups(r.Context())
+	p := s.page(r, ss, "Software updates", "releases")
+	p.D = map[string]any{"Releases": rel, "Rollouts": ro, "Groups": gs}
+	s.render(w, http.StatusOK, "releases", p)
+}
+
+func (s *Server) uiReleaseCreate(w http.ResponseWriter, r *http.Request, ss session) {
+	x := release{Version: strings.TrimSpace(r.FormValue("version")), BundleURL: strings.TrimSpace(r.FormValue("bundle_url")),
+		SHA256: strings.TrimSpace(r.FormValue("sha256")), Notes: r.FormValue("notes"), CreatedAt: s.now()}
+	if x.Version == "" || x.BundleURL == "" {
+		back(w, r, "/ui/releases", "", "A release needs a version and a bundle URL.")
+		return
+	}
+	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO releases(version,bundle_url,sha256,notes,created_at) VALUES(?,?,?,?,?)`,
+		x.Version, x.BundleURL, x.SHA256, x.Notes, x.CreatedAt.Unix()); err != nil {
+		s.internal(w, err)
+		return
+	}
+	back(w, r, "/ui/releases", "Release "+x.Version+" added. Start a rollout to install it.", "")
+}
+
+func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss session) {
+	relID, _ := strconv.ParseInt(r.FormValue("release_id"), 10, 64)
+	var stages []int
+	for _, p := range splitList(strings.ReplaceAll(r.FormValue("stages"), "%", "")) {
+		n, err := strconv.Atoi(p)
+		if err != nil {
+			back(w, r, "/ui/releases", "", "Stages must be percentages like 10, 50, 100.")
+			return
+		}
+		stages = append(stages, n)
+	}
+	if len(stages) == 0 {
+		stages = []int{10, 50, 100}
+	}
+	if !validStages(stages) {
+		back(w, r, "/ui/releases", "", "Stages must go up and end at 100 or less, like 10, 50, 100.")
+		return
+	}
+	thr, err := strconv.ParseFloat(r.FormValue("failure_threshold"), 64)
+	if err != nil || thr <= 0 || thr > 100 {
+		thr = 20
+	}
+	var one int
+	if err := s.db.QueryRowContext(r.Context(), `SELECT 1 FROM releases WHERE id=?`, relID).Scan(&one); err != nil {
+		back(w, r, "/ui/releases", "", "Pick a release.")
+		return
+	}
+	st, _ := json.Marshal(stages)
+	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO rollouts(release_id,group_name,stages_json,failure_threshold,created_at) VALUES(?,?,?,?,?)`,
+		relID, r.FormValue("group"), string(st), thr/100, s.now().Unix()); err != nil {
+		s.internal(w, err)
+		return
+	}
+	back(w, r, "/ui/releases", "Rollout started.", "")
+}
+
+func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss session) {
+	id := r.PathValue("id")
+	x, err := s.loadRollouts(r.Context(), "WHERE r.id=?", id)
+	if err != nil || len(x) == 0 {
+		back(w, r, "/ui/releases", "", "No such rollout.")
+		return
+	}
+	ro := x[0]
+	switch r.PathValue("action") {
+	case "advance":
+		if ro.State != "active" {
+			back(w, r, "/ui/releases", "", "That rollout is "+ro.State+".")
+			return
+		}
+		if ro.Stage+1 >= len(ro.Stages) {
+			s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='done' WHERE id=?`, ro.ID)
+		} else {
+			s.db.ExecContext(r.Context(), `UPDATE rollouts SET stage=stage+1 WHERE id=?`, ro.ID)
+		}
+		back(w, r, "/ui/releases", "Rollout moved on.", "")
+	case "halt":
+		s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='halted' WHERE id=?`, ro.ID)
+		back(w, r, "/ui/releases", "Rollout stopped.", "")
+	default:
+		back(w, r, "/ui/releases", "", "Unknown action.")
+	}
+}
+
+// ---- content storage (shared with the API) ----
 
 // storeContent writes an upload atomically into ContentDir and records it.
 func (s *Server) storeContent(ctx context.Context, name, ctype string, r io.Reader) (contentInfo, error) {
@@ -63,164 +1214,11 @@ func mimeByName(n string) string {
 	return "application/octet-stream"
 }
 
-var uiTmpl = template.Must(template.New("ui").Funcs(template.FuncMap{
-	"ago": func(t time.Time) string {
-		if t.Unix() <= 0 {
-			return "never"
-		}
-		return time.Since(t).Round(time.Second).String() + " ago"
-	},
-	"join":   strings.Join,
-	"keys":   sortedKeys,
-	"string": func(b []byte) string { return string(b) },
-}).Parse(`
-{{define "head"}}<!doctype html><html><head><meta charset="utf-8"><title>roomnode orchestrator</title>
-<style>body{font-family:system-ui,sans-serif;margin:2rem;max-width:72rem}table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid #ddd;padding:.35rem .5rem;text-align:left;vertical-align:top;font-size:.9rem}
-nav a{margin-right:1rem}code,pre{font-size:.8rem}.err{color:#b00}</style></head><body>
-<nav><b>roomnode</b> &nbsp; <a href="/ui/">Devices</a><a href="/ui/groups">Groups</a><a href="/ui/tokens">Enrollment</a>
-<a href="/ui/releases">Releases</a><a href="/ui/content">Content</a><a href="/ui/logout">Log out</a></nav><hr>{{end}}
-{{define "foot"}}<p><small>JSON API under /api/v1 — see orchestrator/README.md</small></p></body></html>{{end}}
-
-{{define "login"}}<!doctype html><html><head><meta charset="utf-8"><title>roomnode login</title></head>
-<body style="font-family:system-ui;margin:4rem"><h1>roomnode orchestrator</h1>{{if .}}<p style="color:#b00">{{.}}</p>{{end}}
-<form method="post" action="/ui/login"><input type="password" name="password" placeholder="Admin password" autofocus>
-<button>Log in</button></form></body></html>{{end}}
-
-{{define "devices"}}{{template "head"}}<h2>Devices ({{len .}})</h2>
-<table><tr><th>ID / host</th><th>Model</th><th>Version</th><th>IPs</th><th>Source</th><th>Add-ons</th><th>Groups</th><th>Config</th><th>Last seen</th></tr>
-{{range .}}<tr><td><code>{{.ID}}</code><br>{{.Hostname}}</td><td>{{.Model}} {{.Arch}}</td><td>{{.Version}}</td><td>{{join .IPs ", "}}</td>
-<td>{{.CurrentSource}}</td><td>{{$a := .Addons}}{{range keys .Addons}}{{.}}: {{index $a .}}<br>{{end}}</td><td>{{join .Groups ", "}}</td>
-<td>{{if eq .AppliedConfigVersion .DesiredConfigVersion}}in sync{{else}}pending ({{.AppliedConfigVersion}} → {{.DesiredConfigVersion}}){{end}}
-{{if .ConfigError}}<br><span class="err">{{.ConfigError}}</span>{{end}}</td><td>{{ago .LastSeen}}</td></tr>{{end}}</table>{{template "foot"}}{{end}}
-
-{{define "groups"}}{{template "head"}}<h2>Groups</h2><p>Config layers merge global &lt; groups (by priority) &lt; device.</p>
-<h3>Global</h3><pre>{{string .Global}}</pre>
-<table><tr><th>Name</th><th>Priority</th><th>Config</th></tr>{{range .Groups}}<tr><td>{{.Name}}</td><td>{{.Priority}}</td><td><pre>{{string .Config}}</pre></td></tr>{{end}}</table>
-{{template "foot"}}{{end}}
-
-{{define "tokens"}}{{template "head"}}<h2>Enrollment tokens</h2>
-{{if .New}}<p>New token (copy it now, it is not shown again): <code>{{.New}}</code></p>{{end}}
-<form method="post" action="/ui/tokens">Label <input name="label"> Groups (comma) <input name="groups"> Expires in <input name="expires_in" placeholder="72h" size="6">
-<label><input type="checkbox" name="reusable" value="1"> reusable</label> <button>Create</button></form>
-<table><tr><th>ID</th><th>Label</th><th>Reusable</th><th>Groups</th><th>Expires</th><th>Uses</th></tr>
-{{range .Tokens}}<tr><td>{{.ID}}</td><td>{{.Label}}</td><td>{{.Reusable}}</td><td>{{join .Groups ", "}}</td><td>{{if .ExpiresAt}}{{.ExpiresAt.Format "2006-01-02 15:04"}}{{else}}never{{end}}</td><td>{{.Uses}}</td></tr>{{end}}</table>
-{{template "foot"}}{{end}}
-
-{{define "releases"}}{{template "head"}}<h2>Releases</h2>
-<table><tr><th>ID</th><th>Version</th><th>Bundle</th><th>Created</th></tr>{{range .Releases}}<tr><td>{{.ID}}</td><td>{{.Version}}</td><td><code>{{.BundleURL}}</code></td><td>{{.CreatedAt.Format "2006-01-02 15:04"}}</td></tr>{{end}}</table>
-<h2>Rollouts</h2><table><tr><th>ID</th><th>Version</th><th>Group</th><th>Stage</th><th>State</th><th>Results</th></tr>
-{{range .Rollouts}}<tr><td>{{.ID}}</td><td>{{.Version}}</td><td>{{or .Group "all"}}</td><td>{{index .Stages .Stage}}% ({{.Stage}}/{{len .Stages}})</td><td>{{.State}}</td>
-<td>{{range $k, $v := .Counts}}{{$k}}: {{$v}} {{end}}</td></tr>{{end}}</table>{{template "foot"}}{{end}}
-
-{{define "content"}}{{template "head"}}<h2>Content</h2>
-<form method="post" action="/api/v1/content" enctype="multipart/form-data"><input type="file" name="file"> <button>Upload</button></form>
-<table><tr><th>Name</th><th>Size</th><th>Type</th><th>SHA-256</th></tr>{{range .}}<tr><td><a href="{{.URL}}">{{.Name}}</a></td><td>{{.Size}}</td><td>{{.ContentType}}</td><td><code>{{.SHA256}}</code></td></tr>{{end}}</table>
-{{template "foot"}}{{end}}
-`))
-
-func (s *Server) uiRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/ui/", http.StatusFound) })
-	mux.HandleFunc("GET /ui/login", func(w http.ResponseWriter, r *http.Request) { s.render(w, "login", "") })
-	mux.HandleFunc("POST /ui/login", s.uiLogin)
-	mux.HandleFunc("GET /ui/logout", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie("roomnode_admin"); err == nil {
-			s.db.ExecContext(r.Context(), `DELETE FROM admin_tokens WHERE hash=?`, hashSecret(c.Value))
-		}
-		http.SetCookie(w, &http.Cookie{Name: "roomnode_admin", Path: "/", MaxAge: -1})
-		http.Redirect(w, r, "/ui/login", http.StatusSeeOther)
-	})
-	ui := func(p string, h http.HandlerFunc) {
-		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
-			if !s.isAdmin(r) {
-				http.Redirect(w, r, "/ui/login", http.StatusSeeOther)
-				return
-			}
-			h(w, r)
-		})
+func sortedKeysAny(m map[string]any) []string {
+	k := make([]string, 0, len(m))
+	for x := range m {
+		k = append(k, x)
 	}
-	ui("GET /ui/{$}", func(w http.ResponseWriter, r *http.Request) {
-		d, err := s.listDevices(r.Context())
-		if err != nil {
-			s.internal(w, err)
-			return
-		}
-		s.render(w, "devices", d)
-	})
-	ui("GET /ui/groups", func(w http.ResponseWriter, r *http.Request) {
-		g, err := s.listGroups(r.Context())
-		gl, err2 := s.globalConfig(r.Context())
-		if err != nil || err2 != nil {
-			s.internal(w, err)
-			return
-		}
-		s.render(w, "groups", map[string]any{"Groups": g, "Global": []byte(gl)})
-	})
-	ui("GET /ui/tokens", func(w http.ResponseWriter, r *http.Request) { s.uiTokens(w, r, "") })
-	ui("POST /ui/tokens", func(w http.ResponseWriter, r *http.Request) {
-		var groups []string
-		for _, g := range strings.Split(r.FormValue("groups"), ",") {
-			if g = strings.TrimSpace(g); g != "" {
-				groups = append(groups, g)
-			}
-		}
-		info, err := s.CreateEnrollmentToken(r.Context(), tokenReq{
-			Label: r.FormValue("label"), Reusable: r.FormValue("reusable") == "1",
-			Groups: groups, ExpiresIn: r.FormValue("expires_in"),
-		})
-		if err != nil {
-			httpErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		s.uiTokens(w, r, info.Token)
-	})
-	ui("GET /ui/releases", func(w http.ResponseWriter, r *http.Request) {
-		rel, err := s.listReleases(r.Context())
-		ro, err2 := s.loadRollouts(r.Context(), "")
-		if err != nil || err2 != nil {
-			s.internal(w, err)
-			return
-		}
-		s.render(w, "releases", map[string]any{"Releases": rel, "Rollouts": ro})
-	})
-	ui("GET /ui/content", func(w http.ResponseWriter, r *http.Request) {
-		c, err := s.listContent(r.Context())
-		if err != nil {
-			s.internal(w, err)
-			return
-		}
-		s.render(w, "content", c)
-	})
-}
-
-func (s *Server) uiTokens(w http.ResponseWriter, r *http.Request, newTok string) {
-	t, err := s.listTokensData(r.Context())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	s.render(w, "tokens", map[string]any{"Tokens": t, "New": newTok})
-}
-
-func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.checkPassword(r.FormValue("password")) {
-		w.WriteHeader(http.StatusUnauthorized)
-		s.render(w, "login", "Wrong password")
-		return
-	}
-	tok, exp, err := s.issueAdminToken(r.Context())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: "roomnode_admin", Value: tok, Path: "/", Expires: exp,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
-	http.Redirect(w, r, "/ui/", http.StatusSeeOther)
-}
-
-func (s *Server) render(w http.ResponseWriter, name string, data any) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := uiTmpl.ExecuteTemplate(w, name, data); err != nil {
-		s.log.Error("render", "tmpl", name, "err", err)
-	}
+	sort.Strings(k)
+	return k
 }

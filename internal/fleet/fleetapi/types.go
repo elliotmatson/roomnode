@@ -9,11 +9,27 @@
 //	POST /api/v1/device/config/applied  ConfigApplied  -> 204
 //	POST /api/v1/device/update/result   UpdateResult   -> 204
 //	GET  /content/{name}                               -> file bytes
+//
+// Added with the command channel. A device only uses them when the heartbeat
+// response lists the matching Features, so new devices keep working with old
+// orchestrators (and old devices simply never call them):
+//
+//	GET  /api/v1/device/commands?wait=25s                -> CommandPoll (long-poll)
+//	POST /api/v1/device/commands/{id}/result  CommandResult -> 204
+//	POST /api/v1/device/schema          SchemaReport     -> 204
+//	PUT  /api/v1/device/preview         image/jpeg body  -> 204
+//
+// Devices sit behind NAT and only make outbound calls, so the orchestrator
+// queues commands and the device keeps a long-poll open to receive them
+// within a second or two, then acknowledges each with a CommandResult.
 package fleetapi
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+
+	"github.com/elliotmatson/roomnode/internal/config"
 )
 
 // EnrollRequest exchanges an enrollment token for a per-device credential.
@@ -41,6 +57,24 @@ type Status struct {
 	IPs           []string          `json:"ips,omitempty"`
 	CurrentSource string            `json:"current_source,omitempty"`
 	Addons        map[string]string `json:"addons,omitempty"` // add-on name -> state ("running", "stopped", "error: ...")
+	// The fields below are optional; older devices don't send them.
+	Screen       *Screen  `json:"screen,omitempty"`
+	Sources      []Source `json:"sources,omitempty"`      // what the display can show
+	Capabilities []string `json:"capabilities,omitempty"` // command types the device accepts (Cmd*)
+}
+
+// Screen is live detail about what is on the display.
+type Screen struct {
+	Connected  bool   `json:"connected"` // the current source is delivering video
+	Resolution string `json:"resolution,omitempty"`
+	FrameRate  string `json:"frame_rate,omitempty"`
+	AirPlay    string `json:"airplay,omitempty"` // "mirroring", "ready", "off", "error: ..."
+}
+
+// Source is one thing the display can show.
+type Source struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "ndi", "airplay", "web", "slides", "idle"
 }
 
 // Heartbeat is sent periodically by the device.
@@ -63,6 +97,129 @@ type HeartbeatResponse struct {
 	ConfigVersion string  `json:"config_version"` // desired config version; pull if != applied
 	Update        *Update `json:"update,omitempty"`
 	PollSeconds   int     `json:"poll_seconds,omitempty"`
+	// Features the orchestrator supports (FeatureCommands, FeatureSchema).
+	// Older orchestrators send none, and the device then skips those calls.
+	Features []string `json:"features,omitempty"`
+	// SchemaHash is the hash of the SchemaReport the orchestrator has stored
+	// for this device; the device sends its schema again when it differs.
+	SchemaHash string `json:"schema_hash,omitempty"`
+}
+
+// Orchestrator features advertised in HeartbeatResponse.Features.
+const (
+	FeatureCommands = "commands" // long-poll command channel and preview upload
+	FeatureSchema   = "schema"   // settings schema reporting
+)
+
+// Command types.
+const (
+	CmdSelectSource = "select_source" // SelectSourceArgs
+	CmdIdentify     = "identify"      // no args
+	CmdRestart      = "restart"       // restart roomnoded; acknowledged before it happens
+	CmdReboot       = "reboot"        // reboot the device; acknowledged before it happens
+	CmdSetSection   = "set_section"   // SetSectionArgs
+	CmdPreview      = "preview"       // upload a fresh screen preview now
+)
+
+// Command is one queued instruction for a device.
+type Command struct {
+	ID        int64           `json:"id"`
+	Type      string          `json:"type"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// SelectSourceArgs are the arguments of CmdSelectSource.
+type SelectSourceArgs struct {
+	Source string `json:"source"`
+}
+
+// SetSectionArgs are the arguments of CmdSetSection. Values are overlaid on
+// the section's current settings, like a device dashboard form submit: keys
+// that are absent keep their value, and an absent password field stays
+// unchanged. The device validates (config.Section.Set) and reports errors
+// in the CommandResult.
+type SetSectionArgs struct {
+	Section string         `json:"section"`
+	Values  map[string]any `json:"values"`
+}
+
+// CommandPoll is the long-poll response.
+type CommandPoll struct {
+	Commands []Command `json:"commands"`
+	// Watch is true while someone has the device open in the orchestrator;
+	// the device then uploads a screen preview every PreviewSeconds.
+	Watch          bool `json:"watch,omitempty"`
+	PreviewSeconds int  `json:"preview_seconds,omitempty"`
+}
+
+// CommandResult acknowledges a command.
+type CommandResult struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`   // shown to the admin when !OK
+	Message string `json:"message,omitempty"` // optional detail when OK
+}
+
+// SectionSchema describes one config.Section so the orchestrator can render
+// a settings form. Values are the section's public settings, with every
+// password field that is set replaced by Masked.
+type SectionSchema struct {
+	Name   string         `json:"name"`
+	Title  string         `json:"title"`
+	Group  string         `json:"group,omitempty"`
+	Fields []config.Field `json:"fields,omitempty"`
+	Values map[string]any `json:"values,omitempty"`
+}
+
+// Masked stands in for a secret that is set. It never leaves the device
+// with the real value, and sending it back means "unchanged".
+const Masked = "********"
+
+// MaskValues replaces secrets in a section's values with Masked: every
+// "password" field and, for a section without a schema, any key that looks
+// like a secret. Empty secrets stay empty so "not set" stays visible.
+func MaskValues(vals map[string]any, fields []config.Field) {
+	mask := func(k string) {
+		v, ok := vals[k]
+		if !ok || v == nil {
+			return
+		}
+		if s, ok := v.(string); ok && s == "" {
+			return
+		}
+		vals[k] = Masked
+	}
+	if len(fields) == 0 {
+		for k := range vals {
+			if LooksSecret(k) {
+				mask(k)
+			}
+		}
+		return
+	}
+	for _, f := range fields {
+		if f.Type == "password" {
+			mask(f.Key)
+		}
+	}
+}
+
+// LooksSecret guesses from a settings key whether it holds a secret.
+func LooksSecret(k string) bool {
+	k = strings.ToLower(k)
+	for _, w := range []string{"password", "secret", "token", "key", "hash", "credential"} {
+		if strings.Contains(k, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// SchemaReport is sent after enrolling and whenever the schema or values
+// change (the device compares Hash with HeartbeatResponse.SchemaHash).
+type SchemaReport struct {
+	Hash     string          `json:"hash"`
+	Sections []SectionSchema `json:"sections"`
 }
 
 // DesiredConfig is the merged (global < groups < device) config document,
@@ -88,7 +245,8 @@ type UpdateResult struct {
 
 // Device is the orchestrator's inventory record (admin API).
 type Device struct {
-	ID string `json:"id"`
+	ID    string `json:"id"`
+	Label string `json:"label,omitempty"` // friendly name set by an admin, e.g. "Fellowship Hall"
 	Status
 	Groups               []string        `json:"groups"`
 	Config               json.RawMessage `json:"config,omitempty"` // device-level layer
@@ -97,4 +255,6 @@ type Device struct {
 	ConfigError          string          `json:"config_error,omitempty"`
 	LastSeen             time.Time       `json:"last_seen"`
 	EnrolledAt           time.Time       `json:"enrolled_at"`
+	// Live is true while the device holds the command channel open.
+	Live bool `json:"live,omitempty"`
 }

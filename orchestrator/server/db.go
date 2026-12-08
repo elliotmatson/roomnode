@@ -79,6 +79,30 @@ CREATE TABLE IF NOT EXISTS update_results (
 );
 `
 
+// migrations upgrade a database created by schema (version 0) in place.
+// migrations[i] takes the DB to PRAGMA user_version i+1. Append only; never
+// edit a released migration.
+var migrations = []string{
+	// 1: OIDC user on sessions, device names, settings schema, command channel.
+	`ALTER TABLE admin_tokens ADD COLUMN user TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN label TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN schema_json TEXT NOT NULL DEFAULT '';
+	ALTER TABLE devices ADD COLUMN schema_hash TEXT NOT NULL DEFAULT '';
+	CREATE TABLE IF NOT EXISTS commands (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		device_id TEXT NOT NULL,
+		type TEXT NOT NULL,
+		args_json TEXT NOT NULL DEFAULT '{}',
+		state TEXT NOT NULL DEFAULT 'queued',
+		message TEXT NOT NULL DEFAULT '',
+		created_by TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		sent_at INTEGER NOT NULL DEFAULT 0,
+		done_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS commands_device ON commands(device_id, state, id);`,
+}
+
 func openDB(path string) (*sql.DB, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", path)
 	db, err := sql.Open("sqlite", dsn)
@@ -91,5 +115,36 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// migrate applies the migrations the DB hasn't had yet, each in its own
+// transaction together with the version bump.
+func migrate(db *sql.DB) error {
+	var v int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return fmt.Errorf("migrate: read version: %w", err)
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migrate to v%d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, i+1)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migrate to v%d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("migrate to v%d: %w", i+1, err)
+		}
+	}
+	return nil
 }

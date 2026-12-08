@@ -1,0 +1,66 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Software updates</h1>
+  <p>Add a release, then roll it out in stages. A rollout stops by itself if too many rooms fail to update.</p>
+</div>
+<div class="rn-card">
+  <h2>Rollouts</h2>
+  {{- if .D.Rollouts}}
+  <table class="rn-table">
+    <thead><tr><th>Release</th><th>Rooms</th><th>Stage</th><th>State</th><th>Progress</th><th></th></tr></thead>
+    <tbody>
+    {{- range .D.Rollouts}}
+    <tr>
+      <td><b>{{.Version}}</b></td>
+      <td>{{or .Group "every room"}}</td>
+      <td>{{stage .}} <small class="rn-muted">of {{range $i, $s := .Stages}}{{if $i}}, {{end}}{{$s}}%{{end}}</small></td>
+      <td><span class="rn-pill {{if eq .State "active"}}info{{else if eq .State "done"}}ok{{else}}bad{{end}}">{{.State}}</span></td>
+      <td>{{range $k, $v := .Counts}}<span class="rn-pill">{{$k}} {{$v}}</span> {{else}}<span class="rn-muted">—</span>{{end}}</td>
+      <td>{{if eq .State "active"}}
+        <form class="inline" method="post" action="/ui/rollouts/{{.ID}}/advance"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="secondary small">Next stage</button></form>
+        <form class="inline" method="post" action="/ui/rollouts/{{.ID}}/halt" data-confirm="Stop this rollout?"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger small">Stop</button></form>
+      {{end}}</td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  {{- else}}<p class="rn-muted">No rollouts yet.</p>{{end}}
+</div>
+<div class="rn-grid two">
+  <div class="rn-card">
+    <h2>Start a rollout</h2>
+    {{- if .D.Releases}}
+    <form method="post" action="/ui/rollouts">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="rn-field"><label for="release_id">Release</label>
+        <select id="release_id" name="release_id">{{range .D.Releases}}<option value="{{.ID}}">{{.Version}}</option>{{end}}</select></div>
+      <div class="rn-field"><label for="group">Rooms</label>
+        <select id="group" name="group"><option value="">Every room</option>{{range .D.Groups}}<option value="{{.Name}}">Group: {{.Name}}</option>{{end}}</select></div>
+      <div class="rn-field"><label for="stages">Stages</label><input type="text" id="stages" name="stages" value="10, 50, 100"><small>Share of rooms updated at each stage, in percent.</small></div>
+      <div class="rn-field"><label for="failure_threshold">Stop if this many fail (percent)</label><input type="number" id="failure_threshold" name="failure_threshold" value="20" min="1" max="100"></div>
+      <button type="submit">Start</button>
+    </form>
+    {{- else}}<p class="rn-muted">Add a release first.</p>{{end}}
+  </div>
+  <div class="rn-card">
+    <h2>Add a release</h2>
+    <form method="post" action="/ui/releases">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <div class="rn-field"><label for="version">Version</label><input type="text" id="version" name="version" required placeholder="e.g. 0.9.0"></div>
+      <div class="rn-field"><label for="bundle_url">Bundle URL</label><input type="url" id="bundle_url" name="bundle_url" required></div>
+      <div class="rn-field"><label for="sha256">SHA-256</label><input type="text" id="sha256" name="sha256" spellcheck="false"></div>
+      <div class="rn-field"><label for="notes">Notes</label><textarea id="notes" name="notes" rows="3"></textarea></div>
+      <button type="submit">Add</button>
+    </form>
+  </div>
+</div>
+{{- if .D.Releases}}
+<div class="rn-card">
+  <h2>Releases</h2>
+  <table class="rn-table">
+    <thead><tr><th>Version</th><th>Added</th><th>Notes</th></tr></thead>
+    <tbody>{{range .D.Releases}}<tr><td><a href="{{.BundleURL}}">{{.Version}}</a></td><td>{{when .CreatedAt}}</td><td>{{.Notes}}</td></tr>{{end}}</tbody>
+  </table>
+</div>
+{{- end}}
+{{end}}

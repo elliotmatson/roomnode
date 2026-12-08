@@ -55,3 +55,38 @@ Notes for the lead:
 - The applied config version is kept in memory, so after an agent restart the
   client re-pulls and re-imports the desired config once (Import must be
   idempotent, which `config.Section.Set` already requires).
+
+## Remote control (command channel)
+
+When the orchestrator advertises the `commands` and `schema` features, the
+client also long-polls for commands and reports its settings schema. Each
+hook is optional; a nil hook makes the device report it can't do that, and the
+orchestrator greys the control out.
+
+```go
+fc := fleet.New(fleet.Options{
+	// ...as above...
+	Screen:       func() fleetapi.Screen { ... },   // signal, resolution, frame rate, AirPlay state
+	ListSources:  func() []fleetapi.Source { ... }, // names + kinds for the source tiles
+	SelectSource: mgr.Select,
+	Identify:     nil,                              // e.g. flash the room name on screen
+	Restart:      func() error { stop(); return nil },              // clean exit; systemd restarts
+	Reboot:       func() error { return exec.Command("systemctl", "reboot").Run() },
+	Snapshot:     nil,                              // func(ctx) ([]byte, error): small JPEG/PNG of the screen
+	Sections:     cfg,                              // *store.Store: schemas + set_section
+})
+```
+
+- **Restart / Reboot** run ~300 ms after the result is reported, so the
+  orchestrator sees the acknowledgement.
+- **Sections**: every section but `fleet` is reported with its `config.Field`
+  schema and current `Get()` values, secrets masked (password fields, and
+  secret-looking keys of sections without a schema). It is re-sent only when
+  its hash changes. `set_section` overlays the sent values on `Get()` the way
+  the dashboard form does: password keys are dropped first and a masked or
+  empty password is skipped, so the section's `Set` (which decodes over its
+  current values) keeps the stored secret. `Set` validates; its error is
+  reported back to the admin.
+- **Snapshot** is called only while an admin has the room open (every
+  `preview_seconds`, default 4 s) or on a `preview` command, with a 10 s
+  timeout. Return a JPEG or PNG up to 2 MiB; keep it small (e.g. 640 px wide).

@@ -1,0 +1,34 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Groups</h1>
+  <p>Groups share settings between rooms, like every room in one building. A room can be in several groups; add it from the room's page.</p>
+</div>
+<div class="rn-card">
+  {{- if .D}}
+  <table class="rn-table">
+    <thead><tr><th>Group</th><th>Rooms</th><th>Priority</th><th>Sets</th></tr></thead>
+    <tbody>
+    {{- range .D}}
+    <tr>
+      <td><a href="/ui/groups/{{.Name}}"><b>{{.Name}}</b></a></td>
+      <td>{{.Members}}</td>
+      <td>{{.Priority}}</td>
+      <td>{{if .Keys}}{{join .Keys ", "}}{{else}}<span class="rn-muted">nothing yet</span>{{end}}</td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  {{- else}}
+  <p class="rn-muted">No groups yet.</p>
+  {{- end}}
+</div>
+<div class="rn-card narrow">
+  <h2>New group</h2>
+  <form method="post" action="/ui/groups">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" required maxlength="64" placeholder="e.g. North campus"></div>
+    <div class="rn-field"><label for="priority">Priority</label><input type="number" id="priority" name="priority" value="0"><small>When a room is in several groups, the higher priority wins.</small></div>
+    <button type="submit">Create</button>
+  </form>
+</div>
+{{end}}

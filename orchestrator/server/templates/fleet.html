@@ -1,0 +1,36 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Rooms</h1>
+  <p>Every room that has joined this fleet. Click one to see its screen and control it.</p>
+</div>
+<div id="live" data-live-id="fleet">
+<div class="rn-grid rn-stats">
+  <div class="rn-card rn-stat"><b>{{.D.Total}}</b><span>rooms</span></div>
+  <div class="rn-card rn-stat"><b>{{or (index .D.Counts "ok") 0}}</b><span><span class="rn-dot ok"></span> online</span></div>
+  <div class="rn-card rn-stat"><b>{{or (index .D.Counts "warn") 0}}</b><span><span class="rn-dot warn"></span> not responding</span></div>
+  <div class="rn-card rn-stat"><b>{{or (index .D.Counts "bad") 0}}</b><span><span class="rn-dot bad"></span> offline</span></div>
+</div>
+<div class="rn-card">
+  {{- if .D.Devices}}
+  <table class="rn-table">
+    <thead><tr><th>Room</th><th>Status</th><th>Showing</th><th>Last seen</th><th>Groups</th><th>Version</th><th>Settings</th></tr></thead>
+    <tbody>
+    {{- range .D.Devices}}
+    <tr>
+      <td><a href="/ui/devices/{{.ID}}"><b>{{.Name}}</b></a>{{if and .Label .Hostname}}<br><small class="rn-muted">{{.Hostname}}</small>{{end}}</td>
+      <td><span class="rn-pill {{.Dot}}"><span class="rn-dot {{.Dot}}"></span>{{.StateText}}</span></td>
+      <td>{{or .CurrentSource "—"}}{{if .Screen}}{{if not .Screen.Connected}} <small class="rn-muted">(no signal)</small>{{end}}{{end}}</td>
+      <td title="{{when .LastSeen}}">{{if .Live}}now{{else}}{{ago .LastSeen}}{{end}}</td>
+      <td>{{range .Groups}}<span class="rn-pill">{{.}}</span> {{else}}<span class="rn-muted">—</span>{{end}}</td>
+      <td>{{or .Version "—"}}</td>
+      <td><span class="rn-pill {{.SyncDot}}">{{.Sync}}</span></td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  {{- else}}
+  <p>No rooms yet. <a href="/ui/tokens">Make an enrollment token</a> and enter it on a room's own dashboard (Settings → Fleet) to add it.</p>
+  {{- end}}
+</div>
+</div>
+{{end}}
