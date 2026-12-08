@@ -27,7 +27,7 @@ jobs:
       - run: go test -race ./...
 
   build:
-    name: build roomnoded (${{ matrix.goarch }})
+    name: build device binaries (${{ matrix.goarch }})
     needs: go
     runs-on: ubuntu-latest
     strategy:
@@ -47,14 +47,35 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           version="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
-          go build -trimpath -ldflags "-s -w -X main.version=${version}" \
-            -o "dist/roomnoded-linux-${GOARCH}" ./cmd/roomnoded
-          file "dist/roomnoded-linux-${GOARCH}"
+          for cmd in roomnoded roomnode-helper; do
+            go build -trimpath -ldflags "-s -w -X main.version=${version}" \
+              -o "dist/${cmd}-linux-${GOARCH}" "./cmd/${cmd}"
+            file "dist/${cmd}-linux-${GOARCH}"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: roomnoded-linux-${{ matrix.goarch }}
-          path: dist/roomnoded-linux-${{ matrix.goarch }}
+          name: roomnode-linux-${{ matrix.goarch }}
+          path: dist/
           if-no-files-found: error
+
+  orchestrator-image:
+    name: orchestrator Docker image
+    needs: go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build -f orchestrator/Dockerfile -t roomnode-orchestrator:ci .
+      - name: smoke test
+        run: |
+          docker run -d --name orch -p 8443:8443 \
+            -e ROOMNODE_ADMIN_PASSWORD=ci-only-password roomnode-orchestrator:ci
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8443/healthz; then echo; exit 0; fi
+            sleep 1
+          done
+          docker logs orch
+          exit 1
 
   image-lint:
     name: lint image scripts
