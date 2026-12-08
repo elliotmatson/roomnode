@@ -86,7 +86,9 @@ img)
   esp="$stick@@$((start * 512))"
   export MTOOLS_SKIP_CHECK=1
   mcopy -n -i "$esp" ::/EFI/BOOT/grub.cfg "$work/grub.cfg"
-  sed -i 's/ quiet loglevel=3 console=tty1 / console=ttyS0,115200 /' "$work/grub.cfg"
+  # The whole journal goes to the serial log too, so a failing unit's own
+  # messages are there to read.
+  sed -i 's/ quiet loglevel=3 console=tty1 / console=ttyS0,115200 systemd.journald.forward_to_console=1 /' "$work/grub.cfg"
   if ! grep -q 'console=ttyS0,115200 ' "$work/grub.cfg"; then
     log "could not add the serial console to grub.cfg"
     exit 1
@@ -296,5 +298,15 @@ shot booted
 if grep -a "Failed to mount" "$serial" >/dev/null; then
   grep -a "Failed to mount" "$serial" | sed 's/\x1b\[[0-9;]*m//g' >&2
   fail "a filesystem failed to mount"
+fi
+# The kiosk (greetd -> sway) must start, and the initramfs scripts must not
+# hit missing commands.
+if grep -a "Failed to start greetd" "$serial" >/dev/null; then
+  grep -aE "greetd|sway|start-sway" "$serial" | sed 's/\x1b\[[0-9;]*m//g' | tail -60 >&2
+  fail "the kiosk (greetd) failed to start"
+fi
+if grep -aE "^/scripts/.*not found" "$serial" >/dev/null; then
+  grep -aE "^/scripts/.*not found" "$serial" >&2
+  fail "an initramfs script hit a missing command"
 fi
 log "PASS"

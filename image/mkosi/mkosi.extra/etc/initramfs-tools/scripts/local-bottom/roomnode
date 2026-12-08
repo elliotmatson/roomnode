@@ -72,9 +72,12 @@ else
   mount -t tmpfs -o mode=0755,size=64m tmpfs "$VOLATILE"
 fi
 
+# Whether /data is mounted (the initramfs has no `mountpoint`).
+DATA_OK=
 if [ -n "$LIVE" ]; then
   VAR_BASE=$VOLATILE/var
 elif mount_data; then
+  DATA_OK=1
   if [ -e "$DATA/factory-reset" ]; then
     log_warning_msg "roomnode: factory reset requested, wiping /data"
     rm -rf "$DATA/overlay" "$DATA/state" "$DATA/factory-reset"
@@ -96,7 +99,7 @@ mkdir -p "$VOLATILE/etc/upper" "$VOLATILE/etc/work"
 
 # Stable machine-id, kept on the data partition.
 STATE=$DATA/state
-if mountpoint -q "$DATA"; then mkdir -p "$STATE"; else STATE=$VOLATILE/state; mkdir -p "$STATE"; fi
+if [ -n "$DATA_OK" ]; then mkdir -p "$STATE"; else STATE=$VOLATILE/state; mkdir -p "$STATE"; fi
 if [ ! -s "$STATE/machine-id" ]; then
   tr -d '-' </proc/sys/kernel/random/uuid >"$STATE/machine-id"
 fi
