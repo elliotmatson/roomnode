@@ -101,7 +101,7 @@ func NewSer2net(env Env) *Addon[Ser2netSettings] {
 			{Key: "ports", Label: "Serial ports", Type: "table",
 				Help: "Each serial port is reached at this device's address on its network port. Blank speed and settings mean 9600, 8 data bits, no parity, 1 stop bit.",
 				Columns: []config.Field{
-					{Key: "device", Label: "Device", Type: "string", Placeholder: "/dev/ttyUSB0"},
+					{Key: "device", Label: "Serial adapter", Type: "select", Required: true},
 					{Key: "tcp_port", Label: "Network port", Type: "int", Placeholder: "2000", Min: config.Int(1), Max: config.Int(65535)},
 					{Key: "baud", Label: "Speed (baud)", Type: "int", Placeholder: "9600"},
 					{Key: "data_bits", Label: "Data bits", Type: "int", Placeholder: "8", Min: config.Int(5), Max: config.Int(8)},
@@ -109,6 +109,13 @@ func NewSer2net(env Env) *Addon[Ser2netSettings] {
 					{Key: "stop_bits", Label: "Stop bits", Type: "int", Placeholder: "1", Min: config.Int(1), Max: config.Int(2)},
 				}},
 			{Key: "listen_address", Label: "Listen address", Type: "string", Placeholder: "All networks", Advanced: true},
+		},
+		Choices: func(cur Ser2netSettings) map[string][]config.Option {
+			var saved []string
+			for _, p := range cur.Ports {
+				saved = append(saved, p.Device)
+			}
+			return map[string][]config.Option{"ports.device": serialChoices(saved)}
 		},
 		Validate: func(s *Ser2netSettings) error {
 			if s.ListenAddress != "" {

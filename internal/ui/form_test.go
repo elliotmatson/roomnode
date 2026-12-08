@@ -142,3 +142,23 @@ func TestParseFormErrors(t *testing.T) {
 		t.Fatalf("errors = %#v", errs)
 	}
 }
+
+func TestChecklist(t *testing.T) {
+	fields := []config.Field{{Key: "ports", Label: "Ports", Type: "checklist", Choices: []config.Option{
+		{Value: "1-1", Label: "Port 1-1"}, {Value: "2-2", Label: "Port 2-2"},
+	}}}
+	views := Views("", fields, map[string]any{"ports": []any{"2-2"}}, nil)
+	if c := views[0].Checks; len(c) != 2 || c[0].Checked || !c[1].Checked {
+		t.Fatalf("checks = %+v", c)
+	}
+	// The hidden empty input is always sent; unknown values are dropped.
+	got, errs := Parse("", fields, nil, url.Values{"ports": {"", "1-1", "9-9", "2-2"}})
+	if errs != nil || !reflect.DeepEqual(got["ports"], []string{"1-1", "2-2"}) {
+		t.Fatalf("got %v, %v", got, errs)
+	}
+	// Unticking everything saves an empty list rather than keeping the old one.
+	got, _ = Parse("", fields, map[string]any{"ports": []any{"2-2"}}, url.Values{"ports": {""}})
+	if v, ok := got["ports"].([]string); !ok || len(v) != 0 {
+		t.Fatalf("got %#v", got["ports"])
+	}
+}

@@ -35,6 +35,8 @@ type FieldView struct {
 	Value   string
 	Checked bool
 	Choices []config.Option
+	// Checks are the boxes of a "checklist" field.
+	Checks []Check
 	// HasSecret is set for password fields with a stored value.
 	HasSecret bool
 	MinS      string
@@ -44,6 +46,12 @@ type FieldView struct {
 	// and an empty row for adding another.
 	Rows  [][]FieldView
 	Blank []FieldView
+}
+
+// Check is one box of a "checklist" field.
+type Check struct {
+	Value, Label, ID string
+	Checked          bool
 }
 
 // FieldErrors maps a field key to a plain-language problem.
@@ -101,6 +109,16 @@ func view(prefix string, f config.Field, v any, errMsg string) FieldView {
 			fv.Value = strings.Join(lines, "\n")
 		default:
 			fv.Value = scalar(v)
+		}
+	case "checklist":
+		picked := map[string]bool{}
+		if x, ok := v.([]any); ok {
+			for _, e := range x {
+				picked[scalar(e)] = true
+			}
+		}
+		for i, c := range f.ChoiceList() {
+			fv.Checks = append(fv.Checks, Check{Value: c.Value, Label: c.Label, ID: fmt.Sprintf("%s-%d", fv.ID, i), Checked: picked[c.Value]})
 		}
 	case "table":
 		rows, _ := v.([]any)
@@ -226,6 +244,21 @@ func parseField(name string, f config.Field, cur any, form url.Values) (any, boo
 			}
 		}
 		return v, true, label + ": please pick one of the choices."
+	case "checklist":
+		items := []string{}
+		valid := map[string]bool{}
+		for _, c := range f.ChoiceList() {
+			valid[c.Value] = true
+		}
+		for _, x := range form[name] {
+			if valid[x] {
+				items = append(items, x)
+			}
+		}
+		if f.Required && len(items) == 0 {
+			return items, true, label + ": tick at least one."
+		}
+		return items, true, ""
 	case "list":
 		items := []string{}
 		for _, l := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' }) {
@@ -327,7 +360,7 @@ const FormTemplates = `
 <label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}}><span></span> {{.Label}}</label>
 {{- else}}
 <label for="{{.ID}}">{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</label>
-{{- if eq .Type "table"}}{{template "rn-table" .}}{{else}}{{template "rn-input" .}}{{end}}
+{{- if eq .Type "table"}}{{template "rn-table" .}}{{else if eq .Type "checklist"}}{{template "rn-checks" .}}{{else}}{{template "rn-input" .}}{{end}}
 {{- end}}
 {{if .Error}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
 {{if .Help}}<small>{{.Help}}</small>{{end}}
@@ -342,6 +375,11 @@ const FormTemplates = `
 {{- else if eq .Type "int"}}<input id="{{.ID}}" type="number" inputmode="numeric" name="{{.Name}}" value="{{.Value}}"{{if .MinS}} min="{{.MinS}}"{{end}}{{if .MaxS}} max="{{.MaxS}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
 {{- else}}<input id="{{.ID}}" type="text" name="{{.Name}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
 {{- end}}{{end}}
+
+{{define "rn-checks"}}<div class="rn-checks" id="{{.ID}}" role="group">{{$n := .Name}}
+{{range .Checks}}<label class="rn-check"><input type="checkbox" id="{{.ID}}" name="{{$n}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>
+{{else}}<p class="rn-muted">Nothing detected. Plug something in and reload this page.</p>{{end}}
+<input type="hidden" name="{{$n}}" value=""></div>{{end}}
 
 {{define "rn-table"}}<div class="rn-rows" id="{{.ID}}">
 <table class="rn-table"><thead><tr>{{range .Columns}}<th>{{.Label}}</th>{{end}}<th></th></tr></thead>

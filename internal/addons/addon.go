@@ -61,6 +61,9 @@ type ApplyArgs[T Settings] struct {
 	Prev    T
 	First   bool // first apply since roomnoded started (e.g. after boot)
 	Changed bool // rendered files or units changed on disk
+	// Self returns the add-on's current settings later on, for background
+	// work started by Apply (e.g. re-sharing a replugged USB device).
+	Self func() T
 }
 
 // Spec describes one add-on. Addon[T] turns it into a config.Section.
@@ -87,6 +90,10 @@ type Spec[T Settings] struct {
 	// Adopt, if set, is applied to Defaults when the unit already exists and
 	// is enabled or running before roomnode has been configured for it.
 	Adopt func(ctx context.Context, env Env, s T) T
+	// Choices, if set, fills in choices detected on the device (USB ports,
+	// serial adapters) each time the form is shown. Keys are field keys,
+	// or "table.column" for a table column.
+	Choices func(cur T) map[string][]config.Option
 	// Redact hides secrets in Get; KeepSecrets restores them on Set when the
 	// incoming value still holds the Redacted placeholder.
 	Redact      func(T) T
@@ -153,9 +160,35 @@ func New[T Settings](spec Spec[T], env Env) *Addon[T] {
 	return a
 }
 
-func (a *Addon[T]) Name() string           { return a.spec.Name }
-func (a *Addon[T]) Title() string          { return a.spec.Title }
-func (a *Addon[T]) Fields() []config.Field { return a.spec.Fields }
+func (a *Addon[T]) Name() string  { return a.spec.Name }
+func (a *Addon[T]) Title() string { return a.spec.Title }
+func (a *Addon[T]) Fields() []config.Field {
+	if a.spec.Choices == nil {
+		return a.spec.Fields
+	}
+	a.mu.Lock()
+	cur := clone(a.cur)
+	a.mu.Unlock()
+	ch := a.spec.Choices(cur)
+	out := make([]config.Field, len(a.spec.Fields))
+	for i, f := range a.spec.Fields {
+		if c, ok := ch[f.Key]; ok {
+			f.Choices = c
+		}
+		if len(f.Columns) > 0 {
+			cols := make([]config.Field, len(f.Columns))
+			for j, c := range f.Columns {
+				if o, ok := ch[f.Key+"."+c.Key]; ok {
+					c.Choices = o
+				}
+				cols[j] = c
+			}
+			f.Columns = cols
+		}
+		out[i] = f
+	}
+	return out
+}
 func (a *Addon[T]) paths() Paths {
 	return Paths{Dir: path.Join(a.env.BaseDir, a.spec.Name), UnitDir: a.env.UnitDir}
 }
@@ -363,6 +396,7 @@ func (a *Addon[T]) apply(ctx context.Context, next T, plan Plan) error {
 		return a.spec.Apply(ctx, ApplyArgs[T]{
 			Env: env, Paths: a.paths(), Next: next, Prev: prev, First: first,
 			Changed: changed || unitsChanged || !reflect.DeepEqual(next, prev),
+			Self:    a.Settings,
 		})
 	}
 	return nil

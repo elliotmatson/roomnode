@@ -43,6 +43,7 @@ type Schema interface {
 //	"password"  secret; left blank it keeps the stored value
 //	"text"      several lines of free text
 //	"list"      one item per line; submitted as a JSON array of strings
+//	"checklist" any number of Choices, ticked; a JSON array of their values
 //	"table"     rows of Columns; submitted as a JSON array of objects
 type Field struct {
 	Key      string   `json:"key"` // JSON key inside the section

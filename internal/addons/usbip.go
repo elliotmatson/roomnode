@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sync"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/config"
 )
@@ -43,8 +45,11 @@ func NewUSBIP(env Env) *Addon[USBIPSettings] {
 		Defaults: USBIPSettings{Devices: StringList{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share USB devices over the network", Type: "bool"},
-			{Key: "devices", Label: "USB devices to share", Type: "list", Placeholder: "1-1.2",
-				Help: "One USB bus ID per line, like 1-1.2. Run `usbip list -l` on the device to see them."},
+			{Key: "devices", Label: "USB ports to share", Type: "checklist",
+				Help: "Tick the USB sockets to share. Whatever is plugged into a ticked socket is shared, including a replacement plugged in later."},
+		},
+		Choices: func(cur USBIPSettings) map[string][]config.Option {
+			return map[string][]config.Option{"devices": usbPortChoices(cur.Devices)}
 		},
 		Validate: func(s *USBIPSettings) error {
 			seen := map[string]bool{}
@@ -63,6 +68,7 @@ func NewUSBIP(env Env) *Addon[USBIPSettings] {
 			return Plan{Units: map[string]string{USBIPUnit: usbipUnitBody}}, nil
 		},
 		Apply: func(ctx context.Context, a ApplyArgs[USBIPSettings]) error {
+			startUSBIPWatch(a.Env, a.Self)
 			var errs []error
 			if !a.First && a.Prev.Enabled {
 				for _, d := range a.Prev.Devices {
@@ -94,4 +100,41 @@ func NewUSBIP(env Env) *Addon[USBIPSettings] {
 		},
 		Version: []string{"usbip", "version"},
 	}, env)
+}
+
+// usbipRebindEvery is how often shared ports are checked for a device
+// that was plugged in (or back in) and isn't shared yet.
+var usbipRebindEvery = 3 * time.Second
+
+var usbipWatchOnce sync.Once
+
+// startUSBIPWatch keeps ticked ports shared: unplugging a device drops its
+// usbip binding, so a device that appears on a ticked port is bound again.
+func startUSBIPWatch(env Env, self func() USBIPSettings) {
+	if self == nil {
+		return
+	}
+	usbipWatchOnce.Do(func() {
+		go func() {
+			t := time.NewTicker(usbipRebindEvery)
+			defer t.Stop()
+			for range t.C {
+				s := self()
+				if !s.Enabled {
+					continue
+				}
+				for _, d := range s.Devices {
+					if present, bound := USBPortBound(d); present && !bound {
+						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						if _, err := env.Run.Run(ctx, "usbip", "bind", "-b", d); err != nil {
+							env.Log.Warn("usbip: could not share USB port", "port", d, "err", err)
+						} else {
+							env.Log.Info("usbip: sharing USB port again", "port", d)
+						}
+						cancel()
+					}
+				}
+			}
+		}()
+	})
 }

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/elliotmatson/roomnode/internal/ui"
@@ -57,6 +59,16 @@ func TestAddonTablesFromForms(t *testing.T) {
 		t.Fatal("user without a password accepted")
 	}
 
+	// The device column only offers adapters that are plugged in.
+	dev := t.TempDir()
+	for _, n := range []string{"ttyUSB0", "ttyUSB1"} {
+		if err := os.WriteFile(filepath.Join(dev, n), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldDev := DevRoot
+	DevRoot = dev
+	t.Cleanup(func() { DevRoot = oldDev })
 	ser := NewSer2net(r.env)
 	next, errs = ui.Parse("", ser.Fields(), publicMap(t, ser.Public()), url.Values{
 		"ports.0.device": {"/dev/ttyUSB0"}, "ports.0.tcp_port": {"2000"}, "ports.0.parity": {"none"},

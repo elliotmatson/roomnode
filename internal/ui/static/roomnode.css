@@ -146,3 +146,8 @@ details.rn-more > summary { cursor:pointer; color:var(--muted); font-weight:600;
 .rn-bar b { color:var(--fg); }
 /* Large readable value (codes, URLs) */
 .rn-big { font-size:2rem; font-weight:700; letter-spacing:.05em; font-variant-numeric:tabular-nums; }
+
+/* Checklists: one labelled checkbox per detected item */
+.rn-checks { display:flex; flex-direction:column; gap:.35rem; }
+.rn-check { display:flex; align-items:center; gap:.55rem; font-weight:400; cursor:pointer; }
+.rn-check input { width:1.05rem; height:1.05rem; accent-color:var(--accent); }
