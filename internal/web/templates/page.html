@@ -4,7 +4,7 @@
   <h2>Show on screen</h2>
   {{template "tiles" .}}
   {{if .CanRefresh}}
-  <form method="post" action="/refresh" style="margin-top:1rem">
+  <form method="post" action="/refresh" class="rn-mt">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <button type="submit" class="secondary small">Look for NDI sources again</button>
     <small class="rn-muted">NDI sources on the network appear here by themselves; this checks right away.</small>
@@ -49,9 +49,10 @@
     {{end}}
   </dl>
   {{if .CanIdentify}}
-  <form method="post" action="/identify" style="margin-top:.75rem">
+  <form method="post" action="/identify" class="rn-mt-s">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="secondary">Show the name on screen</button>
+    <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">Identify</button>
+      <small class="rn-muted">Shows this device's name on its screen for 15 seconds, so you can find it.</small>
   </form>
   {{end}}
 </section>
@@ -77,7 +78,7 @@
 {{else if eq .Extra "password"}}
 <section class="rn-card">
   <h2>Change the admin password</h2>
-  <form method="post" action="/system/password" style="max-width:26rem">
+  <form method="post" action="/system/password" class="rn-narrow">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <input type="hidden" name="form" value="password">
     <div class="rn-field{{if .PasswordErrors.current}} rn-invalid{{end}}">

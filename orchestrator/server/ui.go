@@ -158,7 +158,7 @@ func cmdLabel(c commandInfo) string {
 		json.Unmarshal(c.Args, &a)
 		return "Show " + a.Source
 	case fleetapi.CmdIdentify:
-		return "Show the name on screen"
+		return "Identify (show the name on screen)"
 	case fleetapi.CmdRestart:
 		return "Restart the screen"
 	case fleetapi.CmdReboot:

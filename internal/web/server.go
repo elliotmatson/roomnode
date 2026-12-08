@@ -907,8 +907,12 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Debug("screen capture failed", "err", err)
-		http.Error(w, "screen preview unavailable", http.StatusServiceUnavailable)
+		// Still a picture (not a 503 broken image) so the preview says
+		// what is wrong; the error is in the log.
+		s.log.Warn("screen capture failed", "err", err)
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, noPreviewSVG)
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
@@ -918,6 +922,11 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 const noScreenSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
 	`<rect width="960" height="540" fill="#111827"/>` +
 	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
+	`</svg>`
+
+const noPreviewSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
+	`<rect width="960" height="540" fill="#111827"/>` +
+	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available right now</text>` +
 	`</svg>`
 
 func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {

@@ -495,3 +495,45 @@ func TestSetupInfo(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Saving a setting restarts only the players it affects: changing the web
+// page address must not cut off someone mirroring with AirPlay.
+func TestSetRestartsOnlyAffectedPlayers(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://a.example"}`)
+	ap := r.p[sources.KindAirPlay]
+	ap.setConnected(true)
+	eventually(t, func() bool { return r.showing() == "AirPlay" })
+	apStarts, idleStarts := ap.starts, r.p[sources.KindIdle].starts
+
+	if err := r.m.Set(json.RawMessage(`{"web_url":"https://b.example","idle_message":"Hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !ap.isRunning() || ap.starts != apStarts || r.showing() != "AirPlay" {
+		t.Fatalf("AirPlay restarted or replaced (starts %d→%d, showing %s)", apStarts, ap.starts, r.showing())
+	}
+	if r.p[sources.KindIdle].starts != idleStarts {
+		t.Fatal("idle page restarted")
+	}
+
+	// The Web player picks up its new address when shown.
+	if err := r.src.Select("Web"); err != nil {
+		t.Fatal(err)
+	}
+	if r.p[sources.KindWeb].target != "https://b.example" {
+		t.Fatal(r.p[sources.KindWeb].target)
+	}
+	if err := r.m.Set(json.RawMessage(`{"web_url":"https://c.example","idle_message":"Hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if r.p[sources.KindWeb].target != "https://c.example" {
+		t.Fatal("web page not reloaded with its new address:", r.p[sources.KindWeb].target)
+	}
+
+	// An AirPlay setting does rebuild the AirPlay receiver.
+	if err := r.m.Set(json.RawMessage(`{"web_url":"https://c.example","idle_message":"Hi","airplay_name":"Room 2"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if ap.starts == apStarts {
+		t.Fatal("AirPlay not restarted after its name changed")
+	}
+}

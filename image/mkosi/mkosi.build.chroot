@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs in mkosi's build overlay (BuildPackages in mkosi.conf) and installs
+# into $DESTDIR, which mkosi copies into the image.
+#
+# uxplay: Debian trixie ships 1.71.1, which leaves the last frame on screen
+# when an iPhone on iOS 27 stops mirroring (iOS 27 no longer sends the video
+# stream's TEARDOWN; fixed upstream in 1.73). build.sh downloads the pinned
+# release (UXPLAY_VERSION, checked by sha256) to $SRCDIR/uxplay. It goes to
+# /usr/local/bin, ahead of Debian's /usr/bin/uxplay on PATH; the Debian
+# package stays installed for its runtime libraries.
+set -eu
+src="$SRCDIR/uxplay"
+[ -f "$src/CMakeLists.txt" ] || { echo "mkosi.build: no uxplay source in $src (run image/build.sh)" >&2; exit 1; }
+build=$(mktemp -d)
+cmake -S "$src" -B "$build" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr/local \
+  -DNO_MARCH_NATIVE=ON \
+  -DNO_X11_DEPS=ON
+cmake --build "$build" -j"$(nproc)"
+DESTDIR="$DESTDIR" cmake --install "$build"
+# Only the program: no man pages or docs in the image.
+rm -rf "$DESTDIR/usr/local/share"
+"$DESTDIR/usr/local/bin/uxplay" -v >/dev/null 2>&1 || true

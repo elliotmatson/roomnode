@@ -285,3 +285,21 @@ func contains(s []string, v string) bool {
 	}
 	return false
 }
+
+// uxplay runs under stdbuf so its printf output reaches us line by line
+// (the PIN prompt above all).
+func TestUxPlayStdbuf(t *testing.T) {
+	l := newLauncher()
+	u := NewUxPlay(UxPlayConfig{Name: "R", Stdbuf: "/usr/bin/stdbuf"}, Common{Start: l.start})
+	if err := u.Start(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	l.next(t)
+	l.mu.Lock()
+	cmd := l.cmds[0]
+	l.mu.Unlock()
+	if cmd.Path != "/usr/bin/stdbuf" || len(cmd.Args) < 4 || cmd.Args[0] != "-oL" || cmd.Args[1] != "-eL" || cmd.Args[2] != "uxplay" || cmd.Args[3] != "-n" {
+		t.Fatalf("%s %q", cmd.Path, cmd.Args)
+	}
+	u.Stop()
+}

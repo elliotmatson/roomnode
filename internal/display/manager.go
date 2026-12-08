@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -294,6 +295,31 @@ func (m *Manager) buildPlayers() {
 		m.players[k] = p
 	}
 	m.placed = map[int64]bool{}
+}
+
+// playerKey is what a kind's player is built from (see DefaultPlayers):
+// a player is rebuilt when its key changes.
+func playerKey(k sources.Kind, s Settings) any {
+	if k != sources.KindAirPlay {
+		return nil
+	}
+	return [5]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayCode}
+}
+
+// rebuildPlayer stops one kind's player and builds it again from the
+// current settings. Caller holds m.mu.
+func (m *Manager) rebuildPlayer(k sources.Kind) {
+	if p := m.players[k]; p != nil {
+		p.Stop()
+	}
+	delete(m.players, k)
+	delete(m.playing, k)
+	p := m.opt.Players(k, m.set)
+	if p == nil {
+		return
+	}
+	p.SetOnChange(func() { m.nudge(); m.nudgeStatus() })
+	m.players[k] = p
 }
 
 func (m *Manager) stopPlayers() {
@@ -655,13 +681,24 @@ func (m *Manager) Set(raw json.RawMessage) error {
 	if reflect.DeepEqual(s, m.set) {
 		return nil
 	}
+	prev := m.set
 	m.set, m.rules = s, rulesFor(s)
 	if !m.started {
 		return nil
 	}
-	m.stopPlayers()
-	m.buildPlayers()
-	m.outputApplied = false // re-applied by layout
+	// Only restart what the change affects: saving the web page address
+	// or the idle message must not blank an AirPlay session or an NDI
+	// feed. The Web player reloads by itself when its address changes
+	// (reconcile starts it with the new target), and the Idle and Slides
+	// pages read their settings live.
+	for _, k := range kinds {
+		if playerKey(k, prev) != playerKey(k, s) {
+			m.rebuildPlayer(k)
+		}
+	}
+	if prev.Output != s.Output || prev.Resolution != s.Resolution || prev.Rotation != s.Rotation {
+		m.outputApplied = false // re-applied by layout
+	}
 	if err := m.reconcile(); err != nil {
 		// Settings are valid but the current source can't show with them
 		// (e.g. NDI viewer removed): fall back to Idle rather than fail.
@@ -876,7 +913,8 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		if i := strings.IndexByte(res, '@'); i > 0 {
 			res = res[:i]
 		}
-		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
+		stdbuf, _ := exec.LookPath("stdbuf")
+		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode, Stdbuf: stdbuf}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:

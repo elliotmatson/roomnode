@@ -26,7 +26,7 @@
 {{end}}
 
 {{define "tiles"}}
-<form method="post" action="/select" class="rn-tiles" style="margin-top:1rem">
+<form method="post" action="/select" class="rn-tiles rn-mt">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   {{if eq .Extra "sources"}}<input type="hidden" name="back" value="sources">{{end}}
   {{range .Sources}}

@@ -167,6 +167,11 @@ type UxPlayConfig struct {
 	// screen, each time they connect (uxplay -pin).
 	RandomPIN bool
 	ExtraArgs []string
+	// Stdbuf, when set, is the stdbuf program uxplay is run under with
+	// line-buffered output. uxplay logs with printf, which a pipe holds in
+	// 4 KB blocks: without it the PIN prompt and the connect and
+	// disconnect lines arrive late or not at all.
+	Stdbuf string
 }
 
 // UxPlay is the AirPlay mirroring receiver. It is meant to run all the
@@ -193,7 +198,13 @@ var PINTimeout = 90 * time.Second
 func NewUxPlay(cfg UxPlayConfig, c Common) *UxPlay {
 	u := &UxPlay{proc: newProc(sources.KindAirPlay, "", c), cfg: cfg}
 	u.build = func(string) (Cmd, error) {
-		return Cmd{Path: or(cfg.Binary, "uxplay"), Args: u.Args(), Env: c.env()}, nil
+		bin := or(cfg.Binary, "uxplay")
+		if cfg.Stdbuf != "" {
+			// stdbuf execs uxplay, so the PID (used to find its window)
+			// is uxplay's.
+			return Cmd{Path: cfg.Stdbuf, Args: append([]string{"-oL", "-eL", bin}, u.Args()...), Env: c.env()}, nil
+		}
+		return Cmd{Path: bin, Args: u.Args(), Env: c.env()}, nil
 	}
 	u.line = u.parseLine
 	u.sup.OnChange = func() {

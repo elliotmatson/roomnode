@@ -33,7 +33,7 @@ func TestDevicePageIdentifyAndNoScreen(t *testing.T) {
 		t.Fatalf("device page: %d %s", resp.StatusCode, body)
 	}
 	for _, want := range []string{
-		"No screen connected", "Show the name on screen</button>", "for 15 seconds",
+		"No screen connected", "Identify</button>", "for 15 seconds",
 		"Phones and Macs", "NDI video", "Stopped with an error", "Technical details", "System monitoring (Beszel)",
 		`href="http://192.168.1.20/"`, "100.70.1.2 (Tailscale)", ">7.1 <", "roomnode 2.0",
 		"The room couldn't use its latest settings.", "rotation must be 0/90/180/270",
@@ -70,7 +70,7 @@ func TestDevicePageIdentifyAndNoScreen(t *testing.T) {
 	// screen the preview comes back.
 	hb(map[string]any{"hostname": "nuc-hall", "version": "2.0", "display": "ok", "capabilities": []string{"preview"}})
 	_, body = h.ui("GET", "/ui/devices/"+er.DeviceID, nil, false)
-	if !strings.Contains(body, `class="secondary" disabled>Show the name on screen`) || !strings.Contains(body, "can't do that yet") {
+	if !strings.Contains(body, `class="secondary" disabled title=`) || !strings.Contains(body, "can't do that yet") {
 		t.Errorf("identify not greyed out without the capability")
 	}
 	if strings.Contains(body, "No screen connected") || !strings.Contains(body, "data-preview=") {

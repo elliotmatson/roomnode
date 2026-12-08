@@ -81,7 +81,7 @@
     <div class="rn-row">
       <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="identify">
-        <button type="submit" class="secondary"{{if not $d.Can.identify}} disabled{{end}}>Show the name on screen</button></form>
+        <button type="submit" class="secondary"{{if not $d.Can.identify}} disabled{{end}} title="Shows the device's name on its screen so you can find it">Identify</button></form>
       <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async data-confirm="Restart the screen in {{$d.Name}}? It goes blank for a few seconds.">
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="restart">
         <button type="submit" class="secondary"{{if not $d.Can.restart}} disabled{{end}}>Restart the screen</button></form>
@@ -89,7 +89,7 @@
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="reboot">
         <button type="submit" class="danger"{{if not $d.Can.reboot}} disabled{{end}}>Restart the device</button></form>
     </div>
-    <p class="rn-help">"Show the name on screen" puts {{$d.Name}}'s name on its screen for {{.D.IdentifySeconds}} seconds, so you can tell which room is which.
+    <p class="rn-help">Identify puts {{$d.Name}}'s name on its screen for {{.D.IdentifySeconds}} seconds, so you can tell which room is which.
     {{- if not $d.Capabilities}} This room runs older software that can't take commands from here. Update it to control it remotely.
     {{- else if not $d.Can.identify}} This room's software can't do that yet.{{end}}</p>
   </div>

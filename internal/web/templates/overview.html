@@ -61,9 +61,10 @@
       {{if $o.Memory}}<dt>Memory</dt><dd data-k="memory">{{$o.Memory}}</dd>{{end}}
     </dl>
     {{if .CanIdentify}}
-    <form method="post" action="/identify" class="rn-row" style="margin-top:.75rem">
+    <form method="post" action="/identify" class="rn-row rn-mt-s">
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button type="submit" class="secondary">Show the name on screen</button>
+      <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">Identify</button>
+      <small class="rn-muted">Shows this device's name on its screen for 15 seconds, so you can find it.</small>
     </form>
     {{end}}
   </section>

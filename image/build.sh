@@ -75,6 +75,16 @@ beszel_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL
 tar -xzf "$beszel_tgz" -C "$stage/usr/bin" beszel-agent
 chmod 0755 "$stage/usr/bin/beszel-agent"
 
+# uxplay source for mkosi.build.chroot (see there for why it isn't Debian's).
+UXPLAY_VERSION=1.73.7
+uxplay_sum=65feb8732de666a7161a9e562aa603a7f5fe0ebb890c2a30c5e1a9c85c76309f
+echo "==> uxplay $UXPLAY_VERSION source"
+uxplay_tgz=$(fetch "https://github.com/FDH2/UxPlay/archive/refs/tags/v$UXPLAY_VERSION.tar.gz" "$uxplay_sum")
+uxplay_src="$here/.build/src/uxplay-$UXPLAY_VERSION"
+rm -rf "$uxplay_src"
+mkdir -p "$uxplay_src"
+tar -xzf "$uxplay_tgz" -C "$uxplay_src" --strip-components=1
+
 keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
 if [ ! -s "$keyring" ]; then
   echo "error: no RAUC keyring at $keyring" >&2
@@ -105,7 +115,7 @@ while read -r src dest mode; do
   fi
 done <"$here/deploy-map.txt"
 # ... and whole trees shipped as deploy/<component>/rootfs/.
-extra_args=(--extra-tree="$stage")
+extra_args=(--extra-tree="$stage" --build-sources="$uxplay_src:uxplay")
 for tree in "$repo"/deploy/*/rootfs; do
   [ -d "$tree" ] || continue
   echo "==> layering ${tree#"$repo"/}"
@@ -142,7 +152,7 @@ if [ "$target" = nuc ] && command -v unsquashfs >/dev/null 2>&1; then
   root=$(ls "$here/mkosi/mkosi.output/roomnode-$target"*.root.raw 2>/dev/null | head -n1)
   if [ -n "$root" ]; then
     listing=$(unsquashfs -lln "$root")
-    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data etc/pam.d/login etc/pam.d/greetd; do
+    for f in usr/lib/roomnode/kernel/vmlinuz usr/lib/roomnode/kernel/initrd.img efi data etc/pam.d/login etc/pam.d/greetd usr/bin/grim usr/local/bin/uxplay; do
       grep -q " squashfs-root/$f\$" <<<"$listing" || { echo "error: $f missing from the root partition" >&2; exit 1; }
     done
     helper=$(grep " squashfs-root/usr/lib/dbus-1.0/dbus-daemon-launch-helper\$" <<<"$listing" || true)

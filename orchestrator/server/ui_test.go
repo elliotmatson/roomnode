@@ -46,7 +46,7 @@ func TestUIDeviceControl(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("device page: %d %s", resp.StatusCode, body)
 	}
-	for _, want := range []string{"HDMI 1", "AirPlay", "Show on screen", "/settings/display", "Restart the screen", "Show the name on screen"} {
+	for _, want := range []string{"HDMI 1", "AirPlay", "Show on screen", "/settings/display", "Restart the screen", "Identify</button>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("device page lacks %q", want)
 		}

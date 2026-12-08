@@ -10,3 +10,9 @@ body.rn-bare .rn-card.narrow { margin-top:0; }
 .rn-code-box[hidden] { display:none; }
 .rn-status { margin-bottom:1rem; }
 .rn-status .rn-kv { margin-top:.5rem; }
+
+/* Spacing helpers: the page's Content-Security-Policy blocks inline style
+   attributes, so spacing goes through classes. */
+.rn-mt { margin-top: 1rem; }
+.rn-mt-s { margin-top: .75rem; }
+.rn-narrow { max-width: 26rem; }
