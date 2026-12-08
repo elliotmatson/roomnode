@@ -396,8 +396,13 @@ Ordered by how likely they are to bite on first boot:
    come from `deploy/display` via `deploy-map.txt` and are enabled in the
    image. Nothing has run on an image-built system yet.
 9. Secure Boot is not supported (unsigned GRUB).
-10. **USB installer:** the whole flow on hardware (tested only with a
-    simulated disk in `internal/installer`): the unit taking tty1 before
-    greetd, sfdisk recreating the layout, `efibootmgr` on NUC firmware, the
-    locked-in-memory restart after the stick is pulled, and the initramfs
-    finding the data partition on the root's disk.
+10. **USB installer:** real NUC firmware and disks. The `image-boot`
+    workflow (`image/scripts/qemu-install-test.sh`) runs the whole flow in
+    QEMU after each successful `image` run: OVMF boots the image as a USB
+    stick, the installer is driven through the QEMU monitor (disk 1, ERASE)
+    onto a blank NVMe disk, the stick is unplugged, the installer restarts
+    the VM, and the installed system must serve its dashboard without
+    offering the installer again. Screenshots of each screen and the serial
+    log are kept as artifacts. Until that workflow has passed once, treat
+    the flow as unverified. On hardware, still unverified: `efibootmgr` on
+    real NUC firmware, and USB sticks that report themselves as fixed disks.
