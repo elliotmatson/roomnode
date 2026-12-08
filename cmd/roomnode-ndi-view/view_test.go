@@ -47,7 +47,11 @@ func TestPackRows(t *testing.T) {
 }
 
 func TestInterleave(t *testing.T) {
-	f := func(v float32) []byte { b := make([]byte, 4); binary.LittleEndian.PutUint32(b, math.Float32bits(v)); return b }
+	f := func(v float32) []byte {
+		b := make([]byte, 4)
+		binary.LittleEndian.PutUint32(b, math.Float32bits(v))
+		return b
+	}
 	// 2 channels, 2 samples, planes 12 bytes apart (padding after each).
 	var src []byte
 	src = append(src, f(1)...)

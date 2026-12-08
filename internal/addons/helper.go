@@ -261,6 +261,10 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 			return errResp(err)
 		}
 		return errResp(h.FS.Remove(req.Path))
+	case "apply-identity":
+		return errResp(h.applyIdentity(ctx))
+	case "set-ipv4":
+		return errResp(h.setIPv4(ctx, req.Data))
 	case "install":
 		// Only the pinned releases, by name: the client can't pick a URL.
 		return errResp(h.Installer.Install(ctx, req.Name))

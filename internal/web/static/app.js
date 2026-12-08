@@ -153,3 +153,14 @@
   }
   setInterval(tick, 3000);
 })();
+
+// Setup: pick this computer's time zone in the time zone list.
+(function () {
+  var sel = document.querySelector('select[data-detect-tz]');
+  if (!sel || sel.value) return;
+  var tz = '';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return; }
+  for (var i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].value === tz) { sel.value = tz; return; }
+  }
+})();

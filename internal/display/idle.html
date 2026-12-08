@@ -1,0 +1,148 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>roomnode</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--fg:#f3f4f6;--muted:#9ca3af;--dim:#6b7280;--accent:#60a5fa;--card:rgba(255,255,255,.055);--line:rgba(255,255,255,.09)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;cursor:none;color:var(--fg);
+  font-family:"Inter","SF Pro Display",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+html{background:#070a10}
+#bg{position:fixed;inset:0;z-index:-2;
+  background:radial-gradient(60vw 60vh at 12% 8%,rgba(37,99,235,.42),transparent 70%),
+    radial-gradient(55vw 55vh at 95% 100%,rgba(124,58,237,.30),transparent 70%),
+    linear-gradient(160deg,#0b1020 0%,#070a10 60%)}
+#bgimg{position:fixed;inset:0;z-index:-1;background:center/cover no-repeat;display:none}
+#bgimg::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(5,8,14,.82),rgba(5,8,14,.45))}
+main{position:fixed;inset:0;padding:7vh 6vw 13vh;display:grid;grid-template-columns:1fr;align-items:center;gap:5vw}
+main.cal{grid-template-columns:1.25fr 1fr}
+#left{display:flex;flex-direction:column;justify-content:center;min-width:0}
+main:not(.cal) #left{align-items:center;text-align:center}
+#logo{max-height:11vh;max-width:28vw;object-fit:contain;display:none;margin-bottom:5vh}
+#clock{font-size:21vh;font-weight:200;line-height:.95;letter-spacing:-.035em;font-variant-numeric:tabular-nums;white-space:nowrap}
+#clock .ap{font-size:.3em;font-weight:400;letter-spacing:0;color:var(--muted);margin-left:.25em}
+#date{margin-top:2.2vh;font-size:4.2vh;font-weight:400;color:#d1d5db}
+#msg{margin-top:5vh;font-size:4.4vh;font-weight:500;line-height:1.3;max-width:52vw;color:var(--fg)}
+#msg:empty{display:none}
+main:not(.cal) #msg{max-width:72vw}
+#cal{display:none;background:var(--card);border:1px solid var(--line);border-radius:3vh;padding:4vh 3vw;
+  backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);box-shadow:0 2vh 6vh rgba(0,0,0,.35);max-height:74vh;overflow:hidden}
+main.cal #cal{display:block}
+#cal h2{margin:0 0 2.6vh;font-size:2.3vh;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.ev{display:grid;grid-template-columns:.55vh 1fr;gap:1.6vw;padding:2.1vh 0;border-top:1px solid var(--line)}
+.ev:first-of-type{border-top:0;padding-top:0}
+.ev i{border-radius:1vh;background:var(--dim)}
+.ev.now i{background:var(--accent)}
+.ev .t{font-size:2.5vh;color:var(--muted);font-variant-numeric:tabular-nums}
+.ev.now .t{color:var(--accent);font-weight:600}
+.ev .n{font-size:3.3vh;font-weight:500;line-height:1.25;margin-top:.4vh;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ev .l{font-size:2.3vh;color:var(--dim);margin-top:.3vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.day{font-size:2.1vh;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--dim);margin:3vh 0 1vh}
+#foot{position:fixed;left:6vw;right:6vw;bottom:5vh;display:flex;gap:1.2vw;flex-wrap:wrap}
+main:not(.cal)~#foot{justify-content:center}
+.chip{display:inline-flex;align-items:center;gap:.8vw;padding:1.1vh 1.4vw;border-radius:99px;background:var(--card);
+  border:1px solid var(--line);font-size:2.4vh;color:#d1d5db;font-variant-numeric:tabular-nums}
+.chip svg{width:2.4vh;height:2.4vh;flex:none;opacity:.8}
+/* Full-screen layers: setup, identify, AirPlay code */
+.layer{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:3vh;text-align:center;
+  background:radial-gradient(70vw 70vh at 50% 0%,rgba(37,99,235,.30),transparent 70%),#070a10}
+.layer.on{display:flex}
+.label{font-size:3.6vh;color:#d1d5db}
+.kicker{font-size:2.4vh;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+#code{font-size:26vh;font-weight:600;letter-spacing:.14em;font-variant-numeric:tabular-nums;line-height:1;
+  padding:2vh 4vw;border-radius:4vh;background:var(--card);border:1px solid var(--line)}
+#setup .card{display:flex;align-items:center;gap:5vw;padding:5vh 4vw;border-radius:4vh;background:var(--card);border:1px solid var(--line);max-width:88vw}
+#setup h1{font-size:7vh;font-weight:600;margin:0;letter-spacing:-.02em}
+#setup .host{font-size:3.4vh;color:var(--muted)}
+#setup .url{font-size:6vh;font-weight:600;color:var(--accent);line-height:1.2;overflow-wrap:anywhere}
+#setup .url.alt{font-size:3.6vh;font-weight:500;color:#93c5fd}
+#setup .card>div{text-align:left;min-width:0}
+#setup ol{margin:3vh 0 0;padding-left:1.2em;font-size:3.6vh;line-height:1.6;color:#d1d5db}
+#s-code{font-weight:700;letter-spacing:.14em;font-variant-numeric:tabular-nums;color:#fff;background:rgba(96,165,250,.18);padding:.1em .45em;border-radius:.4em}
+#qr{flex:none;width:32vh;height:32vh;background:#fff;padding:1.5vh;border-radius:2vh;display:none}
+#ident{background:radial-gradient(80vw 80vh at 50% 30%,#2563eb,#1e3a8a 70%)}
+#i-name{font-size:15vh;font-weight:700;line-height:1.05;letter-spacing:-.02em;max-width:90vw;overflow-wrap:anywhere}
+#i-kick{color:#bfdbfe}
+#i-ips{font-size:6vh;font-variant-numeric:tabular-nums;opacity:.9}
+</style></head><body>
+<div id="bg"></div><div id="bgimg"></div>
+<main id="main">
+  <div id="left">
+    <img id="logo" src="/idle/logo" alt="">
+    <div id="clock"></div>
+    <div id="date"></div>
+    <div id="msg"></div>
+  </div>
+  <section id="cal"><h2 id="cal-title">Coming up</h2><div id="events"></div></section>
+</main>
+<div id="foot"></div>
+<div id="setup" class="layer">
+  <div class="kicker">Welcome to roomnode</div>
+  <h1>Set up this screen</h1>
+  <div class="host" id="s-host"></div>
+  <div class="card"><img id="qr" alt=""><div>
+    <div class="label">On a phone or computer on the same network, open</div>
+    <div id="s-urls"></div>
+    <ol><li>Open the address above, or scan the code</li><li id="s-step2">Enter the setup code <span id="s-code"></span></li><li>Name the device and choose a password</li></ol>
+  </div></div>
+</div>
+<div id="ident" class="layer">
+  <div class="kicker" id="i-kick">This is</div>
+  <div id="i-name"></div>
+  <div id="i-ips"></div>
+</div>
+<div id="pin" class="layer">
+  <div class="kicker" id="pin-who">AirPlay code</div>
+  <div id="code"></div>
+  <div class="label">Type this code on your device to start mirroring</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let tz;
+const icons={
+  name:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+  ip:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  airplay:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="m12 15 5 6H7z"/></svg>'};
+function fmt(d,o){try{return d.toLocaleString([],Object.assign({timeZone:tz},o));}catch(e){return d.toLocaleString([],o);}}
+function tick(){const d=new Date();
+  const parts=fmt(d,{hour:'numeric',minute:'2-digit'}).split(' ');
+  $('clock').innerHTML='';$('clock').append(parts[0]);
+  if(parts[1]){const s=document.createElement('span');s.className='ap';s.textContent=parts[1];$('clock').append(s);}
+  $('date').textContent=fmt(d,{weekday:'long',month:'long',day:'numeric'});}
+function chip(icon,text){const c=document.createElement('span');c.className='chip';c.innerHTML=icons[icon];c.append(text);return c;}
+function dayKey(d){return fmt(d,{year:'numeric',month:'2-digit',day:'2-digit'});}
+function events(list){const box=$('events');box.textContent='';const now=new Date();let last=dayKey(now);
+  list.slice(0,6).forEach(e=>{const s=new Date(e.start),en=e.end?new Date(e.end):s;const k=dayKey(s);
+    if(k!==last){last=k;const h=document.createElement('div');h.className='day';
+      const tm=new Date(now);tm.setDate(tm.getDate()+1);h.textContent=k===dayKey(tm)?'Tomorrow':fmt(s,{weekday:'long',month:'short',day:'numeric'});box.append(h);}
+    const ev=document.createElement('div');ev.className='ev'+(s<=now&&now<en?' now':'');
+    const t=document.createElement('div');t.className='t';
+    t.textContent=e.all_day?'All day':(s<=now&&now<en?'Now · until '+fmt(en,{hour:'numeric',minute:'2-digit'}):fmt(s,{hour:'numeric',minute:'2-digit'})+' – '+fmt(en,{hour:'numeric',minute:'2-digit'}));
+    const n=document.createElement('div');n.className='n';n.textContent=e.title||'Busy';
+    const body=document.createElement('div');body.append(t,n);
+    if(e.location){const l=document.createElement('div');l.className='l';l.textContent=e.location;body.append(l);}
+    ev.append(document.createElement('i'),body);box.append(ev);});}
+let qrFor='';
+async function info(){try{const i=await (await fetch('/idle/info',{cache:'no-store'})).json();
+tz=i.timezone||undefined;tick();
+$('msg').textContent=i.message||'';
+const cal=i.calendar&&i.calendar.length;$('main').classList.toggle('cal',!!cal);
+if(cal){$('cal-title').textContent=i.calendar_title||'Coming up';events(i.calendar);}
+$('bgimg').style.display=i.background?'block':'none';
+if(i.background&&!$('bgimg').dataset.on){$('bgimg').dataset.on=1;$('bgimg').style.backgroundImage='url(/idle/background)';}
+const ips=(i.ips||[]).filter(a=>a.indexOf(':')<0);
+const foot=$('foot');foot.textContent='';
+if(i.show_info){foot.append(chip('name',i.hostname));if(ips.length)foot.append(chip('ip',ips.join(', ')));if(i.airplay)foot.append(chip('airplay',i.airplay));}
+$('logo').style.display=i.logo?'block':'none';
+$('pin').classList.toggle('on',!!i.code);
+if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirPlay code for '+i.client):'AirPlay code';}
+$('ident').classList.toggle('on',!!i.identify&&!i.code);
+if(i.identify){$('i-name').textContent=i.hostname;$('i-ips').textContent=ips.join('   ');}
+$('setup').classList.toggle('on',!!i.setup&&!i.code&&!i.identify);
+if(i.setup){$('s-host').textContent=i.hostname;
+$('s-code').textContent=i.setup_code||'';$('s-step2').style.display=i.setup_code?'':'none';
+const box=$('s-urls');box.textContent='';let us=i.urls||[];if(us.some(u=>!u.includes('[')))us=us.filter(u=>!u.includes('['));us.slice(0,3).forEach((u,n)=>{const d=document.createElement('div');d.className=n?'url alt':'url';d.textContent=n?'or '+u:u;box.appendChild(d);});
+if(!(i.urls||[]).length){const d=document.createElement('div');d.className='url';d.textContent='Waiting for a network connection…';box.appendChild(d);}
+const key=(i.urls||[])[0]||'';if(i.qr&&key!==qrFor){qrFor=key;$('qr').src='/idle/qr.svg?u='+encodeURIComponent(key);}
+$('qr').style.display=i.qr?'block':'none';}
+}catch(e){}}
+tick();info();setInterval(tick,1000);setInterval(info,2000);
+</script></body></html>

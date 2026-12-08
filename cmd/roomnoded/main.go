@@ -33,6 +33,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
+	"github.com/elliotmatson/roomnode/internal/sysconf"
 	"github.com/elliotmatson/roomnode/internal/web"
 )
 
@@ -62,9 +63,17 @@ func main() {
 	var (
 		dm  *display.Manager
 		mgr *sources.Manager
+		// sysSec is set before the display starts serving pages.
+		sysSec *sysconf.Section
 	)
+	idleZone := func() string {
+		if sysSec == nil {
+			return ""
+		}
+		return sysSec.Zone()
+	}
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir)})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
@@ -186,7 +195,27 @@ func main() {
 	addons.AdoptAll(ctx, addonSections)
 	ndiRuntime := ndi.New(filepath.Join(*addonDir, "ndi"), nil)
 
-	sections := []config.Section{authn, fc, ndiRuntime}
+	// Name, time zone and network: changed as root through the helper.
+	var sysApplier sysconf.Applier
+	if *addonHelper != "" {
+		sysApplier = addons.HelperClient{Socket: *addonHelper}
+	}
+	sysSec = sysconf.New(*stateDir, sysApplier, log)
+	sysSec.OnName = func() {
+		if dm != nil {
+			dm.HostnameChanged()
+		}
+	}
+	sysSec.OnRevert = func(v sysconf.Settings) {
+		// Save the settings that came back, so the config file agrees.
+		if raw, err := json.Marshal(v); err == nil {
+			if err := cfg.Set("system", raw); err != nil {
+				log.Warn("saving reverted network settings", "err", err)
+			}
+		}
+	}
+
+	sections := []config.Section{authn, fc, ndiRuntime, sysSec}
 	if dm != nil {
 		sections = append(sections, dm)
 	}
@@ -202,6 +231,7 @@ func main() {
 		log.Error("config load", "err", err)
 		os.Exit(1)
 	}
+	sysSec.MarkLoaded()
 
 	webOpts := web.Options{
 		Store:   cfg,
@@ -225,6 +255,8 @@ func main() {
 		webOpts.AirPlay = dm.AirPlay
 		webOpts.Screen = snapshot
 	}
+	webOpts.NetworkPending, webOpts.ConfirmNetwork = sysSec.Pending, sysSec.Confirm
+	webOpts.Zones = sysconf.Zones()
 	webOpts.NDIReady = func() bool {
 		st, _ := ndiRuntime.Status().(ndi.Status)
 		return st.State == ndi.StateInstalled

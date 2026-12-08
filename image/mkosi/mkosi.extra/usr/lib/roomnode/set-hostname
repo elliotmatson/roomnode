@@ -1,9 +1,11 @@
 #!/bin/sh
-# Sets the hostname on every boot (/etc is volatile):
+# Sets the hostname and time zone on every boot (/etc is volatile):
 #   1. /var/lib/roomnode/hostname if present (written by the dashboard), else
 #   2. roomnode-xxxxxx from the last 3 bytes of the first wired NIC's MAC
 #      (falls back to any NIC, then to the machine-id).
+#   Time zone: /var/lib/roomnode/timezone (an IANA name) if present, else UTC.
 # Also writes /run/roomnode/hostname for the idle screen / console banner.
+# roomnode-helper runs it again when the dashboard changes either.
 set -eu
 
 override=/var/lib/roomnode/hostname
@@ -42,9 +44,23 @@ fi
 # Runs before D-Bus, so no hostnamectl: /etc is a writable (volatile) overlay.
 echo "$name" >/etc/hostname
 hostname "$name"
-if ! grep -q "[[:space:]]$name\$" /etc/hosts 2>/dev/null; then
-  printf '127.0.1.1\t%s\n' "$name" >>/etc/hosts
+# One 127.0.1.1 line, for the current name.
+if [ -f /etc/hosts ]; then
+  grep -v '^127\.0\.1\.1[[:space:]]' /etc/hosts >/etc/hosts.new || true
+  mv /etc/hosts.new /etc/hosts
 fi
+printf '127.0.1.1\t%s\n' "$name" >>/etc/hosts
+
+zone=UTC
+if [ -s /var/lib/roomnode/timezone ]; then
+  z=$(head -n1 /var/lib/roomnode/timezone | tr -cd 'A-Za-z0-9_+/-')
+  case "$z" in
+    *..*|/*) ;;
+    *) [ -f "/usr/share/zoneinfo/$z" ] && zone=$z ;;
+  esac
+fi
+ln -sf "/usr/share/zoneinfo/$zone" /etc/localtime
+echo "$zone" >/etc/timezone
 mkdir -p /run/roomnode
 echo "$name" >/run/roomnode/hostname
-echo "roomnode: hostname $name"
+echo "roomnode: hostname $name, time zone $zone"

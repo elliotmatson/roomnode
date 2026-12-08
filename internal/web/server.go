@@ -56,6 +56,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
+	"github.com/elliotmatson/roomnode/internal/sysconf"
 	"github.com/elliotmatson/roomnode/internal/ui"
 )
 
@@ -105,6 +106,12 @@ type Options struct {
 	RestartDisplay func() error
 	Reboot         func() error
 	RefreshSources func()
+	// NetworkPending reports new network settings waiting to be confirmed
+	// (and until when); ConfirmNetwork keeps them. nil: not offered.
+	NetworkPending func() (time.Time, bool)
+	ConfirmNetwork func() bool
+	// Zones lists the time zones setup offers; empty hides the choice.
+	Zones []string
 	// AllowedHosts are extra host names the dashboard answers to (besides
 	// IP addresses, local names and this device's hostname); other Host
 	// headers are refused, which stops DNS rebinding.
@@ -169,6 +176,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
+	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
 
 	prot.HandleFunc("GET /api/session", s.apiSession)
 	prot.HandleFunc("GET /api/overview", s.apiOverview)
@@ -250,6 +258,11 @@ type page struct {
 	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
 	PasswordErrors                                            map[string]string
 	LoadErrors                                                []InfoRow
+	// Setup: offer a name and time zone.
+	SetupName bool
+	Zones     []string
+	// NetPending: new network settings must be confirmed by this time.
+	NetPending string
 }
 
 // Display groups, in sidebar order.
@@ -264,7 +277,7 @@ var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 
 // core sections have their own place in the sidebar; every other section
 // is a service (add-on).
-var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true}
+var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true}
 
 func (s *Server) specs() []pageSpec {
 	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Sources", Extra: "sources",
@@ -305,8 +318,16 @@ func (s *Server) specs() []pageSpec {
 				Blocks: []blockSpec{{Section: sec.Name()}}})
 		}
 	}
-	out = append(out, pageSpec{Path: "/system", Nav: "System", Title: "Device", Extra: "device",
-		Intro: "This device's name, network and software."})
+	dev := pageSpec{Path: "/system", Nav: "System", Title: "Device", Extra: "device",
+		Intro: "This device's name, network and software."}
+	if _, ok := s.o.Store.Section("system"); ok {
+		dev.Blocks = []blockSpec{
+			{Section: "system", Group: "identity", Title: "Name and time zone"},
+			{Section: "system", Group: "network", Title: "Network settings",
+				Intro: "Most rooms use automatic (DHCP). If you set a fixed address, open the dashboard at the new address within 3 minutes and confirm it, or the old settings come back."},
+		}
+	}
+	out = append(out, dev)
 	if _, ok := s.o.Store.Section("fleet"); ok {
 		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
 			Intro:  "The orchestrator lets you see and manage all your roomnode devices in one place.",
@@ -367,8 +388,26 @@ func (s *Server) newPage(r *http.Request, title string) *page {
 	if sess, ok := auth.FromContext(r); ok {
 		p.Session, p.CSRF = sess, sess.CSRF
 		p.Nav = s.nav(r.URL.Path)
+		if s.o.NetworkPending != nil {
+			if until, ok := s.o.NetworkPending(); ok {
+				p.NetPending = until.Local().Format("3:04:05 PM")
+			}
+		}
+	}
+	if _, ok := s.o.Store.Section("system"); ok {
+		p.SetupName, p.Zones = true, s.o.Zones
 	}
 	return p
+}
+
+// confirmNetworkSubmit keeps new network settings, so they are not undone.
+func (s *Server) confirmNetworkSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.o.ConfirmNetwork == nil || !s.o.ConfirmNetwork() {
+		http.Redirect(w, r, "/system", http.StatusSeeOther)
+		return
+	}
+	s.log.Info("network settings confirmed on dashboard", "ip", auth.ClientIP(r))
+	http.Redirect(w, r, "/system?msg=net-kept", http.StatusSeeOther)
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p *page) {
@@ -432,6 +471,30 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "setup", s.newPage(r, "Set up"))
 }
 
+// setupSystem saves the name and time zone chosen at setup, keeping the
+// section's other settings.
+func (s *Server) setupSystem(name, zone string) {
+	if _, ok := s.o.Store.Section("system"); !ok {
+		return
+	}
+	cur := map[string]any{}
+	if v, err := s.o.Store.Get("system"); err == nil {
+		if b, err := json.Marshal(v); err == nil {
+			json.Unmarshal(b, &cur)
+		}
+	}
+	if name != "" {
+		cur["name"] = name
+	}
+	if zone != "" {
+		cur["timezone"] = zone
+	}
+	raw, _ := json.Marshal(cur)
+	if err := s.o.Store.Set("system", raw); err != nil {
+		s.log.Warn("setup: name and time zone not saved", "err", err)
+	}
+}
+
 // setupSubmit sets the first admin password. It only works while no
 // password exists; afterwards it is changed on the Password page.
 func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
@@ -467,12 +530,23 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		fail(msg)
 		return
 	}
+	name, zone := strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("timezone")
+	if name != "" && sysconf.CleanName(name) == "" {
+		fail("Use letters, numbers and dashes for the name.")
+		return
+	}
+	if zone != "" && !sysconf.ValidZone(zone) {
+		zone = ""
+	}
 	raw, _ := json.Marshal(map[string]string{"password": pw})
 	if err := s.o.Store.Set(s.o.Auth.Name(), raw); err != nil {
 		fail(sentence(err.Error()))
 		return
 	}
 	s.log.Info("dashboard admin password set (first-run setup)", "ip", auth.ClientIP(r))
+	if name != "" || zone != "" {
+		s.setupSystem(name, zone)
+	}
 	if _, err := s.o.Auth.StartSession(w, r, auth.AdminUser); err != nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
@@ -536,6 +610,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Looking for NDI sources…"
 	case "setup":
 		p.Notice = "Password saved. Now choose what this screen shows."
+	case "net-kept":
+		p.Notice = "The new network settings are kept."
 	case "ndi-setup":
 		p.Notice = "To show NDI video, roomnode needs NDI's software first. Tick \"I accept NDI's license\" below and save: it downloads (about 70 MB), then you can pick the NDI source again."
 	}

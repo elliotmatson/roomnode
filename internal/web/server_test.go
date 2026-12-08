@@ -106,7 +106,7 @@ type env struct {
 	src      *sources.Manager
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, more ...func(*env, *Options)) *env {
 	t.Helper()
 	e := &env{t: t, disp: &dispSection{cfg: dispCfg{URL: "http://x", Mode: "fit", Hidden: "keep"}}, sw: &fakeSwitcher{}}
 	e.auth = auth.New(nil)
@@ -115,7 +115,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.src = sources.NewManager(e.sw)
-	s, err := New(Options{
+	o := Options{
 		Store:    e.store,
 		Auth:     e.auth,
 		Sources:  e.src,
@@ -131,7 +131,11 @@ func newEnv(t *testing.T) *env {
 		},
 		RestartDisplay: func() error { e.restarts++; return nil },
 		Reboot:         func() error { e.reboots++; return nil },
-	})
+	}
+	for _, f := range more {
+		f(e, &o)
+	}
+	s, err := New(o)
 	if err != nil {
 		t.Fatal(err)
 	}

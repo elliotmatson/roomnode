@@ -16,6 +16,23 @@
     <label for="pw2">Type it again</label>
     <span class="rn-reveal"><input id="pw2" type="password" name="confirm" autocomplete="new-password" minlength="{{.MinPassword}}" required></span>
   </div>
+  {{if .SetupName}}
+  <div class="rn-field">
+    <label for="name">Device name <small class="rn-muted">(optional)</small></label>
+    <input id="name" name="name" maxlength="63" pattern="[A-Za-z0-9 _.\-]*" placeholder="{{.Device.Hostname}}">
+    <small>Shown on the network and in AirPlay, for example "chapel" or "room-204".</small>
+  </div>
+  {{if .Zones}}
+  <div class="rn-field">
+    <label for="tz">Time zone</label>
+    <select id="tz" name="timezone" data-detect-tz>
+      <option value="">UTC</option>
+      {{range .Zones}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+    <small>Picked from this computer's time zone; change it if the device is somewhere else.</small>
+  </div>
+  {{end}}
+  {{end}}
   <button type="submit">Set password</button>
 </form>
 {{end}}

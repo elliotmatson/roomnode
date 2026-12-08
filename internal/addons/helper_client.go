@@ -1,6 +1,8 @@
 package addons
 
 import (
+	"github.com/elliotmatson/roomnode/internal/sysconf"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -175,4 +177,18 @@ func (c HelperClient) Remove(name string) error {
 	ctx, cancel := fsCtx()
 	defer cancel()
 	return c.simple(ctx, helperRequest{Op: "remove", Path: name})
+}
+
+// ApplyIdentity implements sysconf.Applier.
+func (c HelperClient) ApplyIdentity(ctx context.Context) error {
+	return c.simple(ctx, helperRequest{Op: "apply-identity"})
+}
+
+// SetIPv4 implements sysconf.Applier.
+func (c HelperClient) SetIPv4(ctx context.Context, cfg sysconf.IPv4Config) error {
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return c.simple(ctx, helperRequest{Op: "set-ipv4", Data: b})
 }

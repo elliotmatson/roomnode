@@ -55,8 +55,12 @@ type Options struct {
 	// ParentPID returns a process's parent PID (default: from /proc), to
 	// find windows that belong to a player's child process.
 	ParentPID func(pid int) int
-	Log       *slog.Logger
-	Now       func() time.Time
+	// Timezone returns the IANA time zone the idle clock shows ("" for
+	// the system's). Calendar returns upcoming events for the idle screen.
+	Timezone func() string
+	Calendar func() (title string, events []IdleEvent)
+	Log      *slog.Logger
+	Now      func() time.Time
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -237,6 +241,20 @@ func (m *Manager) Restart() error {
 	m.stopPlayers()
 	m.buildPlayers()
 	return m.reconcile()
+}
+
+// HostnameChanged rebuilds the AirPlay receiver when it is named after the
+// device, so phones see the new name.
+func (m *Manager) HostnameChanged() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.started || m.set.AirPlayName != "" {
+		return
+	}
+	m.rebuildPlayer(sources.KindAirPlay)
+	if err := m.reconcile(); err != nil {
+		m.log.Warn("reconcile after name change", "err", err)
+	}
 }
 
 // ---- event handling ----

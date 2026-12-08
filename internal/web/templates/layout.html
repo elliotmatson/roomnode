@@ -28,6 +28,13 @@
   <div class="rn-head"><h1>{{.Title}}</h1>{{if .Intro}}<p>{{.Intro}}</p>{{end}}</div>
   {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
   {{if .Notice}}<div class="rn-msg ok" role="status">{{.Notice}}</div>{{end}}
+  {{if .NetPending}}<div class="rn-msg warn" role="alert">
+    <form method="post" action="/system/network/confirm">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      New network settings are on trial. If you can read this, keep them; otherwise the old settings come back at {{.NetPending}}.
+      <button type="submit" class="small">Keep these settings</button>
+    </form>
+  </div>{{end}}
   {{template "content" .}}
 </main>
 </body>
