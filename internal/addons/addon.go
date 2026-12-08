@@ -109,6 +109,23 @@ type Status struct {
 	Applied bool      `json:"applied"`           // settings have been applied since start
 	Error   string    `json:"error,omitempty"`
 	Extra   any       `json:"extra,omitempty"`
+	// Action, when set, is a link the dashboard shows as a button, such as
+	// a Tailscale login link.
+	Action *Action `json:"action,omitempty"`
+}
+
+// Action is a link for the user to follow to finish setting up an add-on.
+type Action struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+// StatusAction lets the dashboard find the action without knowing add-ons.
+func (s Status) StatusAction() (label, url string) {
+	if s.Action == nil {
+		return "", ""
+	}
+	return s.Action.Label, s.Action.URL
 }
 
 // Addon is a generic add-on implementing config.Section and config.Schema.
@@ -392,6 +409,9 @@ func (a *Addon[T]) Status() any {
 	out.Version = ver
 	if a.spec.Extra != nil && out.State.Active() {
 		out.Extra = a.spec.Extra(ctx, a.env, s)
+		if x, ok := out.Extra.(interface{ action() *Action }); ok {
+			out.Action = x.action()
+		}
 	}
 	return out
 }

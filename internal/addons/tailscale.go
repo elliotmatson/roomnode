@@ -36,7 +36,7 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		Defaults: TailscaleSettings{AdvertiseTags: StringList{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Enabled", Type: "bool"},
-			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "tskey-auth-...; only needed to join the tailnet"},
+			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Leave empty to log in with a link instead: save, then use the Log in button under Status"},
 			{Key: "hostname", Label: "Hostname", Type: "string", Help: "Optional; defaults to the device hostname"},
 			{Key: "advertise_tags", Label: "Advertise tags", Type: "text", Help: "One per line, e.g. tag:roomnode"},
 			{Key: "accept_routes", Label: "Accept routes", Type: "bool"},
@@ -75,6 +75,13 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 				return nil
 			}
 			_, err := a.Env.Run.Run(ctx, "tailscale", TailscaleUpArgs(a.Next, path.Join(a.Paths.Dir, "authkey"))...)
+			if err != nil && a.Next.AuthKey == "" {
+				// Without a key, `up` waits for an interactive login and
+				// times out; the login link is then in `tailscale status`.
+				if st, serr := tailscaleStatus(ctx, a.Env); serr == nil && (st.AuthURL != "" || st.BackendState == "Running") {
+					return nil
+				}
+			}
 			return err
 		},
 		Teardown: func(ctx context.Context, env Env, _ TailscaleSettings) error {
@@ -83,21 +90,11 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		},
 		Version: []string{"tailscale", "version"},
 		Extra: func(ctx context.Context, env Env, _ TailscaleSettings) any {
-			out, err := env.Run.Run(ctx, "tailscale", "status", "--json", "--peers=false")
+			st, err := tailscaleStatus(ctx, env)
 			if err != nil {
 				return nil
 			}
-			var st struct {
-				BackendState string
-				Self         struct {
-					DNSName      string
-					TailscaleIPs []string
-				}
-			}
-			if json.Unmarshal(out, &st) != nil {
-				return nil
-			}
-			return map[string]any{"backend_state": st.BackendState, "dns_name": st.Self.DNSName, "ips": st.Self.TailscaleIPs}
+			return tailscaleExtra{BackendState: st.BackendState, DNSName: st.Self.DNSName, IPs: st.Self.TailscaleIPs, LoginURL: st.AuthURL}
 		},
 		Redact: func(s TailscaleSettings) TailscaleSettings {
 			if s.AuthKey != "" {
@@ -113,11 +110,48 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 	}, env)
 }
 
+type tailscaleStatusJSON struct {
+	BackendState string
+	AuthURL      string
+	Self         struct {
+		DNSName      string
+		TailscaleIPs []string
+	}
+}
+
+func tailscaleStatus(ctx context.Context, env Env) (tailscaleStatusJSON, error) {
+	var st tailscaleStatusJSON
+	out, err := env.Run.Run(ctx, "tailscale", "status", "--json", "--peers=false")
+	if err != nil {
+		return st, err
+	}
+	err = json.Unmarshal(out, &st)
+	return st, err
+}
+
+type tailscaleExtra struct {
+	BackendState string   `json:"backend_state"`
+	DNSName      string   `json:"dns_name,omitempty"`
+	IPs          []string `json:"ips,omitempty"`
+	LoginURL     string   `json:"login_url,omitempty"`
+}
+
+func (x tailscaleExtra) action() *Action {
+	if x.LoginURL == "" || x.BackendState == "Running" || !strings.HasPrefix(x.LoginURL, "https://") {
+		return nil
+	}
+	return &Action{Label: "Log in to Tailscale", URL: x.LoginURL}
+}
+
 // TailscaleUpArgs builds the `tailscale up` arguments. --reset makes the
 // settings declarative; the auth key is passed by file so it never appears
 // in the process list.
 func TailscaleUpArgs(s TailscaleSettings, keyFile string) []string {
-	args := []string{"up", "--reset", "--timeout=60s", fmt.Sprintf("--accept-routes=%t", s.AcceptRoutes)}
+	timeout := "--timeout=60s"
+	if s.AuthKey == "" {
+		timeout = "--timeout=5s" // just long enough to get a login link
+	}
+	args := []string{"up", "--reset", timeout, fmt.Sprintf("--accept-routes=%t", s.AcceptRoutes)}
 	if s.Hostname != "" {
 		args = append(args, "--hostname="+s.Hostname)
 	}

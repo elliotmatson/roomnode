@@ -338,7 +338,7 @@ func (h *Helper) checkTailscaleUp(args []string) error {
 		case "--reset":
 			ok = !hasV
 		case "--timeout":
-			ok = v == "60s"
+			ok = v == "60s" || v == "5s"
 		case "--accept-routes":
 			ok = v == "true" || v == "false"
 		case "--hostname":

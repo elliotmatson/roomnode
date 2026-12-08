@@ -358,6 +358,30 @@ func TestTailscaleUp(t *testing.T) {
 	}
 }
 
+func TestTailscaleLoginLink(t *testing.T) {
+	r := newRig()
+	up := "tailscale up --reset --timeout=5s --accept-routes=false --hostname=room1"
+	r.run.Err[up] = errors.New("timeout waiting for Tailscale service to enter a Running state")
+	r.run.Out["tailscale status --json --peers=false"] = `{"BackendState":"NeedsLogin","AuthURL":"https://login.tailscale.com/a/abc123"}`
+	a := NewTailscale(r.env)
+	set(t, a, `{"enabled":true,"hostname":"room1"}`)
+	if !hasCall(r.run.Calls, up) {
+		t.Fatalf("run = %v\nwant %s", r.run.Calls, up)
+	}
+	r.svc.States[TailscaleUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
+	st := a.Status().(Status)
+	if st.Error != "" {
+		t.Errorf("error = %q", st.Error)
+	}
+	if label, u := st.StatusAction(); u != "https://login.tailscale.com/a/abc123" || label == "" {
+		t.Errorf("action = %q %q", label, u)
+	}
+	r.run.Out["tailscale status --json --peers=false"] = `{"BackendState":"Running","AuthURL":"","Self":{"DNSName":"room1.ts.net."}}`
+	if _, u := a.Status().(Status).StatusAction(); u != "" {
+		t.Errorf("action after login = %q", u)
+	}
+}
+
 func TestBeszelManagedEnvFileAndRevert(t *testing.T) {
 	r := newRig()
 	r.svc.States[BeszelUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}

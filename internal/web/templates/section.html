@@ -37,6 +37,7 @@
 {{if .StatusJSON}}
 <section class="card">
   <h2>Status</h2>
+  {{if .ActionURL}}<p><a class="button" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{.ActionLabel}}</a></p>{{end}}
   <pre>{{.StatusJSON}}</pre>
 </section>
 {{end}}

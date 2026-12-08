@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/elliotmatson/roomnode/internal/auth"
@@ -182,6 +183,9 @@ type page struct {
 	Fields     []fieldView
 	RawJSON    string
 	StatusJSON string
+	// ActionLabel/ActionURL come from a status with a StatusAction method,
+	// e.g. the Tailscale login link.
+	ActionLabel, ActionURL string
 }
 
 type fieldView struct {
@@ -400,6 +404,11 @@ func (s *Server) sectionView(r *http.Request, sec config.Section, override map[s
 	if st := sec.Status(); st != nil {
 		b, _ := json.MarshalIndent(st, "", "  ")
 		p.StatusJSON = string(b)
+		if a, ok := st.(interface{ StatusAction() (string, string) }); ok {
+			if label, u := a.StatusAction(); strings.HasPrefix(u, "https://") {
+				p.ActionLabel, p.ActionURL = label, u
+			}
+		}
 	}
 	return p
 }
