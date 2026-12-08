@@ -43,6 +43,41 @@ unitDir  := flag.String("unit-dir", "/run/systemd/system", "where generated unit
 // env.BaseDir, env.UnitDir = *addonDir, *unitDir
 ```
 
+### Running unprivileged: the root helper
+
+roomnoded runs as the `roomnode` user (it shares the sway session), but
+applying add-ons needs root. `main.go` therefore has
+`-addon-helper /run/roomnode-helper/helper.sock`; with it set, the Env comes
+from `addons.HelperEnv(ctx, socket)`, whose `Services`, `Run` and `FS` are a
+`HelperClient` that sends every call to `cmd/roomnode-helper`
+(`deploy/display/roomnode-helper.service`, root). With the flag empty,
+roomnoded applies changes itself, which only works as root (dev, or a
+root-run agent).
+
+The helper keeps add-on config in its own `/var/lib/roomnode-addons`
+(root-owned, so `roomnode` can't plant symlinks there), and `HelperEnv` takes
+`BaseDir`/`UnitDir` from the helper, so `-addon-dir` then only places the NDI
+runtime (`<addon-dir>/ndi`, written by roomnoded itself).
+
+The helper (`helper.go`) is not a root shell. It serves only uid 0 and the
+`-user` uid (SO_PEERCRED; LOCAL_PEERCRED on macOS), and allows only:
+
+| Kind | Allowed |
+| --- | --- |
+| systemctl | `daemon-reload`; enable/disable/start/stop/restart/show for the seven units below |
+| commands | `usbip bind\|unbind -b <busid>`, `usbip list -l` / `-p -l`; `tailscale up` with only `--reset --timeout=60s --accept-routes= --hostname= --advertise-tags= --login-server= --auth-key=file:<addon-dir>/tailscale/authkey` (each validated), `tailscale down`, `tailscale status --json --peers=false`; version probes `usbip version`, `tailscale version`, `upsd -V`, `ser2net -v` |
+| files under `<addon-dir>` | `nut/{nut.conf,ups.conf}` 0644, `nut/{upsd.conf,upsd.users}` 0640 group nut, `ser2net/ser2net.yaml` 0644, `tailscale/authkey` 0600, `beszel/beszel-agent.env` 0600 (only `KEY/LISTEN/HUB_URL/TOKEN` lines) |
+| files under the unit dir | `roomnode-usbipd.service` and `roomnode-companion.service` (0644, body must be exactly what the add-on renders), `<unit>.d/roomnode.conf` drop-ins (write: only the exact ser2net/NUT/Beszel drop-ins; read/remove: any add-on unit) |
+| other files | `/home/satellite/satellite-config.json` 0644 (`-allow-file`); any other satellite `config_path` is refused |
+
+Paths must be clean and absolute; no directory between the allowed root and
+the file may be a symlink, and the file itself must be a regular file. A
+Companion `binary` launcher must be owned by root and not group/world-writable
+(nor any directory above it), because systemd runs it as root.
+
+Adding an add-on, unit, command or file means adding it to the allowlist in
+`helper.go` too, or it will fail with "not allowed" when run unprivileged.
+
 Notes for the store:
 
 - `Set` blocks while it runs systemctl (bounded to 3 minutes; `tailscale up`

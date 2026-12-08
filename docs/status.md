@@ -35,9 +35,21 @@ is green.
 
 ## Known gaps and stubs
 
-- **Add-on changes need root.** As the `roomnode` user, roomnoded can read and
-  adopt units but can't write `/run/systemd/system` or run `systemctl`, so
-  enabling or reconfiguring an add-on fails. Needs a privileged helper.
+- **Add-on changes go through a root helper (not yet tried on the NUC).**
+  roomnoded runs as `roomnode`, so it now sends add-on changes to
+  `roomnode-helper.service` (root) over `/run/roomnode-helper/helper.sock`
+  (`-addon-helper`). The helper serves only root and the `roomnode` uid and
+  allows only the add-on units, the exact usbip/tailscale/version commands
+  and the exact add-on files, modes and unit bodies (see
+  `internal/addons/WIRING.md`). Unit tests cover the allowlist, path and
+  symlink escapes, peer-credential refusal and a round trip over a real
+  socket, on macOS; on Linux, SO_PEERCRED, `/var/lib/roomnode-addons`
+  ownership and the real systemctl/usbip/tailscale calls are untested. The
+  image doesn't install the helper yet (`image/deploy-map.txt`), so on an
+  image build add-on changes still fail. Limits: Companion's container image
+  and binary launcher are user-chosen and run as root by design (the
+  launcher must be root-owned); a Satellite `config_path` other than
+  `/home/satellite/satellite-config.json` is refused.
 - **NDI:** the viewer is an external command (`ndi_viewer_cmd`) and none ships
   yet. The SDK download and license URLs in `internal/addons/ndi` are
   unverified (TODO(verify)).

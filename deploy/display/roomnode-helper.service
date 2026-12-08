@@ -1,0 +1,27 @@
+# /etc/systemd/system/roomnode-helper.service
+# Root helper that applies add-on changes for roomnoded (which runs as the
+# unprivileged roomnode user). It listens on /run/roomnode-helper/helper.sock
+# (root:roomnode, 0660), serves only root and the roomnode uid, and only does
+# the exact systemctl, usbip/tailscale and file operations the add-ons need
+# (see internal/addons/helper.go). Add-on config lives in
+# /var/lib/roomnode-addons, which roomnode can't write.
+[Unit]
+Description=roomnode add-on helper (privileged)
+Before=roomnoded.service
+
+[Service]
+ExecStart=/usr/local/bin/roomnode-helper -socket /run/roomnode-helper/helper.sock -addon-dir /var/lib/roomnode-addons -user roomnode
+# /run/roomnode-helper (root, 0755) holds the socket. Not /run/roomnode:
+# the image keeps other runtime files there.
+RuntimeDirectory=roomnode-helper
+RuntimeDirectoryMode=0755
+# /var/lib/roomnode-addons, root-owned.
+StateDirectory=roomnode-addons
+StateDirectoryMode=0755
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

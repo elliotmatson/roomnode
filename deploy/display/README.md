@@ -43,9 +43,12 @@ sudo useradd --system --create-home --home-dir /home/roomnode \
      --shell /bin/bash --groups video,render,input,audio roomnode
 sudo loginctl enable-linger roomnode   # keep /run/user/<uid> around
 
-# 2. agent binary (build on the NUC or cross-compile: GOOS=linux GOARCH=amd64)
+# 2. agent and add-on helper binaries (build on the NUC or cross-compile:
+#    GOOS=linux GOARCH=amd64)
 go build -o roomnoded ./cmd/roomnoded
+go build -o roomnode-helper ./cmd/roomnode-helper
 sudo install -m 0755 roomnoded /usr/local/bin/roomnoded
+sudo install -m 0755 roomnode-helper /usr/local/bin/roomnode-helper
 
 # 3. display files
 sudo install -d /etc/roomnode /etc/roomnode/sway.d /usr/lib/roomnode
@@ -54,6 +57,7 @@ sudo install -m 0755 deploy/display/start-sway /usr/lib/roomnode/start-sway
 sudo install -m 0644 deploy/display/greetd-config.toml /etc/greetd/config.toml
 sudo install -m 0644 deploy/display/50-roomnode.rules /etc/polkit-1/rules.d/50-roomnode.rules
 sudo install -m 0644 deploy/display/roomnoded.service /etc/systemd/system/roomnoded.service
+sudo install -m 0644 deploy/display/roomnode-helper.service /etc/systemd/system/roomnode-helper.service
 
 # 4. slides folder (any jpg/png/webp/gif/svg, shown in name order)
 sudo install -d -o roomnode -g roomnode /var/lib/roomnode/slides
@@ -61,7 +65,7 @@ sudo install -d -o roomnode -g roomnode /var/lib/roomnode/slides
 # 5. enable and go
 sudo systemctl daemon-reload
 sudo systemctl disable --now getty@tty1.service   # greetd owns tty1
-sudo systemctl enable greetd.service roomnoded.service
+sudo systemctl enable greetd.service roomnode-helper.service roomnoded.service
 sudo systemctl enable --now avahi-daemon.service
 sudo reboot
 ```
@@ -78,6 +82,43 @@ curl localhost:8080/List
 curl -X POST localhost:8080/connectTo -d '{"sourceName":"Web"}'
 curl -X POST localhost:8080/connectTo -d '{"sourceName":"Idle"}'
 ```
+
+## Add-on helper
+
+roomnoded runs as `roomnode`, so add-on changes (Companion, Satellite,
+USB/IP, ser2net, NUT, Tailscale, Beszel) go through **roomnode-helper**, a
+small root service. It listens on `/run/roomnode-helper/helper.sock`
+(root:roomnode, 0660), serves only root and the `roomnode` uid, and only does
+the exact systemctl, usbip/tailscale and file operations the add-ons need
+(table in `internal/addons/WIRING.md`). Add-on config lives in
+`/var/lib/roomnode-addons` (root-owned); generated units and drop-ins in
+`/run/systemd/system`.
+
+To add it to a bench that is already installed:
+
+```sh
+go build -o roomnode-helper ./cmd/roomnode-helper && go build -o roomnoded ./cmd/roomnoded
+sudo install -m 0755 roomnode-helper roomnoded /usr/local/bin/
+sudo install -m 0644 deploy/display/roomnode-helper.service deploy/display/roomnoded.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now roomnode-helper.service
+sudo systemctl restart roomnoded.service
+```
+
+Check:
+
+```sh
+ls -l /run/roomnode-helper/helper.sock   # srw-rw---- root roomnode
+journalctl -u roomnoded | grep roomnode-helper   # "add-on changes go through roomnode-helper"
+journalctl -u roomnode-helper -f         # refused requests are logged with the reason
+```
+
+Then enable an add-on (e.g. USB/IP) in the dashboard and confirm
+`systemctl status roomnode-usbipd.service`. Config previously written to
+`/var/lib/roomnode/addons/<name>` is not used any more; it is re-rendered into
+`/var/lib/roomnode-addons` from the stored settings at startup.
+
+## Try it
 
 Then AirPlay-mirror from an iPhone to the device name: with the default
 rules it takes over Web/Slides/Idle and hands back when the phone stops.

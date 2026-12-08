@@ -4,8 +4,8 @@
 # players it launches (uxplay, chromium) belong to that session.
 [Unit]
 Description=roomnode device agent
-Wants=network-online.target
-After=network-online.target greetd.service avahi-daemon.service
+Wants=network-online.target roomnode-helper.service
+After=network-online.target greetd.service avahi-daemon.service roomnode-helper.service
 
 [Service]
 User=roomnode
@@ -14,11 +14,10 @@ Group=roomnode
 StateDirectory=roomnode
 # Dashboard on :80 without root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-# KNOWN LIMITATION: add-ons write units to /run/systemd/system and call
-# systemctl, which needs root. As this user, adopting/reporting existing
-# units works but enabling or reconfiguring add-ons fails with a permission
-# error. TODO: split add-on apply into a small privileged helper.
-ExecStart=/usr/local/bin/roomnoded
+# Add-on changes (units in /run/systemd/system, systemctl, usbip, tailscale,
+# config files) need root, so they go through roomnode-helper.service over
+# its socket. Without the helper, add-ons can be reported but not changed.
+ExecStart=/usr/local/bin/roomnoded -addon-helper /run/roomnode-helper/helper.sock
 Restart=always
 RestartSec=2
 # Stopping the agent stops its players too.

@@ -4,7 +4,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOARCH  ?= $(shell $(GO) env GOARCH)
 TARGET  ?= nuc
 
-.PHONY: test vet roomnoded image bundle dev-keys lint-image clean
+.PHONY: test vet roomnoded roomnode-helper image bundle dev-keys lint-image clean
 
 test:
 	$(GO) test ./...
@@ -16,6 +16,11 @@ roomnoded:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
 		-ldflags "-s -w -X main.version=$(VERSION)" \
 		-o dist/roomnoded-linux-$(GOARCH) ./cmd/roomnoded
+
+roomnode-helper:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath \
+		-ldflags "-s -w" \
+		-o dist/roomnode-helper-linux-$(GOARCH) ./cmd/roomnode-helper
 
 # Linux only, needs mkosi and root/user namespaces (see image/README.md).
 image:
