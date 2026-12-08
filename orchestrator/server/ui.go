@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -81,7 +82,6 @@ var funcs = template.FuncMap{
 		}
 		return ""
 	},
-	"fields": func(f []fieldView) fieldsForm { return fieldsForm{Fields: f} },
 	"trunc": func(s string, n int) string {
 		if r := []rune(s); len(r) > n {
 			return string(r[:n-1]) + "…"
@@ -168,7 +168,8 @@ func cmdLabel(c commandInfo) string {
 	return c.Type
 }
 
-// parsePages builds one template set per page: layout + fields + the page.
+// parsePages builds one template set per page: layout, the shared form
+// templates (internal/ui: rn-fields, rn-field, ...) and the page.
 func parsePages() (map[string]*template.Template, error) {
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
@@ -177,10 +178,14 @@ func parsePages() (map[string]*template.Template, error) {
 	out := map[string]*template.Template{}
 	for _, n := range names {
 		base := strings.TrimSuffix(filepath.Base(n), ".html")
-		if base == "layout" || base == "fields" {
+		if base == "layout" {
 			continue
 		}
-		t, err := template.New(base).Funcs(funcs).ParseFS(templateFS, "templates/layout.html", "templates/fields.html", n)
+		t := template.New(base).Funcs(funcs)
+		if _, err := ui.Templates(t); err != nil {
+			return nil, fmt.Errorf("form templates: %w", err)
+		}
+		t, err := t.ParseFS(templateFS, "templates/layout.html", n)
 		if err != nil {
 			return nil, fmt.Errorf("template %s: %w", n, err)
 		}
@@ -646,15 +651,13 @@ func (s *Server) managedKeys(ctx context.Context, d fleetapi.Device, section str
 	return sortedKeysAny(doc[section])
 }
 
-func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session, status int, dv deviceView, sec fleetapi.SectionSchema, vals map[string]any, errMsg string) {
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request, ss session, status int, dv deviceView, sec fleetapi.SectionSchema, vals map[string]any, errs ui.FieldErrors, errMsg string) {
 	p := s.page(r, ss, sec.Title, "device:"+dv.ID)
 	p.Error = errMsg
-	if errMsg == "" {
-		p.Error = r.URL.Query().Get("error")
-	}
 	d := map[string]any{"Dev": dv, "Sec": sec, "Managed": s.managedKeys(r.Context(), dv.Device, sec.Name)}
-	if len(sec.Fields) > 0 {
-		d["Fields"] = fieldViews("", sec.Fields, vals, false)
+	if ff := formFields(sec.Fields); len(sec.Fields) > 0 {
+		d["Fields"] = ui.Views("", ff, vals, errs)
+		d["Hidden"] = len(ff) < len(sec.Fields)
 	} else {
 		b, _ := json.MarshalIndent(vals, "", "  ")
 		d["JSON"] = string(b)
@@ -670,7 +673,7 @@ func (s *Server) uiSettings(w http.ResponseWriter, r *http.Request, ss session) 
 		return
 	}
 	s.hub.watched(dv.ID)
-	s.settingsPage(w, r, ss, http.StatusOK, dv, sec, sec.Values, "")
+	s.settingsPage(w, r, ss, http.StatusOK, dv, sec, sec.Values, nil, "")
 }
 
 func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss session) {
@@ -679,34 +682,38 @@ func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss sessi
 		s.uiFail(w, r, http.StatusNotFound, "This device hasn't reported those settings.")
 		return
 	}
-	var vals map[string]any
+	var send, show map[string]any
 	if len(sec.Fields) > 0 {
-		vals, err = parseSettingsForm(sec.Fields, r.PostForm)
-		if err != nil {
-			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, submittedValues(sec.Fields, r.PostForm, ""), err.Error())
+		ff := formFields(sec.Fields)
+		if len(ff) == 0 {
+			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, nil, "These settings can only be changed on the room's own dashboard.")
 			return
 		}
-	} else if err := json.Unmarshal([]byte(r.FormValue("json")), &vals); err != nil || vals == nil {
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, "The settings must be a JSON object: "+fmt.Sprint(err))
+		var errs ui.FieldErrors
+		send, show, errs = parseSettingsForm(ff, sec.Values, r.PostForm)
+		if errs != nil {
+			s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, errs, errorSummary(errs))
+			return
+		}
+	} else if err := json.Unmarshal([]byte(r.FormValue("json")), &send); err != nil || send == nil {
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, nil, "That isn't valid JSON. It must be one object in curly braces, like {\"name\": \"Hall\"}.")
 		return
+	} else {
+		show = send
 	}
-	c, err := s.runCommand(r, ss, dv.ID, fleetapi.CmdSetSection, fleetapi.SetSectionArgs{Section: sec.Name, Values: vals})
+	c, err := s.runCommand(r, ss, dv.ID, fleetapi.CmdSetSection, fleetapi.SetSectionArgs{Section: sec.Name, Values: send})
 	if err != nil {
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, sec.Values, err.Error())
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, nil, err.Error())
 		return
 	}
 	ok, pending, msg := s.outcome(c)
 	switch {
 	case ok:
-		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": saved on the device.", "")
+		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": saved. The room is using the new settings.", "")
 	case pending:
 		back(w, r, "/ui/devices/"+dv.ID, sec.Title+": "+msg, "")
 	default:
-		show := vals
-		if len(sec.Fields) > 0 {
-			show = submittedValues(sec.Fields, r.PostForm, "")
-		}
-		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, msg)
+		s.settingsPage(w, r, ss, http.StatusBadRequest, dv, sec, show, nil, "The room didn't accept these settings: "+msg)
 	}
 }
 
@@ -776,13 +783,39 @@ func (s *Server) uiGroupDelete(w http.ResponseWriter, r *http.Request, ss sessio
 	back(w, r, "/ui/groups", "Deleted the group "+name+". Rooms keep the name in their list until you remove it.", "")
 }
 
+// groupDeleteQuestion is the confirmation for deleting a group.
+func (s *Server) groupDeleteQuestion(ctx context.Context, name string) string {
+	devs, _ := s.listDevices(ctx)
+	n := 0
+	for _, d := range devs {
+		if slices.Contains(d.Groups, name) {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return "Delete the group " + name + "? No rooms are in it."
+	case 1:
+		return "Delete the group " + name + "? Its 1 room stops getting these settings."
+	}
+	return fmt.Sprintf("Delete the group %s? Its %d rooms stop getting these settings.", name, n)
+}
+
 // ---- config layers (global, group, device) ----
 
 type layerSection struct {
 	Name, Title string
-	Fields      []fieldView
+	Fields      []layerField
 	SetCount    int
 	Extra       []string // keys set in the layer that the form doesn't cover
+	Open        bool
+}
+
+// layerRetry is a rejected layer form, shown again as submitted.
+type layerRetry struct {
+	vals map[string]map[string]any
+	on   map[string]map[string]bool
+	errs map[string]ui.FieldErrors
 }
 
 type layerTarget struct {
@@ -803,7 +836,7 @@ func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 	case r.PathValue("name") != "":
 		name := r.PathValue("name")
 		t := layerTarget{Kind: "group", Title: "Group: " + name, Action: "/ui/groups/" + url.PathEscape(name), Back: "/ui/groups", Nav: "groups",
-			Intro: "These settings apply to every room in the group. Rooms in several groups get them merged in priority order (higher wins); a room's own settings win over groups.",
+			Intro: "These settings apply to every room in the group and take priority over every-room settings. If a room is in several groups, the group with the higher number wins. A room's own settings win over all groups.",
 			Raw:   json.RawMessage("{}")}
 		var c string
 		if err := s.db.QueryRowContext(ctx, `SELECT priority,config_json FROM groups WHERE name=?`, name).Scan(&t.Priority, &c); err == nil {
@@ -819,11 +852,11 @@ func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 		}
 		return layerTarget{Kind: "device", Title: deviceName(d) + ": fleet settings", Action: "/ui/devices/" + d.ID + "/layer", Back: "/ui/devices/" + d.ID,
 			Nav: "device:" + d.ID, Exists: true, Raw: d.Config,
-			Intro: "Settings kept by the orchestrator for this room only. They win over group and global settings, and are pushed to the room whenever they change."}, nil
+			Intro: "These apply to this room only and take priority over group and every-room settings. The room picks up changes within a minute."}, nil
 	}
 	g, err := s.globalConfig(ctx)
 	return layerTarget{Kind: "global", Title: "Settings for every room", Action: "/ui/config", Back: "/ui/", Nav: "config", Exists: true, Raw: g,
-		Intro: "Settings here apply to every room. Groups and a room's own fleet settings can override them."}, err
+		Intro: "Settings here apply to every room. Groups and a room's own settings here can override them. The rooms pick up changes within a minute."}, err
 }
 
 func layerMap(raw json.RawMessage) map[string]map[string]any {
@@ -882,30 +915,40 @@ func (s *Server) uiLayer(w http.ResponseWriter, r *http.Request, ss session) {
 		s.uiFail(w, r, http.StatusNotFound, "Not found.")
 		return
 	}
-	s.layerPage(w, r, ss, http.StatusOK, t, t.Raw, "")
+	s.layerPage(w, r, ss, http.StatusOK, t, t.Raw, nil, "")
 }
 
-func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, status int, t layerTarget, raw json.RawMessage, errMsg string) {
+func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, status int, t layerTarget, raw json.RawMessage, retry *layerRetry, errMsg string) {
 	known, _ := s.knownSections(r.Context())
 	layer := layerMap(raw)
 	var secs []layerSection
 	for _, ks := range known {
-		if len(ks.Fields) == 0 {
+		ff := formFields(ks.Fields)
+		if len(ff) == 0 {
 			continue
 		}
 		vals := layer[ks.Name]
-		ls := layerSection{Name: ks.Name, Title: ks.Title, Fields: fieldViews(ks.Name, ks.Fields, vals, true)}
+		var errs ui.FieldErrors
+		var on map[string]bool
+		if retry != nil && retry.on[ks.Name] != nil {
+			vals, errs, on = retry.vals[ks.Name], retry.errs[ks.Name], retry.on[ks.Name]
+		}
+		ls := layerSection{Name: ks.Name, Title: ks.Title, Fields: layerFields(t.Kind, ks.Name, ff, vals, errs, on), Open: len(errs) > 0}
 		covered := map[string]bool{}
-		for _, f := range ks.Fields {
+		for _, f := range ff {
 			covered[f.Key] = true
 		}
-		for k := range vals {
-			if covered[k] {
+		for _, f := range ls.Fields {
+			if f.On {
 				ls.SetCount++
-			} else {
+			}
+		}
+		for k := range layer[ks.Name] {
+			if !covered[k] {
 				ls.Extra = append(ls.Extra, k)
 			}
 		}
+		ls.Open = ls.Open || ls.SetCount > 0
 		sort.Strings(ls.Extra)
 		secs = append(secs, ls)
 	}
@@ -915,7 +958,11 @@ func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, s
 	if errMsg != "" {
 		p.Error = errMsg
 	}
-	p.D = map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	d := map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	if t.Kind == "group" {
+		d["DeleteQ"] = s.groupDeleteQuestion(r.Context(), r.PathValue("name"))
+	}
+	p.D = d
 	s.render(w, status, "layer", p)
 }
 
@@ -928,7 +975,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 	var doc map[string]any
 	if r.FormValue("mode") == "json" {
 		if err := json.Unmarshal([]byte(r.FormValue("json")), &doc); err != nil || doc == nil {
-			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "That isn't a valid JSON object: "+fmt.Sprint(err))
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "That isn't valid JSON. It must be one object in curly braces, with one entry per settings section.")
 			return
 		}
 		unmaskLayer(doc, t.Raw)
@@ -938,17 +985,23 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		if doc == nil {
 			doc = map[string]any{}
 		}
-		var errs []error
+		retry := &layerRetry{vals: map[string]map[string]any{}, on: map[string]map[string]bool{}, errs: map[string]ui.FieldErrors{}}
+		var msgs []string
 		for _, ks := range known {
-			if len(ks.Fields) == 0 || !r.PostForm.Has("sec|"+ks.Name) {
+			ff := formFields(ks.Fields)
+			if len(ff) == 0 || !r.PostForm.Has("sec|"+ks.Name) {
 				continue
 			}
 			sec, _ := doc[ks.Name].(map[string]any)
 			if sec == nil {
 				sec = map[string]any{}
 			}
-			if err := applyLayerForm(sec, ks.Name, ks.Fields, r.PostForm); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", ks.Title, err))
+			shown, errs := applyLayerForm(sec, ks.Name, ff, r.PostForm)
+			_, retry.on[ks.Name] = tickedFields(ks.Name, ff, r.PostForm)
+			retry.vals[ks.Name] = shown
+			if errs != nil {
+				retry.errs[ks.Name] = errs
+				msgs = append(msgs, sectionErrorText(ks.Title, errs))
 			}
 			if len(sec) == 0 {
 				delete(doc, ks.Name)
@@ -956,8 +1009,8 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 				doc[ks.Name] = sec
 			}
 		}
-		if err := errors.Join(errs...); err != nil {
-			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+		if len(msgs) > 0 {
+			s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, retry, "Nothing was saved. "+strings.Join(msgs, " "))
 			return
 		}
 	}
@@ -969,7 +1022,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		prio := t.Priority
 		if p := r.FormValue("priority"); p != "" {
 			if prio, err = strconv.Atoi(p); err != nil {
-				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, "Priority must be a whole number.")
+				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "The group's number must be a whole number.")
 				return
 			}
 		}
@@ -978,7 +1031,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		_, err = s.db.ExecContext(r.Context(), `UPDATE devices SET config_json=? WHERE id=?`, string(raw), r.PathValue("id"))
 	}
 	if err != nil {
-		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, err.Error())
+		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, err.Error())
 		return
 	}
 	s.log.Info("fleet settings changed", "layer", t.Kind, "target", r.PathValue("name")+r.PathValue("id"), "by", ss.User)

@@ -18,17 +18,15 @@ a.rn-btn { display:inline-flex; text-decoration:none; }
 .rn-preview-empty { display:flex; align-items:center; justify-content:center; padding:1rem; text-align:center; color:#9ca3af; font-size:13px; }
 .rn-preview[hidden] { display:none; }
 
-/* Field labels inside the wrapper the form renderer adds, and switches
-   used as checkboxes inside a field (roomnode.css styles .rn-field > label
-   as a block heading, which would break the switch layout). */
-.rn-field-body > label:not(.rn-switch) { display:block; font-weight:600; margin-bottom:.25rem; }
-.rn-field > label.rn-switch { display:inline-flex; font-weight:400; margin:0 1.25rem .5rem 0; }
-
-/* Fleet-settings forms: a "set here" switch beside each field. */
-.rn-layer-field { display:flex; gap:.75rem; align-items:flex-start; }
-.rn-layer-field > label.rn-override { margin:.2rem 0 0; }
-.rn-field-body { flex:1; min-width:0; }
-.rn-layer-field:has(.rn-override input:not(:checked)) .rn-field-body { opacity:.55; }
+/* Fleet-settings forms: a "Set for ..." tick box above each shared field.
+   The value is greyed (and disabled by orchestrator.js) until it's ticked. */
+.rn-layer-field { border-top:1px solid var(--line); padding:.75rem 0 .25rem; }
+.rn-layer-field:first-of-type { border-top:0; padding-top:0; }
+.rn-sethere { margin-bottom:.4rem; font-weight:600; }
+fieldset.rn-layer-value { border:0; margin:0; padding:0; min-width:0; }
+.rn-layer-field:has(.rn-sethere input:not(:checked)) .rn-layer-value { opacity:.5; }
+.rn-layer-field:has(.rn-sethere input:checked) .rn-layer-off { display:none; }
+.rn-layer-off { margin:-.25rem 0 .5rem; }
 details.rn-card > summary { cursor:pointer; list-style:none; }
 details.rn-card > summary::-webkit-details-marker { display:none; }
 details.rn-card > summary h2 { display:inline-flex; gap:.5rem; align-items:center; margin:0; }

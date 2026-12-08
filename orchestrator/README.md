@@ -75,9 +75,16 @@ valid times.
   right away (the device validates them; errors are shown on the form).
   Secrets are never sent to the browser; leave a password field empty to keep it.
 - **Every room / Groups / a room's fleet settings**: the config layers pushed
-  to devices (below), edited with the same forms. Each field has a "set here"
-  switch; off means the layer doesn't set it. A JSON editor is there for keys
-  no schema covers (secrets show as `********`; leave them to keep them).
+  to devices (below), edited with the same forms. Each field has a "Set for
+  every room / this group / this room" tick box; unticked means the layer
+  doesn't set it (and its control is disabled). "Advanced: edit as text
+  (JSON)" is there for keys no form covers (secrets show as `********`; leave
+  them to keep them).
+
+All settings forms use the device dashboard's renderer (`internal/ui`), so
+lists, tables, check lists and named choices look the same in both places. A
+field of a type this orchestrator doesn't know is left out of the form and is
+never sent; change it on the room or in the text editor.
 - **Add a room**, **Content**, **Software updates**: enrollment tokens,
   hosted files, releases and rollouts.
 

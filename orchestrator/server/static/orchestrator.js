@@ -73,6 +73,23 @@
   var live = parseInt(document.body.getAttribute("data-live") || "0", 10);
   if (live > 0) setInterval(refresh, live * 1000);
 
+  // Fleet-settings pages: a setting's control is disabled until its
+  // "Set for ..." box is ticked (unticked values aren't saved anyway).
+  document.querySelectorAll("[data-sethere]").forEach(function (row) {
+    var box = row.querySelector(".rn-sethere input");
+    var val = row.querySelector(".rn-layer-value");
+    if (!box || !val) return;
+    function sync() { val.disabled = !box.checked; }
+    box.addEventListener("change", function () {
+      sync();
+      if (box.checked) {
+        var first = val.querySelector("input:not([type=hidden]),select,textarea");
+        if (first) first.focus();
+      }
+    });
+    sync();
+  });
+
   // Screen preview: reload the image every few seconds while visible.
   document.querySelectorAll("[data-preview]").forEach(function (box) {
     var url = box.getAttribute("data-preview");

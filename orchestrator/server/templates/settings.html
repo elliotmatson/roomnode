@@ -5,25 +5,30 @@
   <p><a href="/ui/devices/{{$d.ID}}">{{$d.Name}}</a> · <span class="rn-pill {{$d.Dot}}"><span class="rn-dot {{$d.Dot}}"></span>{{$d.StateText}}</span></p>
 </div>
 {{- if .D.Managed}}
-<div class="rn-msg warn">The fleet settings also set {{join .D.Managed ", "}} for this room. A change here to those is replaced the next time the room syncs; change them in the fleet settings instead.</div>
+<div class="rn-msg warn">The orchestrator's settings also control {{join .D.Managed ", "}} for this room. A change made here to those is put back the next time the room picks up its settings; change them under <a href="/ui/devices/{{$d.ID}}/layer">this room's settings in the orchestrator</a> instead.</div>
 {{- end}}
 <div class="rn-card">
   <form method="post" action="/ui/devices/{{$d.ID}}/settings/{{.D.Sec.Name}}" autocomplete="off">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{- if .D.Fields}}
-    {{template "fields" fields .D.Fields}}
+    {{template "rn-fields" .D.Fields}}
+    {{- if .D.Hidden}}<p class="rn-help">Some of these settings can only be changed on the room's own dashboard.</p>{{end}}
+    {{- else if .D.Hidden}}
+    <p>These settings can only be changed on the room's own dashboard.</p>
     {{- else}}
     <div class="rn-field">
       <label for="json">Settings (JSON)</label>
       <textarea id="json" name="json" rows="14" class="rn-code" spellcheck="false">{{.D.JSON}}</textarea>
-      <small>Hidden values show as ********; leave them as they are to keep them.</small>
+      <small>This room didn't describe these settings, so they're shown as text. Hidden values show as ********; leave them as they are to keep them.</small>
     </div>
     {{- end}}
+    {{- if or .D.Fields (not .D.Hidden)}}
     <div class="rn-row">
       <button type="submit">Save on the room</button>
       <a class="rn-btn secondary" href="/ui/devices/{{$d.ID}}">Cancel</a>
     </div>
-    <p class="rn-help">The room checks the new settings and applies them right away. If it rejects them you'll see why here.</p>
+    <p class="rn-help">The room checks the new settings and uses them right away. If it can't, you'll see why here.</p>
+    {{- end}}
   </form>
 </div>
 {{end}}

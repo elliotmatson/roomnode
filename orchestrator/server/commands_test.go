@@ -61,6 +61,13 @@ func (s *testSection) Fields() []config.Field {
 		{Key: "rotation", Label: "Rotation", Type: "select", Options: []string{"0", "90", "180", "270"}},
 		{Key: "overscan", Label: "Overscan", Type: "bool"},
 		{Key: "api_key", Label: "API key", Type: "password"},
+		{Key: "tags", Label: "Tags", Type: "list"},
+		{Key: "ports", Label: "Ports", Type: "table", Columns: []config.Field{
+			{Key: "name", Label: "Name", Type: "string"},
+			{Key: "port", Label: "Port", Type: "int"},
+		}},
+		// A type this orchestrator can't draw: never in a form, never sent.
+		{Key: "layout", Label: "Layout", Type: "matrix"},
 	}
 }
 
@@ -111,7 +118,7 @@ type device struct {
 
 func (h *harness) startDevice(t *testing.T) *device {
 	t.Helper()
-	d := &device{display: &testSection{name: "display", vals: map[string]any{"hostname": "hall", "rotation": "0", "api_key": "topsecret"}}}
+	d := &device{display: &testSection{name: "display", vals: map[string]any{"hostname": "hall", "rotation": "0", "api_key": "topsecret", "layout": map[string]any{"a": 1.0}}}}
 	fleetSec := &testSection{name: "fleet", vals: map[string]any{"hostname": "x"}}
 	c := fleet.New(fleet.Options{
 		CredentialPath: filepath.Join(t.TempDir(), "cred.json"),
@@ -235,7 +242,7 @@ func TestSchemaReportAndSetSection(t *testing.T) {
 		secs = rep.Sections
 		return len(secs) > 0
 	})
-	if len(secs) != 1 || secs[0].Name != "display" || secs[0].Group != "Screen" || len(secs[0].Fields) != 4 {
+	if len(secs) != 1 || secs[0].Name != "display" || secs[0].Group != "Screen" || len(secs[0].Fields) != 7 {
 		t.Fatalf("schema: %+v", secs)
 	}
 	if secs[0].Values["api_key"] != fleetapi.Masked || secs[0].Values["hostname"] != "hall" {
