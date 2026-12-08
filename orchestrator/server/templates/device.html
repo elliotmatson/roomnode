@@ -5,7 +5,7 @@
   <p data-live-id="head">
     <span class="rn-pill {{$d.Dot}}"><span class="rn-dot {{$d.Dot}}"></span>{{$d.StateText}}</span>
     <span class="rn-pill {{$d.SyncDot}}">{{$d.Sync}}</span>
-    {{- if $d.ConfigError}} <span class="rn-muted">{{$d.ConfigError}}</span>{{end}}
+    {{- if $d.ConfigError}} <span class="rn-muted" title="{{$d.ConfigError}}">{{trunc $d.ConfigError 120}}</span>{{end}}
   </p>
 </div>
 
@@ -84,7 +84,7 @@
     {{- if $d.Addons}}
     <table class="rn-table">
       {{- range $name := keys $d.Addons}}{{$st := index $d.Addons $name}}
-      <tr><td>{{$name}}</td><td><span class="rn-dot {{addonDot $st}}"></span> {{or $st "off"}}</td></tr>
+      <tr><td>{{$name}}</td><td title="{{$st}}"><span class="rn-dot {{addonDot $st}}"></span> {{or (trunc $st 60) "off"}}</td></tr>
       {{- end}}
     </table>
     {{- else}}<p class="rn-muted">None reported.</p>{{end}}

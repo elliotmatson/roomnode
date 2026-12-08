@@ -80,6 +80,26 @@ func main() {
 		Store:          fleetStore{cfg},
 		Version:        version,
 		CurrentSource:  func() string { return mgr.Status().Current },
+		Addons: func() map[string]string {
+			out := map[string]string{}
+			for _, sec := range cfg.Sections() {
+				st, ok := sec.Status().(addons.Status)
+				if !ok {
+					continue
+				}
+				switch {
+				case st.Error != "":
+					out[sec.Name()] = "error: " + st.Error
+				case st.State.Active():
+					out[sec.Name()] = "running"
+				case st.Enabled:
+					out[sec.Name()] = st.State.ActiveState
+				default:
+					out[sec.Name()] = "off"
+				}
+			}
+			return out
+		},
 		Screen: func() fleetapi.Screen {
 			st := mgr.Status()
 			sc := fleetapi.Screen{Connected: st.Connected, Resolution: st.Resolution, FrameRate: st.FrameRate}

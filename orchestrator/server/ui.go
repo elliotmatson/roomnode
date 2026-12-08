@@ -82,6 +82,12 @@ var funcs = template.FuncMap{
 		return ""
 	},
 	"fields": func(f []fieldView) fieldsForm { return fieldsForm{Fields: f} },
+	"trunc": func(s string, n int) string {
+		if r := []rune(s); len(r) > n {
+			return string(r[:n-1]) + "…"
+		}
+		return s
+	},
 }
 
 func ago(t time.Time) string {
