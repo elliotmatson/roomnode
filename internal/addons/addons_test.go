@@ -229,8 +229,12 @@ func TestNUTRenderAndSecrets(t *testing.T) {
 	if !strings.Contains(string(r.fs.Files["/run/systemd/system/nut-server.service.d/roomnode.conf"]), "NUT_CONFPATH="+strings.TrimSuffix(dir, "/")) {
 		t.Error("missing NUT_CONFPATH drop-in")
 	}
-	// Get hides the password; sending it back keeps the stored one.
-	b, _ := json.Marshal(a.Get())
+	// Get keeps the real password (the store persists it)...
+	if g, _ := json.Marshal(a.Get()); !strings.Contains(string(g), "s3cret") {
+		t.Errorf("Get lost the password: %s", g)
+	}
+	// ...Public hides it; sending that back keeps the stored one.
+	b, _ := json.Marshal(a.Public())
 	if strings.Contains(string(b), "s3cret") {
 		t.Fatalf("Get leaked password: %s", b)
 	}
@@ -341,8 +345,8 @@ func TestTailscaleUp(t *testing.T) {
 	if !hasCall(r.svc.Calls, "enable tailscaled.service") {
 		t.Errorf("svc = %v", r.svc.Calls)
 	}
-	if b, _ := json.Marshal(a.Get()); strings.Contains(string(b), "tskey") {
-		t.Errorf("Get leaked key: %s", b)
+	if b, _ := json.Marshal(a.Public()); strings.Contains(string(b), "tskey") {
+		t.Errorf("Public leaked key: %s", b)
 	}
 	if st := a.Status().(Status); st.Version != "1.90.0" {
 		t.Errorf("version = %q", st.Version)

@@ -149,8 +149,14 @@ func (a *Addon[T]) Settings() T {
 	return clone(a.cur)
 }
 
-// Get implements config.Section. Secrets are replaced by Redacted.
-func (a *Addon[T]) Get() any {
+// Get implements config.Section. It returns the real settings, secrets
+// included, because the config store persists what Get returns. Dashboards
+// should show Public() (or mask "password" fields) instead.
+func (a *Addon[T]) Get() any { return a.Settings() }
+
+// Public returns the settings with secrets replaced by Redacted. Posting
+// Redacted back to Set keeps the stored secret.
+func (a *Addon[T]) Public() any {
 	s := a.Settings()
 	if a.spec.Redact != nil {
 		s = a.spec.Redact(s)
