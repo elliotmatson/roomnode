@@ -1,0 +1,8 @@
+#!/bin/sh
+# Launch the roomnode kiosk compositor. Install as /usr/lib/roomnode/start-sway
+# (mode 0755). Run by greetd as the "roomnode" user on tty1.
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=sway
+# Intel NUCs: prefer the iHD VA-API driver for hardware video decode.
+export LIBVA_DRIVER_NAME="${LIBVA_DRIVER_NAME:-iHD}"
+exec systemd-cat --identifier=sway sway --config /etc/roomnode/sway.conf

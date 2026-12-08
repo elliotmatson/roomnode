@@ -1,0 +1,15 @@
+# /etc/greetd/config.toml for a roomnode display.
+# On boot greetd logs the "roomnode" user straight into sway on tty1
+# (initial_session). If sway ever exits, greetd falls back to
+# default_session, which re-runs the same kiosk session via the wrapper.
+
+[terminal]
+vt = 1
+
+[initial_session]
+user = "roomnode"
+command = "/usr/lib/roomnode/start-sway"
+
+[default_session]
+user = "roomnode"
+command = "/usr/lib/roomnode/start-sway"
