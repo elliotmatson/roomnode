@@ -65,3 +65,13 @@ is green.
   load them directly yet.
 - **Image:** see the verified and unverified lists in `image/README.md`. Companion,
   Satellite, Beszel and podman are not in the image yet.
+
+## Orchestrator deployment (Komodo, Grace instance)
+
+- Image `ghcr.io/elliotmatson/roomnode-orchestrator:main` (public), published by `.github/workflows/orchestrator-image.yml` on pushes to main.
+- Komodo stack `roomnode-orchestrator` on server `and-docker`. Komodo pulls and redeploys automatically when the image updates.
+- Admin password: the Komodo secret variable `ROOMNODE_ADMIN_PASSWORD`.
+- Data: named volume `orchestrator-data` at /data.
+- Reachable at https://roomnode.tail48658.ts.net (tsdproxy) and http://192.168.150.3:8443 (LAN, no TLS).
+- `/healthz` returns 200 on the host.
+- The test NUC (10.0.42.146) can't reach 192.168.150.3:8443 yet. It's blocked between the VLANs, so devices need a firewall rule or to go via Tailscale.
