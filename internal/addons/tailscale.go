@@ -71,8 +71,15 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			return Plan{Files: []File{{Path: path.Join(p.Dir, "authkey"), Data: []byte(s.AuthKey), Mode: 0o600}}}, nil
 		},
 		Apply: func(ctx context.Context, a ApplyArgs[TailscaleSettings]) error {
-			if !a.Changed && !a.First {
-				return nil
+			if !a.Changed {
+				if !a.First {
+					return nil
+				}
+				// At startup, leave a connected Tailscale alone: `up --reset`
+				// would replace preferences set outside roomnode.
+				if st, err := tailscaleStatus(ctx, a.Env); err == nil && st.BackendState == "Running" {
+					return nil
+				}
 			}
 			_, err := a.Env.Run.Run(ctx, "tailscale", TailscaleUpArgs(a.Next, path.Join(a.Paths.Dir, "authkey"))...)
 			if err != nil && a.Next.AuthKey == "" {
@@ -95,6 +102,12 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 				return nil
 			}
 			return tailscaleExtra{BackendState: st.BackendState, DNSName: st.Self.DNSName, IPs: st.Self.TailscaleIPs, LoginURL: st.AuthURL}
+		},
+		// A tailscaled that was already set up before roomnode counts as
+		// on, so saving other settings never turns it off.
+		Adopt: func(s TailscaleSettings) TailscaleSettings {
+			s.Enabled = true
+			return s
 		},
 		Redact: func(s TailscaleSettings) TailscaleSettings {
 			if s.AuthKey != "" {
