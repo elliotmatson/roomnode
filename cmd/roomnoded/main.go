@@ -18,6 +18,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/elliotmatson/roomnode/internal/addons"
+	"github.com/elliotmatson/roomnode/internal/addons/ndi"
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -39,7 +41,9 @@ func main() {
 		stateDir      = flag.String("state", "/var/lib/roomnode", "writable state directory")
 		secureCookies = flag.Bool("secure-cookies", false, "mark session cookies Secure (set when TLS terminates at a proxy)")
 		switchCmd     = flag.String("switch", "/usr/lib/roomnode/switch", "program that changes the screen (see internal/display)")
-		ndiSources    = flag.String("ndi", "", "comma-separated NDI source names (until NDI discovery is wired)")
+		ndiSources    = flag.String("ndi", "", "comma-separated static NDI source names, listed alongside discovered ones")
+		addonDir      = flag.String("addon-dir", "/var/lib/roomnode/addons", "writable dir for add-on config")
+		unitDir       = flag.String("unit-dir", "/run/systemd/system", "where generated units and drop-ins go")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -48,8 +52,10 @@ func main() {
 
 	host, _ := os.Hostname()
 	mgr := sources.NewManager(display.Command{Path: *switchCmd})
+	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
-		mgr.SetNDISources(strings.Split(*ndiSources, ","))
+		disc.Static = strings.Split(*ndiSources, ",")
+		mgr.SetNDISources(disc.Static)
 	}
 
 	// Config store and the sections every feature exposes.
@@ -65,7 +71,17 @@ func main() {
 		Logger:         log,
 	})
 
-	sections := []config.Section{authn, fc}
+	// Add-ons: adopt already-running units (e.g. an existing satellite.service)
+	// read-only BEFORE stored settings are applied, so they are never disturbed.
+	env := addons.DefaultEnv()
+	env.BaseDir, env.UnitDir, env.Log = *addonDir, *unitDir, log
+	addonSections := addons.All(env)
+	addons.AdoptAll(ctx, addonSections)
+	ndiRuntime := ndi.New(filepath.Join(*addonDir, "ndi"), nil)
+
+	sections := []config.Section{authn, fc, ndiRuntime}
+	sections = append(sections, addonSections...)
+	sections = maskSecrets(sections)
 	if err := cfg.Register(sections...); err != nil {
 		log.Error("config register", "err", err)
 		os.Exit(1)
@@ -92,6 +108,7 @@ func main() {
 		birddog.Device{HostName: host, FirmwareVersion: "roomnode " + version},
 		mgr,
 		birddog.Hooks{
+			Refresh: disc.Refresh,
 			Reboot: func() {
 				if err := exec.Command("systemctl", "reboot").Run(); err != nil {
 					log.Error("reboot failed", "err", err)
@@ -102,6 +119,7 @@ func main() {
 	)
 
 	go fc.Run(ctx)
+	go disc.Run(ctx)
 	serve(log, "dashboard", *webAddr, dash.Handler())
 	serve(log, "status websocket", *wsAddr, srv.Status())
 	serve(log, "BirdDog-compatible API", *apiAddr, srv.API())
