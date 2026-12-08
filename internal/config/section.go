@@ -33,12 +33,60 @@ type Schema interface {
 	Fields() []Field
 }
 
-// Field describes one setting for auto-generated dashboard forms.
+// Field describes one setting for auto-generated dashboard forms
+// (rendered by internal/ui). Types:
+//
+//	"bool"      on/off switch
+//	"string"    one line of text
+//	"int"       whole number (Min/Max optional)
+//	"select"    one of Choices (or Options)
+//	"password"  secret; left blank it keeps the stored value
+//	"text"      several lines of free text
+//	"list"      one item per line; submitted as a JSON array of strings
+//	"table"     rows of Columns; submitted as a JSON array of objects
 type Field struct {
 	Key      string   `json:"key"` // JSON key inside the section
 	Label    string   `json:"label"`
-	Type     string   `json:"type"` // "bool", "string", "int", "select", "password", "text"
+	Type     string   `json:"type"`
 	Help     string   `json:"help,omitempty"`
-	Options  []string `json:"options,omitempty"` // for "select"
+	Options  []string `json:"options,omitempty"` // for "select" when values are their own labels
 	Required bool     `json:"required,omitempty"`
+
+	// Choices are labelled options for "select"; they take precedence
+	// over Options.
+	Choices []Option `json:"choices,omitempty"`
+	// Placeholder is shown in an empty input.
+	Placeholder string `json:"placeholder,omitempty"`
+	// Min and Max bound "int" fields.
+	Min *int `json:"min,omitempty"`
+	Max *int `json:"max,omitempty"`
+	// Group splits a large section into dashboard pages, e.g. the display
+	// section's "airplay" and "slides" fields. Empty: the section's main page.
+	Group string `json:"group,omitempty"`
+	// Columns describe one row of a "table" field.
+	Columns []Field `json:"columns,omitempty"`
+	// Advanced fields are tucked away under "More settings".
+	Advanced bool `json:"advanced,omitempty"`
+}
+
+// Option is one labelled choice of a "select" field.
+type Option struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// Int returns a pointer to n, for Field.Min and Field.Max.
+func Int(n int) *int { return &n }
+
+// ChoiceList returns the field's choices: Choices, or Options as
+// value=label pairs.
+func (f Field) ChoiceList() []Option {
+	if len(f.Choices) > 0 {
+		return f.Choices
+	}
+	out := make([]Option, len(f.Options))
+	for i, o := range f.Options {
+		out[i] = Option{Value: o, Label: o}
+	}
+	return out
 }

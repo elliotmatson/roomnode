@@ -13,7 +13,7 @@ func TestParseRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"AirPlay overrides web, slides, idle",
+		"AirPlay overrides all",
 		"ndi lost after 5s -> Idle",
 		"airplay lost -> Idle",
 		"CAM1 (Studio) lost after 2s -> Slides",
@@ -68,7 +68,7 @@ func TestDecide(t *testing.T) {
 		{name: "nothing live shows selection", sel: web, live: nil, want: "Web", wantRule: -1},
 		{name: "airplay connected overrides web", sel: web, live: map[string]Signal{"AirPlay": on}, want: "AirPlay", wantRule: 0},
 		{name: "airplay connected overrides idle", sel: idle, live: map[string]Signal{"AirPlay": on}, want: "AirPlay", wantRule: 0},
-		{name: "airplay does not override NDI", sel: cam, live: map[string]Signal{"AirPlay": on, "CAM1": on}, want: "CAM1", wantRule: -1},
+		{name: "airplay overrides NDI too", sel: cam, live: map[string]Signal{"AirPlay": on, "CAM1": on}, want: "AirPlay", wantRule: 0},
 		{name: "manual mode ignores rules", mode: ModeManual, sel: web, live: map[string]Signal{"AirPlay": on}, want: "Web", wantRule: -1},
 		{name: "ndi lost within grace keeps ndi", sel: cam, now: 3 * time.Second, live: map[string]Signal{"CAM1": off}, want: "CAM1", wantRule: -1, recheck: 2 * time.Second},
 		{name: "ndi lost past grace falls back", sel: cam, now: 6 * time.Second, live: map[string]Signal{"CAM1": off}, want: "Idle", wantRule: 1},

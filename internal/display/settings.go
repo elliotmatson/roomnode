@@ -2,14 +2,15 @@ package display
 
 import (
 	"bytes"
-
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/elliotmatson/roomnode/internal/config"
 	"net/url"
 	"regexp"
 	"slices"
+	"strings"
+
+	"github.com/elliotmatson/roomnode/internal/config"
 )
 
 // Settings is the "display" config section.
@@ -17,8 +18,6 @@ type Settings struct {
 	Output     string `json:"output"`     // sway output name, e.g. "HDMI-A-1"; "" = all/first
 	Resolution string `json:"resolution"` // "1920x1080" or "1920x1080@60"; "" = preferred
 	Rotation   int    `json:"rotation"`   // 0, 90, 180, 270
-	Mode       string `json:"mode"`       // "auto" (rules apply) or "manual"
-	Rules      string `json:"rules"`      // priority rules, one per line (see rules.go)
 
 	WebURL string `json:"web_url"`
 
@@ -28,13 +27,20 @@ type Settings struct {
 
 	AirPlayEnabled bool   `json:"airplay_enabled"`
 	AirPlayName    string `json:"airplay_name"` // "" = hostname
-	AirPlayPIN     string `json:"airplay_pin"`  // 4 digits or ""
-	AirPlayFPS     int    `json:"airplay_fps"`
+	// AirPlayOverride: a phone that starts mirroring takes the screen, and
+	// the selected source comes back when it stops. Off: AirPlay is only
+	// shown while it is the selected source.
+	AirPlayOverride bool `json:"airplay_override"`
+	// AirPlayCode: phones must type a random 4-digit code shown on the
+	// screen, like an Apple TV.
+	AirPlayCode bool `json:"airplay_require_code"`
+	AirPlayFPS  int  `json:"airplay_fps"`
 
 	NDIViewerCmd string `json:"ndi_viewer_cmd"` // {source} is replaced; "" = NDI unavailable
 
-	IdleLogo    string `json:"idle_logo"` // path to an image file
-	IdleMessage string `json:"idle_message"`
+	IdleLogo     string `json:"idle_logo"` // path to an image file
+	IdleMessage  string `json:"idle_message"`
+	IdleShowInfo bool   `json:"idle_show_info"` // device name and addresses at the bottom
 
 	ChromiumPath string `json:"chromium_path"`
 	UxPlayPath   string `json:"uxplay_path"`
@@ -43,97 +49,140 @@ type Settings struct {
 // DefaultSettings returns the settings used before any config is stored.
 func DefaultSettings() Settings {
 	return Settings{
-		Mode:             ModeAuto,
-		Rules:            DefaultRules,
 		SlidesDir:        "/var/lib/roomnode/slides",
 		SlidesInterval:   10,
 		SlidesTransition: "fade",
 		AirPlayEnabled:   true,
+		AirPlayOverride:  true,
 		AirPlayFPS:       30,
+		IdleShowInfo:     true,
 		ChromiumPath:     "chromium",
 		UxPlayPath:       "uxplay",
 	}
 }
 
-var (
-	resRE = regexp.MustCompile(`^\d{2,5}x\d{2,5}(@\d+(\.\d+)?)?$`)
-	pinRE = regexp.MustCompile(`^\d{4}$`)
-)
+var resRE = regexp.MustCompile(`^\d{2,5}x\d{2,5}(@\d+(\.\d+)?)?$`)
 
-// Validate checks settings and returns the parsed rules.
-func (s Settings) Validate() ([]Rule, error) {
+// Validate checks settings. Messages are written for the dashboard.
+func (s Settings) Validate() error {
 	var errs []error
 	if s.Resolution != "" && !resRE.MatchString(s.Resolution) {
-		errs = append(errs, fmt.Errorf("resolution %q: want WIDTHxHEIGHT or WIDTHxHEIGHT@HZ", s.Resolution))
+		errs = append(errs, fmt.Errorf("resolution %q isn't valid: use width x height, like 1920x1080 or 3840x2160@30", s.Resolution))
 	}
 	if !slices.Contains([]int{0, 90, 180, 270}, s.Rotation) {
-		errs = append(errs, fmt.Errorf("rotation %d: want 0, 90, 180 or 270", s.Rotation))
-	}
-	if s.Mode != ModeAuto && s.Mode != ModeManual {
-		errs = append(errs, fmt.Errorf("mode %q: want auto or manual", s.Mode))
-	}
-	rules, err := ParseRules(s.Rules)
-	if err != nil {
-		errs = append(errs, err)
+		errs = append(errs, errors.New("rotation must be 0, 90, 180 or 270 degrees"))
 	}
 	if s.WebURL != "" {
 		u, err := url.Parse(s.WebURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file") || (u.Host == "" && u.Scheme != "file") {
-			errs = append(errs, fmt.Errorf("web_url %q: want an http(s) URL", s.WebURL))
+			errs = append(errs, fmt.Errorf("web page address %q isn't valid: it should start with https:// (or http://)", s.WebURL))
 		}
 	}
 	if s.SlidesInterval < 1 || s.SlidesInterval > 86400 {
-		errs = append(errs, fmt.Errorf("slides_interval %d: want 1..86400 seconds", s.SlidesInterval))
+		errs = append(errs, errors.New("seconds per slide must be between 1 and 86400"))
 	}
 	if s.SlidesTransition != "fade" && s.SlidesTransition != "none" {
-		errs = append(errs, fmt.Errorf("slides_transition %q: want fade or none", s.SlidesTransition))
-	}
-	if s.AirPlayPIN != "" && !pinRE.MatchString(s.AirPlayPIN) {
-		errs = append(errs, errors.New("airplay_pin: want 4 digits or empty"))
+		errs = append(errs, errors.New("slide transition must be fade or none"))
 	}
 	if s.AirPlayFPS < 0 || s.AirPlayFPS > 120 {
-		errs = append(errs, fmt.Errorf("airplay_fps %d: want 0..120", s.AirPlayFPS))
+		errs = append(errs, errors.New("AirPlay frame rate must be between 0 and 120"))
 	}
-	return rules, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
-// parseSettings decodes raw over the defaults and validates.
-func parseSettings(raw json.RawMessage) (Settings, []Rule, error) {
-	s := DefaultSettings()
-	if len(raw) > 0 && string(raw) != "null" {
-		dec := json.NewDecoder(bytes.NewReader(raw))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&s); err != nil {
-			return Settings{}, nil, fmt.Errorf("display settings: %w", err)
-		}
-	}
-	rules, err := s.Validate()
-	if err != nil {
-		return Settings{}, nil, err
-	}
-	return s, rules, nil
+// legacy holds keys older versions stored, so their config files load.
+type legacy struct {
+	Mode       *string `json:"mode"`        // "auto" or "manual"
+	Rules      *string `json:"rules"`       // priority rules text
+	AirPlayPIN *string `json:"airplay_pin"` // fixed 4-digit PIN
 }
+
+// parseSettings decodes raw over the defaults and validates. Settings from
+// older versions (priority rules, manual mode, a fixed AirPlay PIN) are
+// migrated to the airplay_override and airplay_require_code switches.
+func parseSettings(raw json.RawMessage) (Settings, error) {
+	s := DefaultSettings()
+	if len(raw) == 0 || string(raw) == "null" {
+		return s, nil
+	}
+	var aux struct {
+		Settings
+		legacy
+	}
+	aux.Settings = s
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return Settings{}, fmt.Errorf("display settings: %w", err)
+	}
+	s = aux.Settings
+	var keys map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &keys)
+	if _, set := keys["airplay_override"]; !set && (aux.Mode != nil || aux.Rules != nil) {
+		manual := aux.Mode != nil && *aux.Mode == "manual"
+		overrides := aux.Rules == nil || strings.TrimSpace(*aux.Rules) == "" ||
+			strings.Contains(strings.ToLower(*aux.Rules), "airplay overrides")
+		s.AirPlayOverride = !manual && overrides
+	}
+	if _, set := keys["airplay_require_code"]; !set && aux.AirPlayPIN != nil && *aux.AirPlayPIN != "" {
+		s.AirPlayCode = true
+	}
+	if err := s.Validate(); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// Dashboard pages (Field.Group) of the display section.
+const (
+	GroupAirPlay = "airplay"
+	GroupWeb     = "web"
+	GroupSlides  = "slides"
+	GroupNDI     = "ndi"
+	GroupIdle    = "idle"
+	GroupOutput  = "output"
+)
 
 // Fields implements config.Schema.
 func (m *Manager) Fields() []config.Field {
 	return []config.Field{
-		{Key: "mode", Label: "Switching mode", Type: "select", Options: []string{ModeAuto, ModeManual}, Help: "auto: priority rules apply. manual: always show the selected source."},
-		{Key: "rules", Label: "Priority rules", Type: "text", Help: "One per line, first match wins. e.g. \"AirPlay overrides web, slides, idle\", \"ndi lost after 5s -> Idle\"."},
-		{Key: "output", Label: "Output", Type: "string", Help: "sway output name (e.g. HDMI-A-1). Empty: all outputs."},
-		{Key: "resolution", Label: "Resolution", Type: "string", Help: "e.g. 1920x1080 or 3840x2160@30. Empty: display's preferred mode."},
-		{Key: "rotation", Label: "Rotation (degrees)", Type: "int", Help: "0, 90, 180 or 270."},
-		{Key: "web_url", Label: "Web page URL", Type: "string", Help: "Shown by the Web source."},
-		{Key: "slides_dir", Label: "Slides folder", Type: "string", Help: "Images (jpg, png, webp, gif, svg) shown in name order."},
-		{Key: "slides_interval", Label: "Seconds per slide", Type: "int"},
-		{Key: "slides_transition", Label: "Slide transition", Type: "select", Options: []string{"fade", "none"}},
-		{Key: "airplay_enabled", Label: "AirPlay receiver", Type: "bool", Help: "Keep UxPlay running so phones can connect at any time."},
-		{Key: "airplay_name", Label: "AirPlay name", Type: "string", Help: "Empty: the device hostname."},
-		{Key: "airplay_pin", Label: "AirPlay PIN", Type: "string", Help: "4 digits shown on screen when a phone connects. Empty: no PIN."},
-		{Key: "airplay_fps", Label: "AirPlay max frame rate", Type: "int"},
-		{Key: "ndi_viewer_cmd", Label: "NDI viewer command", Type: "string", Help: "Command line with {source} for the NDI source name. Set by the NDI add-on."},
-		{Key: "idle_message", Label: "Idle screen message", Type: "string"},
-		{Key: "idle_logo", Label: "Idle screen logo", Type: "string", Help: "Path to an image file on the device."},
-		{Key: "chromium_path", Label: "Chromium binary", Type: "string"},
-		{Key: "uxplay_path", Label: "UxPlay binary", Type: "string"},
+		{Group: GroupAirPlay, Key: "airplay_enabled", Label: "Let phones and computers AirPlay to this screen", Type: "bool",
+			Help: "iPhones, iPads and Macs on the same network see this screen in their Screen Mirroring list."},
+		{Group: GroupAirPlay, Key: "airplay_name", Label: "AirPlay name", Type: "string", Placeholder: "Same as the device name",
+			Help: "The name people pick on their phone. Leave blank to use the device name."},
+		{Group: GroupAirPlay, Key: "airplay_override", Label: "Allow AirPlay to override what's on screen", Type: "bool",
+			Help: "On: when someone starts mirroring, it takes over the screen, and whatever was showing comes back when they stop. Off: AirPlay only shows when AirPlay is the selected source."},
+		{Group: GroupAirPlay, Key: "airplay_require_code", Label: "Require a code to connect", Type: "bool",
+			Help: "Like an Apple TV: a new 4-digit code appears on this screen each time someone connects, and they type it on their phone."},
+		{Group: GroupAirPlay, Key: "airplay_fps", Label: "Highest frame rate", Type: "int", Min: config.Int(0), Max: config.Int(120), Advanced: true,
+			Help: "Frames per second asked of the phone. 30 is smooth and light on the network."},
+
+		{Group: GroupWeb, Key: "web_url", Label: "Web page address", Type: "string", Placeholder: "https://example.com/welcome",
+			Help: "Shown full screen when the Web source is selected."},
+
+		{Group: GroupSlides, Key: "slides_interval", Label: "Seconds per slide", Type: "int", Min: config.Int(1), Max: config.Int(86400)},
+		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
+			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut (no transition)"}}},
+		{Group: GroupSlides, Key: "slides_dir", Label: "Slides folder", Type: "string", Advanced: true,
+			Help: "Pictures (JPG, PNG, WebP, GIF, SVG) in this folder on the device are shown in name order."},
+
+		{Group: GroupNDI, Key: "ndi_viewer_cmd", Label: "NDI viewer command", Type: "string", Advanced: true,
+			Help: "Filled in by the NDI runtime. {source} is replaced by the NDI source name."},
+
+		{Group: GroupIdle, Key: "idle_message", Label: "Message", Type: "string", Placeholder: "Welcome!",
+			Help: "Shown under the clock when nothing else is on screen."},
+		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
+			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
+		{Group: GroupIdle, Key: "idle_logo", Label: "Logo file", Type: "string", Advanced: true,
+			Help: "Path to a picture on the device, shown above the clock."},
+
+		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,
+			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
+		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "string", Placeholder: "Automatic",
+			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
+		{Group: GroupOutput, Key: "output", Label: "Video output", Type: "string", Placeholder: "All outputs", Advanced: true,
+			Help: "Only needed with more than one screen, e.g. HDMI-A-1."},
+		{Group: GroupOutput, Key: "chromium_path", Label: "Chromium program", Type: "string", Advanced: true},
+		{Group: GroupOutput, Key: "uxplay_path", Label: "UxPlay program", Type: "string", Advanced: true},
 	}
 }

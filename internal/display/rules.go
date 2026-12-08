@@ -71,10 +71,30 @@ func (r Rule) String() string {
 	}
 }
 
-// DefaultRules is used when no rules are configured.
-const DefaultRules = `AirPlay overrides web, slides, idle
+// DefaultRules is the rule set with AirPlay override on.
+const DefaultRules = `AirPlay overrides all
 ndi lost after 5s -> Idle
 airplay lost -> Idle`
+
+// ndiGrace is how long a selected NDI source may have no signal before
+// the idle screen is shown. Tests shorten it.
+var ndiGrace = 5 * time.Second
+
+// rulesFor builds the fixed rule set from the settings: AirPlay takes the
+// screen when airplay_override is on; a selected source without signal
+// (NDI after ndiGrace, AirPlay at once) falls back to the idle screen.
+// Users don't edit rules any more; older versions' rule text is migrated
+// to airplay_override by parseSettings.
+func rulesFor(s Settings) []Rule {
+	var out []Rule
+	if s.AirPlayOverride && s.AirPlayEnabled {
+		out = append(out, Rule{Type: Override, Source: "AirPlay"})
+	}
+	return append(out,
+		Rule{Type: Fallback, Kind: sources.KindNDI, Show: "Idle", After: ndiGrace},
+		Rule{Type: Fallback, Kind: sources.KindAirPlay, Show: "Idle"},
+	)
+}
 
 var kinds = []sources.Kind{sources.KindNDI, sources.KindAirPlay, sources.KindWeb, sources.KindSlides, sources.KindIdle}
 

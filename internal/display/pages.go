@@ -2,6 +2,8 @@ package display
 
 import (
 	"encoding/json"
+
+	"github.com/elliotmatson/roomnode/internal/qr"
 	"net"
 	"net/http"
 	"os"
@@ -21,6 +23,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /idle/{$}", page(idleHTML))
 	mux.HandleFunc("GET /slides/{$}", page(slidesHTML))
 	mux.HandleFunc("GET /idle/info", m.idleInfo)
+	mux.HandleFunc("GET /idle/qr.svg", m.idleQR)
 	mux.HandleFunc("GET /idle/logo", func(w http.ResponseWriter, r *http.Request) {
 		logo := m.settings().IdleLogo
 		if logo == "" {
@@ -55,30 +58,58 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func (m *Manager) idleInfo(w http.ResponseWriter, _ *http.Request) {
+// IdleInfo is what the idle page shows; GET /idle/info returns it.
+type IdleInfo struct {
+	Hostname string   `json:"hostname"`
+	IPs      []string `json:"ips"`
+	Message  string   `json:"message"`
+	Logo     bool     `json:"logo"`
+	ShowInfo bool     `json:"show_info"`
+	AirPlay  string   `json:"airplay"`          // receiver name, "" when off
+	Code     string   `json:"code,omitempty"`   // AirPlay code to type
+	Client   string   `json:"client,omitempty"` // phone asking for it
+	Setup    bool     `json:"setup"`            // no admin password yet
+	URLs     []string `json:"urls,omitempty"`   // dashboard links (setup)
+	QR       bool     `json:"qr,omitempty"`     // /idle/qr.svg encodes URLs[0]
+}
+
+// IdleInfo returns what the idle page shows now.
+func (m *Manager) IdleInfo() IdleInfo {
 	s := m.settings()
 	host, _ := os.Hostname()
-	var names []string
-	for _, src := range m.listSources() {
-		if src.Kind != "idle" {
-			names = append(names, src.Name)
-		}
+	ap := m.AirPlay()
+	in := IdleInfo{Hostname: host, IPs: localIPs(), Message: s.IdleMessage, Logo: s.IdleLogo != "", ShowInfo: s.IdleShowInfo}
+	if ap.Enabled {
+		in.AirPlay = ap.Name
+		in.Code, in.Client = ap.Code, ap.Client
 	}
-	airplay := ""
-	if s.AirPlayEnabled {
-		airplay = s.AirPlayName
-		if airplay == "" {
-			airplay = host
-		}
+	in.Setup, in.URLs = m.Setup()
+	if in.Setup && len(in.URLs) > 0 {
+		_, err := qr.Encode(in.URLs[0])
+		in.QR = err == nil
 	}
-	writeJSON(w, map[string]any{
-		"hostname": host,
-		"ips":      localIPs(),
-		"sources":  names,
-		"message":  s.IdleMessage,
-		"logo":     s.IdleLogo != "",
-		"airplay":  airplay,
-	})
+	return in
+}
+
+func (m *Manager) idleInfo(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, m.IdleInfo())
+}
+
+// idleQR serves a QR code of the dashboard URL while setup is pending.
+func (m *Manager) idleQR(w http.ResponseWriter, r *http.Request) {
+	setup, urls := m.Setup()
+	if !setup || len(urls) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	c, err := qr.Encode(urls[0])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write([]byte(c.SVG()))
 }
 
 func (m *Manager) slidesList(w http.ResponseWriter, _ *http.Request) {
@@ -109,28 +140,56 @@ const idleHTML = `<!doctype html><html><head><meta charset="utf-8"><title>roomno
 <style>
 html,body{margin:0;height:100%;background:#0b0d10;color:#e8eaed;font-family:system-ui,sans-serif;cursor:none;overflow:hidden}
 main{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2vh;text-align:center}
-#clock{font-size:12vh;font-weight:200;letter-spacing:.02em}
-#date{font-size:3vh;opacity:.7}
-#host{font-size:5vh;font-weight:500}
-#msg{font-size:3.5vh}
-.sub{font-size:2.4vh;opacity:.6}
+#clock{font-size:14vh;font-weight:200;letter-spacing:.02em}
+#date{font-size:3.2vh;opacity:.7}
+#msg{font-size:4.5vh;max-width:80vw}
 #logo{max-height:18vh;max-width:40vw;display:none}
+#foot{position:fixed;left:0;right:0;bottom:2.5vh;font-size:2.2vh;opacity:.55;text-align:center}
+.layer{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:3vh;background:#0b0d10;text-align:center}
+.layer.on{display:flex}
+.label{font-size:3.4vh;opacity:.75}
+#code{font-size:30vh;font-weight:600;letter-spacing:.12em;font-variant-numeric:tabular-nums;line-height:1}
+#setup h1{font-size:6vh;font-weight:500;margin:0}
+#setup .row{display:flex;align-items:center;gap:6vw}
+#setup .url{font-size:7vh;font-weight:600;color:#8ab4ff;line-height:1.2}
+#setup .steps{font-size:3.2vh;opacity:.85;line-height:1.6;text-align:left}
+#qr{width:34vh;height:34vh;background:#fff;padding:1.5vh;border-radius:1.5vh;display:none}
 </style></head><body><main>
 <img id="logo" src="/idle/logo" alt="">
-<div id="clock"></div><div id="date"></div>
-<div id="host"></div><div id="msg"></div>
-<div class="sub" id="ips"></div><div class="sub" id="airplay"></div><div class="sub" id="sources"></div>
-</main><script>
+<div id="clock"></div><div id="date"></div><div id="msg"></div>
+</main><div id="foot"></div>
+<div id="setup" class="layer">
+  <h1 id="s-host"></h1>
+  <div class="label">This screen is ready to set up. On a phone or computer on the same network, open:</div>
+  <div class="row"><img id="qr" alt=""><div><div id="s-urls"></div>
+  <div class="steps">1. Open the address above (or scan the code)<br>2. Choose an admin password<br>3. Pick what this screen shows</div></div></div>
+</div>
+<div id="pin" class="layer">
+  <div class="label" id="pin-who">AirPlay code</div>
+  <div id="code"></div>
+  <div class="label">Type this code on your device to start mirroring</div>
+</div>
+<script>
 const $=id=>document.getElementById(id);
 function tick(){const d=new Date();$('clock').textContent=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
 $('date').textContent=d.toLocaleDateString([], {weekday:'long',year:'numeric',month:'long',day:'numeric'});}
-async function info(){try{const i=await (await fetch('/idle/info')).json();
-$('host').textContent=i.hostname;$('msg').textContent=i.message||'';
-$('ips').textContent=(i.ips||[]).join('  ·  ');
-$('airplay').textContent=i.airplay?('AirPlay: '+i.airplay):'';
-$('sources').textContent=(i.sources&&i.sources.length)?('Sources: '+i.sources.join(', ')):'';
-$('logo').style.display=i.logo?'block':'none';}catch(e){}}
-tick();info();setInterval(tick,1000);setInterval(info,10000);
+let qrFor='';
+async function info(){try{const i=await (await fetch('/idle/info',{cache:'no-store'})).json();
+$('msg').textContent=i.message||'';
+const ips=(i.ips||[]).filter(a=>a.indexOf(':')<0);
+let foot=[];if(i.show_info){foot.push(i.hostname);if(ips.length)foot.push(ips.join(', '));if(i.airplay)foot.push('AirPlay: '+i.airplay);}
+$('foot').textContent=foot.join('   \u00b7   ');
+$('logo').style.display=i.logo?'block':'none';
+$('pin').classList.toggle('on',!!i.code);
+if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirPlay code for '+i.client):'AirPlay code';}
+$('setup').classList.toggle('on',!!i.setup&&!i.code);
+if(i.setup){$('s-host').textContent=i.hostname;
+const box=$('s-urls');box.textContent='';(i.urls||[]).slice(0,3).forEach(u=>{const d=document.createElement('div');d.className='url';d.textContent=u;box.appendChild(d);});
+if(!(i.urls||[]).length){const d=document.createElement('div');d.className='url';d.textContent='Waiting for a network connection\u2026';box.appendChild(d);}
+const key=(i.urls||[])[0]||'';if(i.qr&&key!==qrFor){qrFor=key;$('qr').src='/idle/qr.svg?u='+encodeURIComponent(key);}
+$('qr').style.display=i.qr?'block':'none';}
+}catch(e){}}
+tick();info();setInterval(tick,1000);setInterval(info,1000);
 </script></body></html>`
 
 const slidesHTML = `<!doctype html><html><head><meta charset="utf-8"><title>roomnode slides</title>
