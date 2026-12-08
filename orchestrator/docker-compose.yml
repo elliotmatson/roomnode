@@ -11,9 +11,30 @@ services:
     ports:
       - "8443:8443"
     environment:
+      # How admins reach the UI. Required for single sign-on; when it is
+      # https://, session cookies are Secure even behind a TLS proxy.
+      # ROOMNODE_PUBLIC_URL: https://roomnode.example.ts.net
+
+      # Password login. Optional once single sign-on is set (then it is the
+      # break-glass login); remove it to allow SSO only.
       ROOMNODE_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+
+      # Single sign-on (OpenID Connect). Redirect URL to register with the
+      # provider: <ROOMNODE_PUBLIC_URL>/ui/auth/callback
+      # ROOMNODE_OIDC_ISSUER: https://accounts.google.com
+      # ROOMNODE_OIDC_CLIENT_ID: roomnode
+      # ROOMNODE_OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      # ROOMNODE_OIDC_PROVIDER_NAME: Google
+      # Who may sign in (at least one, or ROOMNODE_OIDC_ALLOW_ALL: "true"):
+      # ROOMNODE_OIDC_ALLOWED_DOMAINS: example.org
+      # ROOMNODE_OIDC_ALLOWED_EMAILS: av@example.org, it@example.org
+      # ROOMNODE_OIDC_ALLOWED_GROUPS: av-team
+      # ROOMNODE_OIDC_GROUPS_CLAIM: groups
+      # ROOMNODE_OIDC_REDIRECT_URL: (default: public URL + /ui/auth/callback)
+      # ROOMNODE_OIDC_SCOPES: openid email profile
     secrets:
       - admin_password
+      # - oidc_client_secret
     volumes:
       - orchestrator-data:/data   # SQLite DB + uploaded content
     healthcheck:
@@ -24,6 +45,8 @@ services:
 secrets:
   admin_password:
     file: ./admin_password.txt
+  # oidc_client_secret:
+  #   file: ./oidc_client_secret.txt
 
 volumes:
   orchestrator-data:
