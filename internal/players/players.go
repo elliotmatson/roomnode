@@ -1,0 +1,430 @@
+// Package players runs the programs that put each source on screen
+// (UxPlay, a Chromium kiosk, an NDI viewer) under supervision and reports
+// their status.
+package players
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/elliotmatson/roomnode/internal/sources"
+)
+
+// Status is a player's live state.
+type Status struct {
+	Running    bool   `json:"running"`
+	Connected  bool   `json:"connected"` // delivering video
+	Target     string `json:"target,omitempty"`
+	Resolution string `json:"resolution,omitempty"`
+	FrameRate  string `json:"frame_rate,omitempty"`
+	PID        int    `json:"pid,omitempty"`
+	Restarts   int    `json:"restarts"`
+	Error      string `json:"error,omitempty"`
+}
+
+// Player puts one kind of source on screen.
+type Player interface {
+	Kind() sources.Kind
+	// AppID is the Wayland app_id the player's window is expected to have
+	// ("" if unknown). Windows are also matched by Status().PID.
+	AppID() string
+	// Start runs the player for target (URL, NDI source name, ...). If it
+	// is already running with the same target this is a no-op.
+	Start(ctx context.Context, target string) error
+	Stop()
+	Status() Status
+	// SetOnChange registers a callback for status changes.
+	SetOnChange(func())
+}
+
+// WindowAware players are told when their window appears or disappears.
+type WindowAware interface {
+	WindowChanged(present bool)
+}
+
+// ErrNotConfigured is returned by Start when the player lacks settings.
+var ErrNotConfigured = errors.New("player not configured")
+
+// Common holds settings shared by all players.
+type Common struct {
+	Env   []string // extra environment (WAYLAND_DISPLAY, XDG_RUNTIME_DIR, ...)
+	Start StartFunc
+	Log   *slog.Logger
+}
+
+// proc is the shared supervised-process implementation.
+type proc struct {
+	kind  sources.Kind
+	appID string
+	sup   Supervisor
+	build func(target string) (Cmd, error)
+	line  func(string) // optional log parser
+
+	mu       sync.Mutex
+	target   string
+	started  bool
+	onChange func()
+}
+
+func newProc(kind sources.Kind, appID string, c Common) *proc {
+	p := &proc{kind: kind, appID: appID}
+	p.sup = Supervisor{Name: string(kind), Start: c.Start, Log: c.Log}
+	p.sup.OnLine = func(l string) {
+		if p.line != nil {
+			p.line(l)
+		}
+	}
+	p.sup.OnChange = p.changed
+	return p
+}
+
+func (p *proc) Kind() sources.Kind { return p.kind }
+func (p *proc) AppID() string      { return p.appID }
+
+func (p *proc) SetOnChange(f func()) {
+	p.mu.Lock()
+	p.onChange = f
+	p.mu.Unlock()
+}
+
+func (p *proc) changed() {
+	p.mu.Lock()
+	f := p.onChange
+	p.mu.Unlock()
+	if f != nil {
+		f()
+	}
+}
+
+func (p *proc) Start(ctx context.Context, target string) error {
+	p.mu.Lock()
+	if p.started && p.target == target && p.sup.Active() {
+		p.mu.Unlock()
+		return nil
+	}
+	p.mu.Unlock()
+	cmd, err := p.build(target)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	p.target, p.started = target, true
+	p.mu.Unlock()
+	p.sup.Run(ctx, cmd)
+	return nil
+}
+
+func (p *proc) Stop() {
+	p.mu.Lock()
+	p.started = false
+	p.mu.Unlock()
+	p.sup.Stop()
+}
+
+func (p *proc) baseStatus() Status {
+	st := p.sup.State()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := Status{Running: st.Running, PID: st.PID, Restarts: st.Restarts}
+	if p.started {
+		s.Target = p.target
+	}
+	if st.Err != nil {
+		s.Error = st.Err.Error()
+	}
+	return s
+}
+
+func (p *proc) Status() Status {
+	s := p.baseStatus()
+	s.Connected = s.Running
+	return s
+}
+
+// ---- UxPlay ----
+
+// UxPlayConfig configures the AirPlay receiver.
+type UxPlayConfig struct {
+	Binary     string // default "uxplay"
+	Name       string // AirPlay name shown on phones
+	Resolution string // "1920x1080", requested from the client
+	FPS        int    // max frame rate
+	PIN        string // 4-digit PIN; "" = none
+	ExtraArgs  []string
+}
+
+// UxPlay is the AirPlay mirroring receiver. It is meant to run all the
+// time so a phone can connect whenever it likes.
+type UxPlay struct {
+	*proc
+	cfg UxPlayConfig
+
+	smu     sync.Mutex
+	logConn bool
+	window  bool
+	res     string
+}
+
+// NewUxPlay returns an AirPlay player.
+func NewUxPlay(cfg UxPlayConfig, c Common) *UxPlay {
+	u := &UxPlay{proc: newProc(sources.KindAirPlay, "", c), cfg: cfg}
+	u.build = func(string) (Cmd, error) { return Cmd{Path: or(cfg.Binary, "uxplay"), Args: u.Args(), Env: c.Env}, nil }
+	u.line = u.parseLine
+	u.sup.OnChange = func() {
+		if !u.sup.State().Running {
+			u.reset()
+		}
+		u.changed()
+	}
+	return u
+}
+
+// Args returns the uxplay command line.
+func (u *UxPlay) Args() []string {
+	a := []string{"-n", or(u.cfg.Name, "roomnode"), "-nh", "-vs", "waylandsink", "-nohold"}
+	if u.cfg.Resolution != "" {
+		a = append(a, "-s", u.cfg.Resolution)
+	}
+	if u.cfg.FPS > 0 {
+		a = append(a, "-fps", strconv.Itoa(u.cfg.FPS))
+	}
+	if u.cfg.PIN != "" {
+		a = append(a, "-pin", u.cfg.PIN)
+	}
+	return append(a, u.cfg.ExtraArgs...)
+}
+
+var (
+	uxConnect = []string{
+		"connection request from", "client identified as",
+		"begin streaming to gstreamer video pipeline",
+		"accepted ipv4 client", "accepted ipv6 client",
+	}
+	uxDisconnect = []string{
+		"connection closed", "lost connection with client", "open connections: 0",
+	}
+	uxOpenConns = regexp.MustCompile(`(?i)open connections:\s*([1-9]\d*)`)
+	uxSize      = regexp.MustCompile(`width\s*=\s*(\d+)(?:\.\d+)?\s+height\s*=\s*(\d+)`)
+)
+
+// parseLine updates connection state from one uxplay log line. The
+// patterns are best-effort across uxplay versions; the sway window (which
+// uxplay opens on stream start and closes on stop) is the second signal.
+func (u *UxPlay) parseLine(line string) {
+	l := strings.ToLower(line)
+	changed := false
+	u.smu.Lock()
+	for _, p := range uxDisconnect {
+		if strings.Contains(l, p) && u.logConn {
+			u.logConn, u.res, changed = false, "", true
+		}
+	}
+	if !changed {
+		for _, p := range uxConnect {
+			if strings.Contains(l, p) && !u.logConn {
+				u.logConn, changed = true, true
+			}
+		}
+		if uxOpenConns.MatchString(line) && !u.logConn {
+			u.logConn, changed = true, true
+		}
+	}
+	if m := uxSize.FindAllStringSubmatch(line, -1); m != nil {
+		last := m[len(m)-1]
+		if r := last[1] + "x" + last[2]; r != u.res {
+			u.res, changed = r, true
+		}
+	}
+	u.smu.Unlock()
+	if changed {
+		u.changed()
+	}
+}
+
+// WindowChanged implements WindowAware.
+func (u *UxPlay) WindowChanged(present bool) {
+	u.smu.Lock()
+	changed := u.window != present
+	u.window = present
+	if !present {
+		u.logConn = false // uxplay closes its window when mirroring stops
+	}
+	u.smu.Unlock()
+	if changed {
+		u.changed()
+	}
+}
+
+func (u *UxPlay) reset() {
+	u.smu.Lock()
+	u.logConn, u.window, u.res = false, false, ""
+	u.smu.Unlock()
+}
+
+// Status implements Player.
+func (u *UxPlay) Status() Status {
+	s := u.baseStatus()
+	u.smu.Lock()
+	defer u.smu.Unlock()
+	s.Connected = s.Running && (u.logConn || u.window)
+	if s.Connected {
+		s.Resolution = u.res
+		if u.cfg.FPS > 0 {
+			s.FrameRate = strconv.Itoa(u.cfg.FPS)
+		}
+	}
+	return s
+}
+
+// ---- Chromium kiosk ----
+
+// ChromiumConfig configures a kiosk browser instance.
+type ChromiumConfig struct {
+	Binary     string // default "chromium"
+	ProfileDir string // dedicated --user-data-dir
+	AppID      string // passed as --class (Wayland app_id on recent Chromium)
+	ExtraArgs  []string
+}
+
+// Chromium shows a URL full screen.
+type Chromium struct {
+	*proc
+	cfg ChromiumConfig
+}
+
+// NewChromium returns a kiosk browser player for kind (web, slides, idle).
+// Its target is the URL to show.
+func NewChromium(kind sources.Kind, cfg ChromiumConfig, c Common) *Chromium {
+	ch := &Chromium{proc: newProc(kind, cfg.AppID, c), cfg: cfg}
+	ch.build = func(url string) (Cmd, error) {
+		if url == "" {
+			return Cmd{}, fmt.Errorf("%s: no URL configured: %w", kind, ErrNotConfigured)
+		}
+		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.Env}, nil
+	}
+	return ch
+}
+
+// Args returns the chromium command line for url.
+func (c *Chromium) Args(url string) []string {
+	a := []string{
+		"--ozone-platform=wayland",
+		"--enable-features=UseOzonePlatform",
+		"--kiosk",
+		"--no-first-run",
+		"--noerrdialogs",
+		"--disable-infobars",
+		"--disable-session-crashed-bubble",
+		"--disable-features=Translate",
+		"--disable-component-update",
+		"--check-for-update-interval=31536000",
+		"--password-store=basic",
+		"--autoplay-policy=no-user-gesture-required",
+	}
+	if c.cfg.ProfileDir != "" {
+		a = append(a, "--user-data-dir="+c.cfg.ProfileDir)
+	}
+	if c.cfg.AppID != "" {
+		a = append(a, "--class="+c.cfg.AppID)
+	}
+	a = append(a, c.cfg.ExtraArgs...)
+	return append(a, url)
+}
+
+// ---- NDI ----
+
+// NDIConfig configures an external NDI viewer. Command is a command line
+// in which {source} is replaced by the NDI source name, e.g.
+//
+//	/usr/lib/roomnode/ndi-view --source {source}
+type NDIConfig struct {
+	Command string
+	AppID   string
+}
+
+// NDI runs an external NDI viewer. The NDI runtime and viewer come from the
+// NDI add-on; without a configured command Start returns ErrNotConfigured.
+// Connected currently means "viewer process running" (TODO: parse the
+// viewer's output for real signal state once the viewer exists).
+type NDI struct {
+	*proc
+}
+
+// NewNDI returns an NDI player.
+func NewNDI(cfg NDIConfig, c Common) *NDI {
+	n := &NDI{proc: newProc(sources.KindNDI, cfg.AppID, c)}
+	n.build = func(src string) (Cmd, error) {
+		if strings.TrimSpace(cfg.Command) == "" {
+			return Cmd{}, fmt.Errorf("NDI viewer command not set (display.ndi_viewer_cmd; install the NDI add-on): %w", ErrNotConfigured)
+		}
+		f, err := SplitCommand(cfg.Command)
+		if err != nil {
+			return Cmd{}, err
+		}
+		for i := range f {
+			f[i] = strings.ReplaceAll(f[i], "{source}", src)
+		}
+		return Cmd{Path: f[0], Args: f[1:], Env: c.Env}, nil
+	}
+	return n
+}
+
+// SplitCommand splits a command line on spaces, honouring '...' and "..."
+// quoting and backslash escapes. No other shell syntax is interpreted.
+func SplitCommand(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	in := false
+	var q rune
+	esc := false
+	for _, r := range s {
+		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc, in = false, true
+		case r == '\\' && q != '\'':
+			esc = true
+		case q != 0:
+			if r == q {
+				q = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			q, in = r, true
+		case unicode.IsSpace(r):
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if q != 0 || esc {
+		return nil, fmt.Errorf("unterminated quote or escape in %q", s)
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	if len(out) == 0 {
+		return nil, errors.New("empty command")
+	}
+	return out, nil
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
