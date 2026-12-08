@@ -20,7 +20,7 @@ set -eu
 
 AUTOBOOT_DIR=${AUTOBOOT_DIR:-/boot/autoboot}
 AUTOBOOT=$AUTOBOOT_DIR/autoboot.txt
-STATE_DIR=${STATE_DIR:-/var/lib/roomnode/rauc}
+STATE_DIR=${STATE_DIR:-/var/lib/roomnode-os/rauc}
 REBOOT_PARAM=${REBOOT_PARAM:-/run/systemd/reboot-param}
 TRYBOOT_DT=${TRYBOOT_DT:-/proc/device-tree/chosen/bootloader/tryboot}
 CMDLINE=${CMDLINE:-/proc/cmdline}

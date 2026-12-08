@@ -2,7 +2,7 @@
 Description=roomnode first-boot provisioning
 After=local-fs.target systemd-sysusers.service roomnode-growfs.service
 Before=roomnoded.service ssh.service
-ConditionPathExists=!/var/lib/roomnode/.provisioned
+ConditionPathExists=!/var/lib/roomnode-os/provisioned
 
 [Service]
 Type=oneshot

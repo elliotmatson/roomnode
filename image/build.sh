@@ -51,18 +51,27 @@ if [ ! -s "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" ] ||
   "$here/scripts/fetch-apt-keys.sh"
 fi
 
-# Other components ship their files as deploy/<component>/rootfs/ trees
-# (systemd units, sway config, ...). Layer them in, sorted by name.
+# deploy/display's roomnoded.service runs /usr/local/bin/roomnoded.
+mkdir -p "$stage/usr/local/bin"
+ln -sf ../../bin/roomnoded "$stage/usr/local/bin/roomnoded"
+
+# Other components' files: explicit mapping (image/deploy-map.txt) ...
+while read -r src dest mode; do
+  case "$src" in ""|\#*) continue ;; esac
+  if [ -e "$repo/$src" ]; then
+    echo "==> $src -> $dest"
+    install -D -m "$mode" "$repo/$src" "$stage$dest"
+  else
+    echo "==> (skip, not present) $src"
+  fi
+done <"$here/deploy-map.txt"
+# ... and whole trees shipped as deploy/<component>/rootfs/.
 extra_args=(--extra-tree="$stage")
 for tree in "$repo"/deploy/*/rootfs; do
   [ -d "$tree" ] || continue
   echo "==> layering ${tree#"$repo"/}"
   extra_args+=(--extra-tree="$tree")
 done
-# Until deploy/display provides one, fall back to the prototype switcher.
-if ! compgen -G "$repo/deploy/*/rootfs/usr/lib/roomnode/switch" >/dev/null; then
-  install -D -m 0755 "$repo/scripts/switch-sway.sh" "$stage/usr/lib/roomnode/switch"
-fi
 
 echo "==> mkosi --profile $target ($VERSION)"
 # shellcheck disable=SC2086

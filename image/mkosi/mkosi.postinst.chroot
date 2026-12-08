@@ -15,6 +15,12 @@ log() { echo "roomnode-postinst: $*" >&2; }
 
 # --- mount points on the read-only root ----------------------------------
 mkdir -p /data /boot/efi /boot/autoboot /boot/firmware
+# Home directories must be writable: /home -> /var/home (data partition).
+if [ ! -L /home ]; then
+  rmdir /home 2>/dev/null || { log "/home is not empty"; ls -la /home; exit 1; }
+  ln -s var/home /home
+fi
+mkdir -p /var/home
 
 # --- users (fixed IDs, see /usr/lib/sysusers.d/roomnode.conf) ------------
 systemd-sysusers
@@ -27,18 +33,31 @@ ln -sf /etc/machine-id /var/lib/dbus/machine-id
 rm -rf /var/log/journal/* /var/cache/apt/archives/*.deb
 
 # --- services ---------------------------------------------------------------
-systemctl preset \
-  roomnode-hostname.service roomnode-growfs.service roomnode-firstboot.service \
-  roomnode-ssh-keys.service roomnode-mark-good.service \
-  ssh.service avahi-daemon.service NetworkManager.service \
-  systemd-timesyncd.service rauc.service
+for u in roomnode-hostname.service roomnode-growfs.service \
+  roomnode-firstboot.service roomnode-ssh-keys.service \
+  roomnode-mark-good.service ssh.service avahi-daemon.service \
+  NetworkManager.service systemd-timesyncd.service rauc.service; do
+  case "$u" in
+    roomnode-*) systemctl preset "$u" ;;   # ours must exist
+    *) systemctl preset "$u" || log "warning: cannot preset $u" ;;
+  esac
+done
 # systemd-repart.service is static upstream; pull it in explicitly.
 mkdir -p /usr/lib/systemd/system/sysinit.target.wants
 ln -sf ../systemd-repart.service /usr/lib/systemd/system/sysinit.target.wants/systemd-repart.service
 # Add-ons default off; internal/addons enables them per device.
+unit_exists() { [ -e "/usr/lib/systemd/system/$1" ] || [ -e "/lib/systemd/system/$1" ]; }
 for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service; do
-  if systemctl cat "$u" >/dev/null 2>&1; then systemctl disable "$u" || true; fi
+  if unit_exists "$u"; then systemctl disable "$u" || true; fi
 done
+# Display stack from deploy/display (see image/deploy-map.txt): greetd owns
+# tty1 and autologins the roomnode user into sway; roomnoded drives it.
+if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
+if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
+  systemctl enable greetd.service
+  systemctl disable getty@tty1.service || true
+  # greetd provides display-manager.service; the banner stays on tty2+.
+fi
 
 # --- kernel + initramfs -----------------------------------------------------
 mapfile -t kvers < <(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)

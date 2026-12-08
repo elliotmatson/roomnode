@@ -12,7 +12,7 @@ set -eu
 
 HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:8080/about}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180}
-STATE=/var/lib/roomnode/update/confirmed
+STATE=/var/lib/roomnode-os/update/confirmed
 
 slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)
 [ -n "$slot" ] || { echo "mark-good: no rauc.slot on cmdline, nothing to do"; exit 0; }
