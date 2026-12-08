@@ -61,9 +61,10 @@ image/rauc/make-bundle.sh nuc  # -> .../roomnode-nuc-<version>.raucb
 # or: make image TARGET=pi5 && make bundle TARGET=pi5
 ```
 
-`build.sh` cross-compiles `roomnoded` (`CGO_ENABLED=0`, `GOARCH` per target),
-stages it at `/usr/bin/roomnoded` (+ `/usr/local/bin/roomnoded` symlink, which
-`deploy/display/roomnoded.service` uses), installs the RAUC keyring, installs
+`build.sh` cross-compiles `roomnoded` and the root helper `roomnode-helper`
+(`CGO_ENABLED=0`, `GOARCH` per target), stages them in `/usr/bin` (+
+`/usr/local/bin` symlinks, which `deploy/display/roomnoded.service` and
+`roomnode-helper.service` use; both units are enabled), installs the RAUC keyring, installs
 other components' files per `deploy-map.txt` and any `deploy/*/rootfs/` trees,
 then runs `mkosi --profile <target>`. `VERSION` (default `git describe`)
 becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
@@ -143,7 +144,9 @@ read-only by construction. The initramfs
 Consequences for other components (please read):
 
 - **Store config in `/var/lib/roomnode`** (owned by the `roomnode` user;
-  `roomnoded.service` uses `StateDirectory=roomnode`) and re-apply it at
+  `roomnoded.service` uses `StateDirectory=roomnode`; the root
+  `roomnode-helper.service` keeps add-on config in `/var/lib/roomnode-addons`
+  and its socket in `/run/roomnode-helper/`, separate from `/run/roomnode`) and re-apply it at
   startup. Anything written to `/etc` is gone after a reboot — this is
   deliberate, so updates never fight stale config files. `internal/addons`
   already re-applies units into `/run/systemd/system` on every start, which
@@ -343,7 +346,8 @@ Ordered by how likely they are to bite on the first real build:
    CI (Tailscale `2596A99E…5868`, Raspberry Pi `CF8A1AF5…303E`).
 3. **Pi boot files:** paths are confirmed from the RPi repo's
    `Contents-arm64` (firmware in `/usr/lib/raspi-firmware`, DTBs in
-   `/usr/lib/linux-image-<kver>/broadcom/`, `overlays/` beside it). Still
+   `/usr/lib/modules/<kver>/dtb/broadcom/` for the 6.18 kernels, or
+   `/usr/lib/linux-image-<kver>/broadcom/` before; `overlays/` beside it). Still
    unverified: kernel package hooks (`raspi-firmware`'s `/boot/firmware` hooks) not failing inside
    mkosi; `auto_initramfs=1` picking `initramfs8`/`initramfs_2712`; GPT +
    Microsoft-basic-data type for the FAT partitions; `autoboot.txt` on p1.
