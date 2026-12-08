@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -67,6 +68,7 @@ func (c *Client) capabilities() []string {
 	add(c.opts.Reboot != nil, fleetapi.CmdReboot)
 	add(c.opts.Sections != nil, fleetapi.CmdSetSection)
 	add(c.opts.Snapshot != nil, fleetapi.CmdPreview)
+	add(c.hasUpdater, fleetapi.CapOSUpdate)
 	return out
 }
 
@@ -144,6 +146,9 @@ func (c *Client) pollOnce(ctx context.Context, s Settings, cred *Credential) err
 		c.watchUntil = time.Time{}
 	}
 	c.mu.Unlock()
+	// Restart and reboot act only once every command in the batch has run
+	// and been acknowledged, so none of them is lost.
+	var afters []func()
 	for _, cmd := range poll.Commands {
 		res, after := c.execute(ctx, hc, cred, cmd)
 		if res.OK {
@@ -155,8 +160,11 @@ func (c *Client) pollOnce(ctx context.Context, s Settings, cred *Credential) err
 			c.log.Warn("reporting command result failed", "id", cmd.ID, "err", err)
 		}
 		if after != nil {
-			after()
+			afters = append(afters, after)
 		}
+	}
+	for _, after := range afters {
+		after()
 	}
 	if len(poll.Commands) > 0 {
 		c.poke() // heartbeat now so the orchestrator shows the new state
@@ -203,10 +211,17 @@ func (c *Client) execute(ctx context.Context, hc *http.Client, cred *Credential,
 		if c.opts.Identify == nil {
 			return fail(errNotSupported)
 		}
-		if err := c.opts.Identify(); err != nil {
+		var a fleetapi.IdentifyArgs
+		if len(cmd.Args) > 0 && string(cmd.Args) != "null" {
+			if err := json.Unmarshal(cmd.Args, &a); err != nil {
+				return fail(fmt.Errorf("bad arguments: %w", err))
+			}
+		}
+		secs := identifySeconds(a.Seconds)
+		if err := c.opts.Identify(ctx, time.Duration(secs)*time.Second); err != nil {
 			return fail(err)
 		}
-		return ok("Identifying")
+		return ok(fmt.Sprintf("Showing this device's name for %d seconds", secs))
 	case fleetapi.CmdRestart:
 		return later(c.opts.Restart, "Restarting roomnode")
 	case fleetapi.CmdReboot:
@@ -224,12 +239,27 @@ func (c *Client) execute(ctx context.Context, hc *http.Client, cred *Credential,
 		if c.opts.Snapshot == nil {
 			return fail(errNotSupported)
 		}
-		if err := c.uploadPreview(ctx, hc, cred); err != nil {
+		if err := c.uploadPreview(ctx, hc, cred); errors.Is(err, errNoScreen) {
+			return fail(errors.New("no screen is connected to this device"))
+		} else if err != nil {
 			return fail(err)
 		}
 		return ok("Preview updated")
 	}
 	return fail(fmt.Errorf("unknown command %q (update roomnode on this device)", cmd.Type))
+}
+
+// identifySeconds applies the default (15 s) and limits (5..120 s).
+func identifySeconds(n int) int {
+	switch {
+	case n == 0:
+		return 15
+	case n < 5:
+		return 5
+	case n > 120:
+		return 120
+	}
+	return n
 }
 
 // setSection applies a settings change the way the device dashboard's form
@@ -252,6 +282,17 @@ func (c *Client) setSection(a fleetapi.SetSectionArgs) error {
 	if sec == nil {
 		return fmt.Errorf("no settings called %q on this device", a.Section)
 	}
+	raw, err := json.Marshal(mergeValues(sec, a.Values))
+	if err != nil {
+		return err
+	}
+	return c.opts.Sections.Set(a.Section, raw)
+}
+
+// mergeValues overlays vals on sec's current (public) settings. Password
+// fields are left out unless given a new value, so the section keeps its
+// stored secret; masked values sent back mean "unchanged".
+func mergeValues(sec config.Section, vals map[string]any) map[string]any {
 	secret := map[string]bool{}
 	if sch, ok := sec.(config.Schema); ok {
 		for _, f := range sch.Fields() {
@@ -264,7 +305,7 @@ func (c *Client) setSection(a fleetapi.SetSectionArgs) error {
 	for k := range secret {
 		delete(cur, k)
 	}
-	for k, v := range a.Values {
+	for k, v := range vals {
 		s, isStr := v.(string)
 		if isStr && s == fleetapi.Masked {
 			continue // a masked secret sent back: keep it
@@ -274,11 +315,7 @@ func (c *Client) setSection(a fleetapi.SetSectionArgs) error {
 		}
 		cur[k] = v
 	}
-	raw, err := json.Marshal(cur)
-	if err != nil {
-		return err
-	}
-	return c.opts.Sections.Set(a.Section, raw)
+	return cur
 }
 
 // schemaReport describes every section but "fleet" (which the
@@ -353,6 +390,56 @@ func (c *Client) previewLoop(ctx context.Context) {
 // maxPreview caps a preview upload; the orchestrator enforces the same.
 const maxPreview = 2 << 20
 
+// errNoScreen: no monitor is connected, so there is nothing to preview.
+var errNoScreen = errors.New("no screen connected")
+
+// isNoScreen recognises the screen capturer's "no monitor" error.
+// TODO: errors.Is(err, screen.ErrNoScreen) once internal/screen exports it.
+func isNoScreen(err error) bool {
+	return err != nil && (errors.Is(err, errNoScreen) || strings.Contains(err.Error(), "no screen connected"))
+}
+
+// screenProbeEvery is how often the heartbeat checks for a monitor when
+// no preview has been taken lately.
+var screenProbeEvery = 2 * time.Minute
+
+// noteScreen records what a snapshot said about the monitor and reports
+// whether that changed. Other errors say nothing either way.
+func (c *Client) noteScreen(err error) bool {
+	st := fleetapi.DisplayOK
+	if isNoScreen(err) {
+		st = fleetapi.DisplayNone
+	} else if err != nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	changed := c.screenState != "" && c.screenState != st
+	c.screenState, c.screenAt = st, time.Now()
+	return changed
+}
+
+// displayState is Status.Display: from the last snapshot, or a fresh one
+// when that is older than screenProbeEvery.
+func (c *Client) displayState() string {
+	if c.opts.Snapshot == nil {
+		return ""
+	}
+	c.mu.Lock()
+	st, at := c.screenState, c.screenAt
+	c.mu.Unlock()
+	if st != "" && time.Since(at) < screenProbeEvery {
+		return st
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	_, err := c.opts.Snapshot(ctx)
+	cancel()
+	c.noteScreen(err)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.screenState
+}
+
 func (c *Client) uploadPreview(ctx context.Context, hc *http.Client, cred *Credential) error {
 	if c.opts.Snapshot == nil {
 		return errNotSupported
@@ -360,6 +447,12 @@ func (c *Client) uploadPreview(ctx context.Context, hc *http.Client, cred *Crede
 	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	img, err := c.opts.Snapshot(sctx)
 	cancel()
+	if c.noteScreen(err) {
+		c.poke() // tell the orchestrator the monitor came or went
+	}
+	if isNoScreen(err) {
+		return errNoScreen
+	}
 	if err != nil {
 		return fmt.Errorf("screenshot: %w", err)
 	}

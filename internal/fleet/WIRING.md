@@ -40,16 +40,29 @@ Notes for the lead:
   `Run` starts — both work.
 - **ConfigStore.Import** receives the merged desired document *minus* the
   `"fleet"` key (the orchestrator can't change its own connection settings).
-  Import must be all-or-nothing per document or at least report errors; on error
-  the client reports `config_error` to the orchestrator and retries with backoff.
+  Each pushed section is first laid over the section's current (public)
+  settings, so a layer that sets a few keys leaves the others alone; password
+  fields left out keep their stored value. Import must be all-or-nothing per
+  document or at least report errors. On error the client reports it to the
+  orchestrator (`ConfigApplied.error`) and shows `config_error` in its status,
+  but keeps heartbeating at the normal interval and still installs updates; it
+  doesn't pull that version again until the orchestrator sends a new one.
   `Export` is not used yet (reserved for "upload current device config").
-- **Updater**: `RAUCUpdater` runs `rauc install <bundle_url>`, then calls `Reboot`
-  in a goroutine. Success is reported before the reboot; the orchestrator also
-  sees the new `version` on the next heartbeat. `NoUpdater` (the default) fails
-  every update with `ErrUpdatesNotConfigured`, which the orchestrator records as a
-  failed install (and counts toward the rollout's halt threshold).
+- **Updater**: `RAUCUpdater` refuses non-https bundle URLs and runs
+  `rauc install -- <bundle_url>`. The result is posted to the orchestrator, then
+  `AfterInstall` calls `Reboot`. After the reboot the heartbeat's `os_version`
+  (IMAGE_VERSION from /usr/lib/os-release) is the release's version. roomnoded
+  sets it only when /etc/rauc/system.conf exists; a device with an updater
+  advertises the `os_update` capability. `NoUpdater` (the default) fails every
+  update with `ErrUpdatesNotConfigured`.
+- **Credential**: the client drops its credential only after the orchestrator
+  itself (a 401 with its JSON `{"error": "...credential"}` body, not a proxy's)
+  has rejected it 3 times over at least 3 minutes. The file is kept until a new
+  enrollment replaces it, and the old key is still tried meanwhile. The
+  enrollment token is cleared from the settings once used.
 - **Status()** gives `enabled`, `enrolled`, `device_id`, `config_version`,
-  `last_error`, `last_contact` for the dashboard.
+  `last_error`, `last_contact`, and when they apply `config_error`,
+  `credential_rejected` and `warning` (an http:// URL) for the dashboard.
 - IPs default to all non-loopback, non-link-local interface addresses; model is
   read from devicetree/DMI. Override with `Options.IPs` / `Options.Model`.
 - The applied config version is kept in memory, so after an agent restart the
@@ -69,15 +82,16 @@ fc := fleet.New(fleet.Options{
 	Screen:       func() fleetapi.Screen { ... },   // signal, resolution, frame rate, AirPlay state
 	ListSources:  func() []fleetapi.Source { ... }, // names + kinds for the source tiles
 	SelectSource: mgr.Select,
-	Identify:     nil,                              // e.g. flash the room name on screen
+	Identify:     dm.Identify,                      // func(ctx, d) error: show the device name for d (args {"seconds"}: default 15, 5..120)
 	Restart:      func() error { stop(); return nil },              // clean exit; systemd restarts
 	Reboot:       func() error { return exec.Command("systemctl", "reboot").Run() },
-	Snapshot:     nil,                              // func(ctx) ([]byte, error): small JPEG/PNG of the screen
+	Snapshot:     nil,                              // func(ctx) ([]byte, error): small JPEG/PNG of the screen; "no screen connected" error -> status display "none"
 	Sections:     cfg,                              // *store.Store: schemas + set_section
 })
 ```
 
-- **Restart / Reboot** run ~300 ms after the result is reported, so the
+- **Restart / Reboot** run once every command in the batch has run and been
+  acknowledged (~300 ms after), so the
   orchestrator sees the acknowledgement.
 - **Sections**: every section but `fleet` is reported with its `config.Field`
   schema and current `Get()` values, secrets masked (password fields, and

@@ -52,27 +52,41 @@ type NoUpdater struct{}
 
 func (NoUpdater) Install(context.Context, fleetapi.Update) error { return ErrUpdatesNotConfigured }
 
-// RAUCUpdater runs `rauc install <bundle-url>`. RAUC verifies the bundle
+// AfterInstaller is an Updater that has something to do once a successful
+// install has been reported to the orchestrator (RAUCUpdater reboots).
+type AfterInstaller interface {
+	AfterInstall()
+}
+
+// RAUCUpdater runs `rauc install -- <bundle-url>`. RAUC verifies the bundle
 // signature itself. The new slot is active after the next reboot; Reboot, if
-// set, is called after a successful install.
+// set, is called by AfterInstall, once the result has been reported.
 type RAUCUpdater struct {
 	Path   string // default "rauc"
 	Reboot func()
 }
 
 func (r RAUCUpdater) Install(ctx context.Context, u fleetapi.Update) error {
+	b, err := url.Parse(u.BundleURL)
+	if err != nil || b.Scheme != "https" || b.Host == "" {
+		return fmt.Errorf("update bundle URL must be https://, got %q", u.BundleURL)
+	}
 	p := r.Path
 	if p == "" {
 		p = "rauc"
 	}
-	out, err := exec.CommandContext(ctx, p, "install", u.BundleURL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, p, "install", "--", u.BundleURL).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("rauc install: %v: %s", err, bytes.TrimSpace(out))
 	}
-	if r.Reboot != nil {
-		go r.Reboot()
-	}
 	return nil
+}
+
+// AfterInstall reboots into the new slot.
+func (r RAUCUpdater) AfterInstall() {
+	if r.Reboot != nil {
+		r.Reboot()
+	}
 }
 
 // Settings are the "fleet" section's values.
@@ -104,13 +118,17 @@ type Options struct {
 	// nil; the device then reports it can't do that and the orchestrator
 	// greys the button out.
 	SelectSource func(name string) error
-	Identify     func() error
+	// Identify shows the device's name on its display for d. It should
+	// return once that is showing (it goes away by itself).
+	Identify func(ctx context.Context, d time.Duration) error
 	// Restart restarts roomnoded and Reboot reboots the device. Both are
 	// called after the command has been acknowledged.
 	Restart func() error
 	Reboot  func() error
 	// Snapshot returns a small JPEG of the screen for the orchestrator's
-	// preview. It is only called while someone is looking, or on request.
+	// preview. It is called while someone is looking, on request, and every
+	// few minutes to tell whether a monitor is connected (an error saying
+	// "no screen connected" means none is).
 	Snapshot func(ctx context.Context) ([]byte, error)
 	// Sections is the device's config store: its sections' schemas are
 	// reported to the orchestrator for settings forms, and set_section
@@ -145,6 +163,18 @@ type Client struct {
 	lastOK   time.Time
 	wake     chan struct{}
 
+	// stale is a credential the orchestrator rejected. Its file is kept
+	// until a new enrollment succeeds, and it is tried again meanwhile.
+	stale        *Credential
+	unauthSince  time.Time // first of the current run of rejections
+	unauthCount  int
+	failedConfig string // config version that failed to apply; not pulled again
+	configErr    string
+	osVersion    string
+	hasUpdater   bool
+	screenState  string // fleetapi.DisplayOK / DisplayNone / "" unknown
+	screenAt     time.Time
+
 	// Command channel state (see commands.go).
 	features     map[string]bool // advertised by the orchestrator in the last heartbeat
 	schemaSent   string          // hash of the last schema report the server acknowledged
@@ -163,6 +193,8 @@ type SectionStore interface {
 
 // New returns a Client. Call Run to start it.
 func New(opts Options) *Client {
+	_, noUpdates := opts.Updater.(NoUpdater)
+	hasUpdater := opts.Updater != nil && !noUpdates
 	if opts.Updater == nil {
 		opts.Updater = NoUpdater{}
 	}
@@ -184,7 +216,28 @@ func New(opts Options) *Client {
 	c := &Client{opts: opts, log: opts.Logger.With("component", "fleet"), wake: make(chan struct{}, 1),
 		cmdWake: make(chan struct{}, 1), previewWake: make(chan struct{}, 1), previewEvery: 4 * time.Second}
 	c.cred, _ = c.loadCred()
+	c.hasUpdater = hasUpdater
+	c.osVersion = imageVersion(osReleasePath)
+	if c.osVersion == "" {
+		c.osVersion = opts.Version
+	}
 	return c
+}
+
+// osReleasePath holds IMAGE_VERSION on image installs.
+var osReleasePath = "/usr/lib/os-release"
+
+func imageVersion(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "IMAGE_VERSION="); ok {
+			return strings.Trim(v, `"'`)
+		}
+	}
+	return ""
 }
 
 // ---- config.Section ----
@@ -264,6 +317,16 @@ func (c *Client) Status() any {
 	if !c.lastOK.IsZero() {
 		st["last_contact"] = c.lastOK
 	}
+	if c.configErr != "" {
+		st["config_error"] = c.configErr
+	}
+	if c.stale != nil {
+		st["credential_rejected"] = true
+		st["last_error"] = "The orchestrator no longer accepts this device. Enter a new enrollment token to enroll it again."
+	}
+	if strings.HasPrefix(c.settings.URL, "http://") {
+		st["warning"] = "The orchestrator URL uses http://, so settings and the device key travel unencrypted. Use https:// (for example through Tailscale)."
+	}
 	return st
 }
 
@@ -340,8 +403,29 @@ func (c *Client) snapshot() Settings {
 	return c.settings
 }
 
-// errUnauthorized means the orchestrator no longer knows our credential.
+// errUnauthorized means the orchestrator itself said it doesn't know our
+// credential (a 401 with its JSON error body, not a proxy's).
 var errUnauthorized = errors.New("fleet: credential rejected")
+
+// A credential is only dropped after the orchestrator has rejected it
+// forgetCount times over at least forgetAfter, so a misconfigured proxy or
+// a brief restore from backup doesn't orphan the fleet.
+var (
+	forgetAfter = 3 * time.Minute
+	forgetCount = 3
+)
+
+// noteUnauthorized counts a rejection and reports whether to forget.
+func (c *Client) noteUnauthorized() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if c.unauthCount == 0 {
+		c.unauthSince = now
+	}
+	c.unauthCount++
+	return c.unauthCount >= forgetCount && now.Sub(c.unauthSince) >= forgetAfter
+}
 
 // Tick performs one sync: enroll if needed, heartbeat, pull config, run an
 // update. It returns the server-suggested interval.
@@ -352,37 +436,67 @@ func (c *Client) Tick(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	c.mu.Lock()
-	cred := c.cred
+	cred, stale := c.cred, c.stale
 	c.mu.Unlock()
+	usingStale := false
 	if cred == nil || cred.URL != s.URL {
-		if cred, err = c.enroll(ctx, hc, s); err != nil {
+		ncred, err := c.enroll(ctx, hc, s)
+		switch {
+		case err == nil:
+			cred = ncred
+		case stale != nil && stale.URL == s.URL:
+			// Can't enroll again (no token): keep trying the old key in
+			// case the orchestrator comes back to it.
+			cred, usingStale = stale, true
+		default:
 			return 0, err
 		}
 	}
 	var resp fleetapi.HeartbeatResponse
 	err = c.call(ctx, hc, cred, "POST", "/api/v1/device/heartbeat", fleetapi.Heartbeat{Status: c.status(), AppliedConfigVersion: c.appliedVersion()}, &resp)
 	if errors.Is(err, errUnauthorized) {
-		c.forget()
+		if usingStale {
+			return 0, errors.New("fleet: the orchestrator no longer accepts this device; enter a new enrollment token")
+		}
+		if c.noteUnauthorized() {
+			c.forget()
+		}
 		return 0, err
 	}
 	if err != nil {
 		return 0, err
 	}
+	c.mu.Lock()
+	c.unauthCount = 0
+	if usingStale { // the orchestrator knows us again
+		c.cred, c.stale = stale, nil
+		c.log.Info("orchestrator accepts the device credential again")
+	}
+	c.mu.Unlock()
 	c.setFeatures(resp.Features)
 	if c.hasFeature(fleetapi.FeatureSchema) {
 		if err := c.reportSchema(ctx, hc, cred, resp.SchemaHash); err != nil {
 			c.log.Warn("reporting settings schema failed", "err", err)
 		}
 	}
-	if resp.ConfigVersion != "" && resp.ConfigVersion != c.appliedVersion() {
+	// A config the device can't apply is reported to the orchestrator and
+	// not pulled again; it must not stop heartbeats or the update below
+	// (which may be what makes the config applicable).
+	if v := resp.ConfigVersion; v != "" && v != c.appliedVersion() && v != c.failedVersion() {
 		if err := c.syncConfig(ctx, hc, cred); err != nil {
-			return 0, err
+			c.log.Warn("orchestrator config not applied", "err", err)
 		}
 	}
 	if resp.Update != nil {
 		c.runUpdate(ctx, hc, cred, *resp.Update)
 	}
 	return time.Duration(resp.PollSeconds) * time.Second, nil
+}
+
+func (c *Client) failedVersion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failedConfig
 }
 
 func (c *Client) appliedVersion() string {
@@ -397,21 +511,25 @@ func (c *Client) syncConfig(ctx context.Context, hc *http.Client, cred *Credenti
 		return err
 	}
 	doc, err := stripFleet(dc.Config)
+	if err == nil {
+		doc, err = c.overlayCurrent(doc)
+	}
 	report := fleetapi.ConfigApplied{Version: dc.Version}
 	if err == nil && c.opts.Store != nil {
 		err = c.opts.Store.Import(doc)
 	} else if err == nil {
 		err = errors.New("no config store wired")
 	}
+	c.mu.Lock()
 	if err != nil {
 		report.Error = err.Error()
+		c.failedConfig, c.configErr = dc.Version, fmt.Sprintf("Settings from the orchestrator (version %s) were not applied: %v", dc.Version, err)
 		c.log.Error("applying orchestrator config failed", "version", dc.Version, "err", err)
 	} else {
-		c.mu.Lock()
-		c.applied = dc.Version
-		c.mu.Unlock()
+		c.applied, c.failedConfig, c.configErr = dc.Version, "", ""
 		c.log.Info("applied orchestrator config", "version", dc.Version)
 	}
+	c.mu.Unlock()
 	if rerr := c.call(ctx, hc, cred, "POST", "/api/v1/device/config/applied", report, nil); rerr != nil {
 		return rerr
 	}
@@ -419,6 +537,36 @@ func (c *Client) syncConfig(ctx context.Context, hc *http.Client, cred *Credenti
 		return fmt.Errorf("apply config %s: %w", dc.Version, err)
 	}
 	return nil
+}
+
+// overlayCurrent lays each pushed section over the section's current
+// settings, so a fleet layer that sets a few keys leaves the rest alone
+// (some sections decode a partial document over their defaults). Secrets
+// keep their stored value, as with set_section.
+func (c *Client) overlayCurrent(raw json.RawMessage) (json.RawMessage, error) {
+	if c.opts.Sections == nil {
+		return raw, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("desired config: %w", err)
+	}
+	for _, sec := range c.opts.Sections.Sections() {
+		pushed, ok := m[sec.Name()]
+		if !ok {
+			continue
+		}
+		var vals map[string]any
+		if json.Unmarshal(pushed, &vals) != nil || vals == nil {
+			continue // not an object: hand it over as is
+		}
+		b, err := json.Marshal(mergeValues(sec, vals))
+		if err != nil {
+			return nil, err
+		}
+		m[sec.Name()] = b
+	}
+	return json.Marshal(m)
 }
 
 // stripFleet drops the "fleet" section from a pushed document so the
@@ -440,14 +588,20 @@ func (c *Client) runUpdate(ctx context.Context, hc *http.Client, cred *Credentia
 		res.Error = err.Error()
 		c.log.Error("update failed", "version", u.Version, "err", err)
 	}
-	if err := c.call(ctx, hc, cred, "POST", "/api/v1/device/update/result", res, nil); err != nil {
-		c.log.Error("reporting update result failed", "err", err)
+	if rerr := c.call(ctx, hc, cred, "POST", "/api/v1/device/update/result", res, nil); rerr != nil {
+		c.log.Error("reporting update result failed", "err", rerr)
+	}
+	// Reboot (RAUC) only now that the orchestrator has the result.
+	if a, ok := c.opts.Updater.(AfterInstaller); ok && err == nil {
+		c.log.Info("update installed; restarting into it", "version", u.Version)
+		a.AfterInstall()
 	}
 }
 
 func (c *Client) status() fleetapi.Status {
 	host, _ := os.Hostname()
-	st := fleetapi.Status{Hostname: host, Model: c.opts.Model, Arch: runtime.GOARCH, Version: c.opts.Version, IPs: c.opts.IPs()}
+	st := fleetapi.Status{Hostname: host, Model: c.opts.Model, Arch: runtime.GOARCH, Version: c.opts.Version, IPs: c.opts.IPs(),
+		OSVersion: c.osVersion, Display: c.displayState()}
 	if c.opts.CurrentSource != nil {
 		st.CurrentSource = c.opts.CurrentSource()
 	}
@@ -481,23 +635,51 @@ func (c *Client) enroll(ctx context.Context, hc *http.Client, s Settings) (*Cred
 	}
 	c.mu.Lock()
 	c.cred = cred
-	c.applied = ""
+	c.stale = nil
+	c.unauthCount = 0
+	c.applied, c.failedConfig, c.configErr = "", "", ""
 	c.schemaSent = ""
 	c.mu.Unlock()
 	c.log.Info("enrolled with orchestrator", "device_id", cred.DeviceID)
+	c.clearToken()
 	return cred, nil
 }
 
+// clearToken removes the enrollment token once it has been used, so a
+// leaked settings file or backup can't enroll another device with it.
+func (c *Client) clearToken() {
+	c.mu.Lock()
+	s := c.settings
+	c.mu.Unlock()
+	if s.EnrollmentToken == "" {
+		return
+	}
+	s.EnrollmentToken = ""
+	if c.opts.Sections != nil { // through the store, so it's saved
+		raw, _ := json.Marshal(s)
+		err := c.opts.Sections.Set(c.Name(), raw)
+		if err == nil {
+			return
+		}
+		c.log.Warn("clearing the used enrollment token failed", "err", err)
+	}
+	c.mu.Lock()
+	c.settings.EnrollmentToken = ""
+	c.mu.Unlock()
+}
+
+// forget stops using a credential the orchestrator keeps rejecting. Its
+// file stays until a new enrollment replaces it, and it is still tried
+// while no new enrollment is possible.
 func (c *Client) forget() {
 	c.mu.Lock()
+	c.stale = c.cred
 	c.cred = nil
+	c.unauthCount = 0
 	c.features = nil
 	c.schemaSent = ""
 	c.mu.Unlock()
-	if c.opts.CredentialPath != "" {
-		os.Remove(c.opts.CredentialPath)
-	}
-	c.log.Warn("orchestrator rejected credential; will re-enroll")
+	c.log.Warn("orchestrator keeps rejecting this device's credential; enrolling again if a token is set")
 }
 
 func (c *Client) loadCred() (*Credential, error) {
@@ -559,7 +741,11 @@ func (c *Client) send(ctx context.Context, hc *http.Client, cred *Credential, me
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && cred.APIKey != "" {
-		return errUnauthorized
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if orchestratorRejected(resp.Header.Get("Content-Type"), msg) {
+			return errUnauthorized
+		}
+		return fmt.Errorf("%s %s: %s (not from the orchestrator; check the URL and any proxy): %s", method, path, resp.Status, bytes.TrimSpace(msg))
 	}
 	if resp.StatusCode >= 300 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -569,6 +755,18 @@ func (c *Client) send(ctx context.Context, hc *http.Client, cred *Credential, me
 		return json.NewDecoder(resp.Body).Decode(out)
 	}
 	return nil
+}
+
+// orchestratorRejected tells the orchestrator's own credential rejection
+// ({"error":"invalid device credential"}) from a proxy's 401.
+func orchestratorRejected(ctype string, body []byte) bool {
+	if !strings.HasPrefix(ctype, "application/json") {
+		return false
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(body, &e) == nil && strings.Contains(strings.ToLower(e.Error), "credential")
 }
 
 // httpClient builds a client honouring the CA bundle and SPKI pin.
