@@ -600,10 +600,13 @@ func TestDisplayGroupPages(t *testing.T) {
 	e.setupAndLogin()
 
 	_, body := e.do("GET", "/", nil, nil)
-	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/ndi", "/display/idle", "/display/output"} {
+	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/idle", "/display/output"} {
 		if !strings.Contains(body, `href="`+p+`"`) {
 			t.Errorf("nav lacks %s", p)
 		}
+	}
+	if strings.Contains(body, `href="/display/ndi"`) {
+		t.Error("no NDI page without NDI support")
 	}
 	if strings.Contains(body, `href="/settings/display"`) {
 		t.Error("display has no ungrouped fields; no catch-all page expected")

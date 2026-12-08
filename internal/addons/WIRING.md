@@ -26,8 +26,8 @@ env.Log = log
 addonSections := addons.All(env)
 
 // MUST run before stored settings are loaded/Set: an existing, enabled
-// satellite.service or beszel-agent.service becomes "enabled, manage_config=false"
-// so roomnode reports it and never stops or rewrites it. Read-only.
+// beszel-agent.service becomes "enabled, manage_config=false" so roomnode
+// reports it and never stops or rewrites it. Read-only.
 addons.AdoptAll(ctx, addonSections)
 
 for _, s := range addonSections {
@@ -67,13 +67,35 @@ The helper (`helper.go`) is not a root shell. It serves only uid 0 and the
 | systemctl | `daemon-reload`; enable/disable/start/stop/restart/show for the seven units below |
 | commands | `usbip bind\|unbind -b <busid>`, `usbip list -l` / `-p -l`; `tailscale up` with only `--reset --timeout=60s --accept-routes= --hostname= --advertise-tags= --login-server= --auth-key=file:<addon-dir>/tailscale/authkey` (each validated), `tailscale down`, `tailscale status --json --peers=false`; version probes `usbip version`, `tailscale version`, `upsd -V`, `ser2net -v` |
 | files under `<addon-dir>` | `nut/{nut.conf,ups.conf}` 0644, `nut/{upsd.conf,upsd.users}` 0640 group nut, `ser2net/ser2net.yaml` 0644, `tailscale/authkey` 0600, `beszel/beszel-agent.env` 0600 (only `KEY/LISTEN/HUB_URL/TOKEN` lines) |
-| files under the unit dir | `roomnode-usbipd.service` and `roomnode-companion.service` (0644, body must be exactly what the add-on renders), `<unit>.d/roomnode.conf` drop-ins (write: only the exact ser2net/NUT/Beszel drop-ins; read/remove: any add-on unit) |
-| other files | `/home/satellite/satellite-config.json` 0644 (`-allow-file`); any other satellite `config_path` is refused |
+| files under `<addon-dir>` (Satellite) | `satellite/satellite-config.json` 0644, only the keys roomnode renders |
+| files under the unit dir | `roomnode-usbipd.service`, `roomnode-companion.service` and `roomnode-satellite.service` (0644, body must be exactly what the add-on renders), `<unit>.d/roomnode.conf` drop-ins (write: only the exact ser2net/NUT/Beszel drop-ins; read/remove: any add-on unit) |
+| downloads | `install` / `install-status` with an add-on name (`companion`, `satellite`): the helper fetches only the release pinned in `release.go` for its own CPU |
 
 Paths must be clean and absolute; no directory between the allowed root and
-the file may be a symlink, and the file itself must be a regular file. A
-Companion `binary` launcher must be owned by root and not group/world-writable
-(nor any directory above it), because systemd runs it as root.
+the file may be a symlink, and the file itself must be a regular file.
+
+### Companion and Satellite downloads
+
+Neither is in the image. Turning one on makes `apply` call
+`Env.Installer.Install(name)` (the helper's, through `HelperClient`), which
+returns at once and downloads in the background: the pinned archive is
+checked against its SHA-256 and size, unpacked with limits (3 GiB, 50,000
+files; no absolute paths, `..`, links out of the tree, hard links or device
+nodes; setuid bits dropped) into `<addon-dir>/<name>/<version>`, and
+`<addon-dir>/<name>/current` is pointed at it. The unit has
+`ConditionPathExists=` on the program, so it doesn't run before then; the
+installer restarts it when the download is done (if its unit file is there,
+i.e. the add-on is on). Status shows the download (`Status.Download`).
+Changing a pin installs the new version on the next apply, then removes the
+old one.
+
+Both units run as `DynamicUser=` in the `roomnode-surfaces` group
+(`deploy/addons/rootfs`: sysusers.d and a udev rule for control surfaces),
+with their own settings in `StateDirectory=` (`/var/lib/private/roomnode-*`).
+
+Companion and Satellite can't both be on (they share the Stream Decks). Each
+implements `store.DocValidator`, so `store.Set` and `store.Import` refuse a
+change that would leave both on before applying anything.
 
 Adding an add-on, unit, command or file means adding it to the allowlist in
 `helper.go` too, or it will fail with "not allowed" when run unprivileged.
@@ -82,6 +104,8 @@ Notes for the store:
 
 - `Set` blocks while it runs systemctl (bounded to 3 minutes; `tailscale up`
   uses `--timeout=60s`). Call it off the HTTP handler goroutine if that matters.
+  `Get`, `Public` and `Status` don't wait for it: they return the previous
+  settings until the apply is done.
 - If the store has **no** saved entry for a section, don't call `Set` at all.
   Calling `Set({})` is also safe: for adopted units it changes nothing.
 - Units and drop-ins live in `/run`, which is empty after a reboot. The store
@@ -133,8 +157,8 @@ change and once after the first browse.
 
 | Section | Unit | Kind |
 | --- | --- | --- |
-| `companion` | `roomnode-companion.service` | generated in `/run/systemd/system`, start/stop |
-| `satellite` | `satellite.service` | existing/packaged, enable/disable --now, adoptable |
+| `companion` | `roomnode-companion.service` | generated in `/run/systemd/system`, start/stop; program downloaded on enable |
+| `satellite` | `roomnode-satellite.service` | generated, start/stop; program downloaded on enable |
 | `usbip` | `roomnode-usbipd.service` | generated, start/stop; `usbip bind/unbind` |
 | `ser2net` | `ser2net.service` | packaged, drop-in points it at our YAML |
 | `nut` | `nut-server.service` | packaged, drop-ins set `NUT_CONFPATH` |

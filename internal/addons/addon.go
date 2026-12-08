@@ -100,6 +100,14 @@ type Spec[T Settings] struct {
 	KeepSecrets func(next *T, prev T)
 	// Extra adds add-on-specific live status. Optional.
 	Extra func(ctx context.Context, env Env, s T) any
+	// Release names a pinned download in Releases (e.g. "companion"). When
+	// the add-on is enabled, Apply asks Env.Installer to install it; the
+	// unit runs it from BaseDir/<name>/current.
+	Release string
+	// Excludes are add-ons that can't be on at the same time as this one;
+	// ExcludeMsg says why. Checked by ValidateDoc before anything changes.
+	Excludes   []string
+	ExcludeMsg string
 }
 
 // Redacted replaces secrets in Get output. Sending it back in Set keeps the
@@ -119,6 +127,11 @@ type Status struct {
 	// Action, when set, is a link the dashboard shows as a button, such as
 	// a Tailscale login link.
 	Action *Action `json:"action,omitempty"`
+	// Download is the install of a downloaded add-on's program.
+	Download *InstallStatus `json:"download,omitempty"`
+	// Blocked says why the add-on can't be turned on now (another add-on
+	// that excludes it is on).
+	Blocked string `json:"blocked,omitempty"`
 }
 
 // Action is a link for the user to follow to finish setting up an add-on.
@@ -139,8 +152,11 @@ func (s Status) StatusAction() (label, url string) {
 type Addon[T Settings] struct {
 	spec Spec[T]
 	env  Env
+	// peer reports whether another add-on is enabled (see SetPeers).
+	peer func(name string) (title string, enabled bool)
 
-	mu      sync.Mutex
+	setMu   sync.Mutex // serialises Set; held while applying
+	mu      sync.Mutex // guards the fields below; never held while applying
 	cur     T
 	applied bool
 	adopted bool
@@ -218,7 +234,7 @@ func (a *Addon[T]) Public() any {
 
 // Adopt inspects the add-on's unit before any settings are loaded. If the
 // unit already exists and is enabled or running (e.g. a hand-installed
-// satellite.service), the defaults become "enabled" per Spec.Adopt so that
+// beszel-agent.service), the defaults become "enabled" per Spec.Adopt so that
 // roomnode reports it truthfully and does not stop it. Nothing is changed
 // on the system. Call it before loading stored settings.
 func (a *Addon[T]) Adopt(ctx context.Context) {
@@ -251,45 +267,117 @@ func (a *Addon[T]) Set(raw json.RawMessage) error {
 }
 
 // SetContext is Set with a caller-supplied context.
+//
+// Applying can take minutes (systemctl, downloads start). Only one Set runs
+// at a time, but Get, Status and Settings don't wait for it: they see the
+// previous settings until it is done.
 func (a *Addon[T]) SetContext(ctx context.Context, raw json.RawMessage) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.setMu.Lock()
+	defer a.setMu.Unlock()
 
-	next := clone(a.cur)
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&next); err != nil {
-		return fmt.Errorf("%s: invalid settings: %w", a.spec.Name, err)
+	a.mu.Lock()
+	prev, applied, lastErr := clone(a.cur), a.applied, a.lastErr
+	a.mu.Unlock()
+
+	next, plan, err := a.prepare(raw, prev)
+	if err != nil {
+		return err
 	}
-	if a.spec.KeepSecrets != nil {
-		a.spec.KeepSecrets(&next, a.cur)
-	}
-	if a.spec.Validate != nil {
-		if err := a.spec.Validate(&next); err != nil {
-			return fmt.Errorf("%s: %w", a.spec.Name, err)
-		}
-	}
-	var plan Plan
-	if a.spec.Plan != nil {
-		var err error
-		if plan, err = a.spec.Plan(next, a.paths(), a.env.FS); err != nil {
-			return fmt.Errorf("%s: %w", a.spec.Name, err)
-		}
-	}
-	if a.applied && a.lastErr == nil && reflect.DeepEqual(next, a.cur) {
+	if applied && lastErr == nil && reflect.DeepEqual(next, prev) {
 		return nil
 	}
-	err := a.apply(ctx, next, plan)
+	err = a.apply(ctx, prev, !applied, next, plan)
+	a.mu.Lock()
 	a.cur, a.applied, a.lastErr = next, true, err
+	a.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("%s: %w", a.spec.Name, err)
 	}
 	return nil
 }
 
-func (a *Addon[T]) apply(ctx context.Context, next T, plan Plan) error {
+// prepare decodes raw onto prev, validates and plans it, without side effects.
+func (a *Addon[T]) prepare(raw json.RawMessage, prev T) (T, Plan, error) {
+	next := clone(prev)
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&next); err != nil {
+		return next, Plan{}, fmt.Errorf("%s: invalid settings: %w", a.spec.Name, err)
+	}
+	if a.spec.KeepSecrets != nil {
+		a.spec.KeepSecrets(&next, prev)
+	}
+	if a.spec.Validate != nil {
+		if err := a.spec.Validate(&next); err != nil {
+			return next, Plan{}, fmt.Errorf("%s: %w", a.spec.Name, err)
+		}
+	}
+	var plan Plan
+	if a.spec.Plan != nil {
+		var err error
+		if plan, err = a.spec.Plan(next, a.paths(), a.env.FS); err != nil {
+			return next, Plan{}, fmt.Errorf("%s: %w", a.spec.Name, err)
+		}
+	}
+	return next, plan, nil
+}
+
+// SetPeers lets the add-on look up whether another add-on is on, for
+// Excludes. All wires it up.
+func (a *Addon[T]) SetPeers(peer func(name string) (title string, enabled bool)) {
+	a.mu.Lock()
+	a.peer = peer
+	a.mu.Unlock()
+}
+
+// enabledIn reports whether raw, decoded onto the add-on's current
+// settings, leaves it enabled.
+func (a *Addon[T]) enabledIn(raw json.RawMessage) bool {
+	s := a.Settings()
+	if raw != nil {
+		_ = json.Unmarshal(raw, &s) // invalid input is reported by Set
+	}
+	return s.IsEnabled()
+}
+
+// enabledInSection is implemented by every Addon.
+type enabledInSection interface {
+	EnabledIn(raw json.RawMessage) (title string, on bool)
+}
+
+// ValidateDoc implements store.DocValidator. next returns a section's
+// incoming value (nil if it isn't changing) and section looks one up; the
+// add-on refuses to end up on alongside an add-on it excludes, so a
+// dashboard save or a fleet import that would turn both on fails before
+// anything is applied.
+func (a *Addon[T]) ValidateDoc(next func(name string) json.RawMessage, section func(name string) (config.Section, bool)) error {
+	if len(a.spec.Excludes) == 0 || !a.enabledIn(next(a.spec.Name)) {
+		return nil
+	}
+	for _, o := range a.spec.Excludes {
+		sec, ok := section(o)
+		if !ok {
+			continue
+		}
+		e, ok := sec.(enabledInSection)
+		if !ok {
+			continue
+		}
+		if title, on := e.EnabledIn(next(o)); on {
+			return fmt.Errorf("%s can't be turned on while %s is on. %s", a.spec.Title, title, a.spec.ExcludeMsg)
+		}
+	}
+	return nil
+}
+
+// EnabledIn reports the add-on's title and whether raw (decoded onto its
+// current settings; nil for no change) leaves it enabled.
+func (a *Addon[T]) EnabledIn(raw json.RawMessage) (string, bool) {
+	return a.spec.Title, a.enabledIn(raw)
+}
+
+func (a *Addon[T]) apply(ctx context.Context, prev T, first bool, next T, plan Plan) error {
 	env, svc, unit := a.env, a.env.Services, a.spec.Unit
-	prev, first := a.cur, !a.applied
 
 	if !next.IsEnabled() {
 		var errs []error
@@ -370,6 +458,14 @@ func (a *Addon[T]) apply(ctx context.Context, next T, plan Plan) error {
 			return err
 		}
 	}
+	if a.spec.Release != "" {
+		// Starts the download if the pinned version isn't installed yet. The
+		// unit's ConditionPathExists keeps it from running until then, and
+		// the installer starts it when the download is done.
+		if err := env.Installer.Install(ctx, a.spec.Release); err != nil {
+			return fmt.Errorf("download: %w", err)
+		}
+	}
 	st, err := svc.State(ctx, unit)
 	if err != nil {
 		return err
@@ -427,8 +523,24 @@ func (a *Addon[T]) Status() any {
 		out.Error = a.lastErr.Error()
 	}
 	ver := a.version
+	peer := a.peer
 	a.mu.Unlock()
 
+	if !out.Enabled && peer != nil {
+		for _, o := range a.spec.Excludes {
+			if title, on := peer(o); on {
+				out.Blocked = fmt.Sprintf("%s is on. %s", title, a.spec.ExcludeMsg)
+			}
+		}
+	}
+	if a.spec.Release != "" && out.Enabled {
+		if d, err := a.env.Installer.InstallStatus(ctx, a.spec.Release); err == nil {
+			out.Download = &d
+			if d.Installed != "" {
+				ver = d.Installed
+			}
+		}
+	}
 	if st, err := a.env.Services.State(ctx, a.spec.Unit); err == nil {
 		out.State = st
 	} else if out.Error == "" {

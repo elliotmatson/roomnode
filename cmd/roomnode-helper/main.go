@@ -3,7 +3,8 @@
 // roomnoded runs as the unprivileged roomnode user so it can share the sway
 // session, but enabling or reconfiguring an add-on writes units into
 // /run/systemd/system, writes config files and runs systemctl, usbip and
-// tailscale. This root service does those things on roomnoded's behalf over
+// tailscale, and Companion and Companion Satellite are downloaded into a
+// root-owned directory when turned on. This root service does those things on roomnoded's behalf over
 // a unix socket (root:roomnode, 0660), and only the exact operations the
 // add-ons need: see internal/addons/helper.go.
 package main
@@ -18,7 +19,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/elliotmatson/roomnode/internal/addons"
@@ -30,7 +30,6 @@ func main() {
 		baseDir  = flag.String("addon-dir", addons.DefaultHelperBaseDir, "root-owned dir for add-on config (not under a roomnode-writable dir)")
 		unitDir  = flag.String("unit-dir", "/run/systemd/system", "where generated units and drop-ins go")
 		userName = flag.String("user", "roomnode", "the only non-root user allowed to connect; the socket's group")
-		extra    = flag.String("allow-file", addons.SatelliteDefaultConfig, "comma-separated extra files (mode 0644) add-ons may write; empty for none")
 	)
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -55,13 +54,6 @@ func main() {
 	if err := os.MkdirAll(*unitDir, 0o755); err != nil {
 		fail("unit dir", err)
 	}
-	var extras []string
-	for _, f := range strings.Split(*extra, ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			extras = append(extras, f)
-		}
-	}
-
 	if err := os.MkdirAll(filepath.Dir(*socket), 0o755); err != nil {
 		fail("socket dir", err)
 	}
@@ -83,7 +75,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	h := &addons.Helper{
-		BaseDir: *baseDir, UnitDir: *unitDir, ExtraFiles: extras,
+		BaseDir: *baseDir, UnitDir: *unitDir,
 		AllowUID: uid, Log: log,
 	}
 	log.Info("roomnode-helper listening", "socket", *socket, "uid", uid, "addon_dir", *baseDir, "unit_dir", *unitDir)

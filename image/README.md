@@ -320,16 +320,23 @@ GRUB EFI. Pi: Raspberry Pi's trixie repo (`linux-image-rpi-v8` /
 note it also overrides some Debian packages (e.g. Mesa, Chromium) with Pi-tuned
 builds, as on Raspberry Pi OS.
 
-### Third-party add-ons (not yet in the image)
+### Third-party add-ons (downloaded on the device)
 
-Bitfocus Companion, Companion Satellite and the Beszel agent are not packaged
-in Debian. `internal/addons` expects Companion at
-`/opt/companion/companion_headless.sh` (binary runtime) or a container engine
-at `/usr/bin/<engine>` (container runtime, e.g. podman — also not installed),
-`satellite.service` and `beszel-agent.service`. **TODO:** add a fetch step
-(pinned release URLs + sha256, per arch) that unpacks them into an extra tree
-under `/opt`, plus their units. The NDI runtime is downloaded on-device after
-license acceptance and never baked in.
+Bitfocus Companion and Companion Satellite are not in the image. When one is
+turned on, `roomnode-helper` downloads the release pinned in
+`internal/addons/release.go` for the device's CPU (amd64 or arm64), checks
+its SHA-256, unpacks it into `/var/lib/roomnode-addons/<name>/<version>`
+(root-owned, on the data partition) and starts it from
+`/var/lib/roomnode-addons/<name>/current`. A new pin is downloaded on the
+next apply after an update. Both run from their bundled Node.js, so no
+container engine (podman or docker) is needed. They run as dynamic users in
+the `roomnode-surfaces` group, which `deploy/addons/rootfs` creates and gives
+access to Stream Decks and other control surfaces. Only one of the two can
+be on, because they share the Stream Decks.
+
+The Beszel agent is not packaged in Debian and is not in the image yet;
+`internal/addons` expects `beszel-agent.service`. The NDI runtime is
+downloaded on-device after license acceptance and never baked in.
 
 ## What is verified
 

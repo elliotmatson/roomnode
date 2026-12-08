@@ -1,10 +1,12 @@
 package addons
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // The helper writes NUT and ser2net config as root, and root daemons read
@@ -46,6 +48,31 @@ func checkGeneratedConfig(key string, data []byte) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		if RenderSer2net(s) != body {
+			return fmt.Errorf("%s is not a file roomnode generates", key)
+		}
+	case "satellite/" + satelliteConfigFile:
+		var c struct {
+			RemoteProtocol   string `json:"remoteProtocol"`
+			RemoteIP         string `json:"remoteIp"`
+			RemotePort       int    `json:"remotePort"`
+			InstallationName string `json:"installationName"`
+		}
+		dec := json.NewDecoder(strings.NewReader(body))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&c); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		s := SatelliteSettings{Host: c.RemoteIP, Port: c.RemotePort, DeviceName: c.InstallationName}
+		if err := validHost("host", s.Host); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		if err := validPort("port", s.Port); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		if err := safeText("device_name", s.DeviceName, 64); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		if string(satelliteConfig(s)) != body {
 			return fmt.Errorf("%s is not a file roomnode generates", key)
 		}
 	}

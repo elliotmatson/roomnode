@@ -204,6 +204,9 @@ type Env struct {
 	// UnitEnv returns a unit's Environment= variables (systemctl show; no
 	// root needed). Used to read in an existing Beszel agent's settings.
 	UnitEnv func(ctx context.Context, unit string) (map[string]string, error)
+	// Installer installs downloaded add-ons (Companion, Satellite). Default:
+	// a LocalInstaller on BaseDir, UnitDir and Services.
+	Installer Installer
 }
 
 // DefaultEnv returns the production environment.
@@ -282,6 +285,9 @@ func (e Env) withDefaults() Env {
 	}
 	if e.UnitEnv == nil {
 		e.UnitEnv = d.UnitEnv
+	}
+	if e.Installer == nil {
+		e.Installer = &LocalInstaller{BaseDir: e.BaseDir, UnitDir: e.UnitDir, Services: e.Services, Log: e.Log}
 	}
 	return e
 }

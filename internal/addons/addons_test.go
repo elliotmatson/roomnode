@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,18 +12,20 @@ import (
 )
 
 type rig struct {
-	svc *FakeServices
-	run *FakeRunner
-	fs  *MemFS
-	env Env
+	svc  *FakeServices
+	run  *FakeRunner
+	fs   *MemFS
+	inst *FakeInstaller
+	env  Env
 
 	unitEnv map[string]string
 }
 
 func newRig() *rig {
-	r := &rig{svc: NewFakeServices(), run: NewFakeRunner(), fs: NewMemFS()}
+	r := &rig{svc: NewFakeServices(), run: NewFakeRunner(), fs: NewMemFS(), inst: NewFakeInstaller()}
 	r.env = Env{BaseDir: "/var/lib/roomnode/addons", UnitDir: "/run/systemd/system", Services: r.svc, Run: r.run, FS: r.fs,
-		UnitEnv: func(context.Context, string) (map[string]string, error) { return r.unitEnv, nil }}
+		UnitEnv:   func(context.Context, string) (map[string]string, error) { return r.unitEnv, nil },
+		Installer: r.inst}
 	return r
 }
 
@@ -37,31 +38,81 @@ func set(t *testing.T, s interface{ Set(json.RawMessage) error }, js string) {
 
 func hasCall(calls []string, want string) bool { return slices.Contains(calls, want) }
 
-func TestSatelliteAdoptsExistingUnitWithoutTouchingIt(t *testing.T) {
+func TestSatelliteGeneratedUnitAndConfig(t *testing.T) {
 	r := newRig()
-	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
-	r.fs.Files["/home/satellite/satellite-config.json"] = []byte(`{"remoteIp":"10.0.0.5"}`)
 	a := NewSatellite(r.env)
-	AdoptAll(context.Background(), []config.Section{a})
+	set(t, a, `{"enabled":true,"host":"10.1.2.3","device_name":"Room 101"}`)
 
-	got := a.Settings()
-	if !got.Enabled || got.ManageConfig {
-		t.Fatalf("adopted settings = %+v, want enabled and unmanaged", got)
+	cfg := string(r.fs.Files["/var/lib/roomnode/addons/satellite/satellite-config.json"])
+	want := "{\n  \"remoteProtocol\": \"tcp\",\n  \"remoteIp\": \"10.1.2.3\",\n  \"remotePort\": 16622,\n  \"installationName\": \"Room 101\"\n}\n"
+	if cfg != want {
+		t.Errorf("config = %q, want %q", cfg, want)
 	}
-	// Store has nothing for satellite yet; even an empty Set must not
-	// restart, disable or rewrite the existing install.
-	set(t, a, `{}`)
-	for _, c := range r.svc.Calls {
-		if c != "" && !strings.HasPrefix(c, "state") {
-			t.Errorf("unexpected service call %q on adopted unit", c)
+	unit := string(r.fs.Files["/run/systemd/system/roomnode-satellite.service"])
+	cur := "/var/lib/roomnode/addons/satellite/current"
+	for _, w := range []string{
+		"ConditionPathExists=" + cur + "/satellite/dist/main.js\n",
+		"DynamicUser=yes\n", "SupplementaryGroups=roomnode-surfaces\n", "StateDirectory=roomnode-satellite\n",
+		"ExecStart=" + cur + "/node-runtimes/node26/bin/node " + cur + "/satellite/dist/main.js %S/roomnode-satellite/satellite-config.json\n",
+		" /var/lib/roomnode/addons/satellite/satellite-config.json %S/roomnode-satellite/satellite-config.json\n",
+	} {
+		if !strings.Contains(unit, w) {
+			t.Errorf("unit lacks %q:\n%s", w, unit)
 		}
 	}
-	if string(r.fs.Files["/home/satellite/satellite-config.json"]) != `{"remoteIp":"10.0.0.5"}` {
-		t.Error("adopted config was rewritten")
+	if strings.Contains(unit, "$") {
+		t.Error("unit has a $, which systemd would expand")
 	}
-	st := a.Status().(Status)
-	if !st.Adopted || st.State.ActiveState != "active" {
-		t.Errorf("status = %+v", st)
+	if !slices.Equal(r.inst.Calls, []string{"satellite"}) {
+		t.Errorf("install calls = %v", r.inst.Calls)
+	}
+	if want := []string{"daemon-reload", "start roomnode-satellite.service"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	// A new address rewrites the config and restarts.
+	r.svc.Reset()
+	set(t, a, `{"host":"10.1.2.4"}`)
+	if !hasCall(r.svc.Calls, "restart roomnode-satellite.service") {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+	// Same value again: no-op.
+	r.svc.Reset()
+	set(t, a, `{"host":"10.1.2.4"}`)
+	if len(r.svc.Calls) != 0 {
+		t.Errorf("repeat Set made calls %v", r.svc.Calls)
+	}
+	// On needs an address.
+	if err := NewSatellite(newRig().env).Set(json.RawMessage(`{"enabled":true}`)); err == nil {
+		t.Error("enabled without a host accepted")
+	}
+	r.svc.Reset()
+	set(t, a, `{"enabled":false}`)
+	if want := []string{"stop roomnode-satellite.service", "daemon-reload"}; !slices.Equal(r.svc.Calls, want) {
+		t.Errorf("calls = %v", r.svc.Calls)
+	}
+}
+
+// Settings stored by older versions (container Companion, adopted
+// satellite.service) still load; the old keys are dropped.
+func TestLegacyStreamDeckSettingsLoad(t *testing.T) {
+	r := newRig()
+	c := NewCompanion(r.env)
+	set(t, c, `{"enabled":true,"runtime":"container","engine":"docker","image":"ghcr.io/bitfocus/companion/companion:latest","binary":"/opt/companion/companion_headless.sh","admin_port":8001,"admin_address":"0.0.0.0"}`)
+	if got := c.Settings(); !got.Enabled || got.AdminPort != 8001 {
+		t.Errorf("companion = %+v", got)
+	}
+	b, _ := json.Marshal(c.Get())
+	if strings.Contains(string(b), "runtime") || strings.Contains(string(b), "image") {
+		t.Errorf("old keys kept: %s", b)
+	}
+	s := NewSatellite(r.env)
+	set(t, s, `{"enabled":false,"manage_config":false,"host":"10.0.0.5","port":16622,"device_name":"Hall","config_path":"/home/satellite/satellite-config.json"}`)
+	if got := s.Settings(); got.Host != "10.0.0.5" || got.DeviceName != "Hall" {
+		t.Errorf("satellite = %+v", got)
+	}
+	// Other unknown keys are still refused.
+	if err := c.Set(json.RawMessage(`{"bogus":1}`)); err == nil {
+		t.Error("unknown key accepted")
 	}
 }
 
@@ -72,32 +123,6 @@ type any2 = interface {
 	Get() any
 	Set(json.RawMessage) error
 	Status() any
-}
-
-func TestSatelliteManagedConfigMergesAndRestarts(t *testing.T) {
-	r := newRig()
-	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
-	r.fs.Files["/home/satellite/satellite-config.json"] = []byte(`{"remoteIp":"old","restEnabled":true}`)
-	a := NewSatellite(r.env)
-	set(t, a, `{"enabled":true,"manage_config":true,"host":"10.1.2.3","port":16622,"device_name":"Room 101"}`)
-
-	var cfg map[string]any
-	if err := json.Unmarshal(r.fs.Files["/home/satellite/satellite-config.json"], &cfg); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]any{"remoteIp": "10.1.2.3", "remotePort": float64(16622), "installationName": "Room 101", "restEnabled": true}
-	if !reflect.DeepEqual(cfg, want) {
-		t.Errorf("config = %v, want %v", cfg, want)
-	}
-	if !hasCall(r.svc.Calls, "restart satellite.service") {
-		t.Errorf("calls = %v, want restart", r.svc.Calls)
-	}
-	// Same value again: no-op.
-	r.svc.Reset()
-	set(t, a, `{"host":"10.1.2.3"}`)
-	if len(r.svc.Calls) != 0 {
-		t.Errorf("repeat Set made calls %v", r.svc.Calls)
-	}
 }
 
 func TestValidationRejectsWithoutChangingState(t *testing.T) {
@@ -127,7 +152,7 @@ func TestValidationRejectsWithoutChangingState(t *testing.T) {
 			[]string{`{"devices":"1-1\n1-1"}`, `{"devices":["usb1"]}`}},
 		{"companion", func(e Env) any2 { return NewCompanion(e) },
 			`{"enabled":true}`,
-			[]string{`{"runtime":"vm"}`, `{"image":"evil; rm"}`, `{"runtime":"binary","binary":"relative"}`}},
+			[]string{`{"admin_port":0}`, `{"admin_address":"a b"}`, `{"admin_address":"1.2.3.4 --allow-child-process"}`, `{"bogus":1}`}},
 		{"beszel", func(e Env) any2 { return NewBeszel(e) },
 			`{"enabled":true,"manage_config":true,"key":"ssh-ed25519 AAAA"}`,
 			[]string{`{"key":"ssh-rsa AAAA"}`, `{"port":0}`}},
@@ -253,34 +278,51 @@ func TestCompanionGeneratedUnit(t *testing.T) {
 	a := NewCompanion(r.env)
 	set(t, a, `{"enabled":true}`)
 	unit := string(r.fs.Files["/run/systemd/system/roomnode-companion.service"])
+	cur := "/var/lib/roomnode/addons/companion/current"
 	for _, want := range []string{
-		"ExecStartPre=/bin/chmod 0700 /var/lib/roomnode/addons/companion/data\n",
-		"ExecStart=/usr/bin/docker run --rm --name roomnode-companion --network host --security-opt no-new-privileges --cap-drop ALL ",
-		" -v /var/lib/roomnode/addons/companion/data:/companion ghcr.io/bitfocus/companion/companion:latest\n",
+		"ConditionPathExists=" + cur + "/resources/main.js\n",
+		"DynamicUser=yes\n", "SupplementaryGroups=roomnode-surfaces\n", "ProtectSystem=strict\n", "NoNewPrivileges=yes\n",
+		"WorkingDirectory=" + cur + "/resources\n",
+		"ExecStart=" + cur + "/resources/node-runtimes/main/bin/node " + cur + "/resources/main.js --admin-port 8000 --admin-address 0.0.0.0 --config-dir %S/roomnode-companion\n",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %q:\n%s", want, unit)
 		}
 	}
+	for _, bad := range []string{"docker", "podman", "User=root"} {
+		if strings.Contains(unit, bad) {
+			t.Errorf("unit has %q", bad)
+		}
+	}
 	if want := []string{"daemon-reload", "start roomnode-companion.service"}; !slices.Equal(r.svc.Calls, want) {
 		t.Errorf("calls = %v", r.svc.Calls)
 	}
+	if !slices.Equal(r.inst.Calls, []string{"companion"}) {
+		t.Errorf("install calls = %v", r.inst.Calls)
+	}
+	st := a.Status().(Status)
+	if st.Download == nil || st.Download.State != InstallDone || st.Version != Releases["companion"].Version {
+		t.Errorf("status = %+v", st)
+	}
 	r.svc.Reset()
-	set(t, a, `{"runtime":"binary","admin_port":8888}`)
+	set(t, a, `{"admin_port":8888}`)
 	if want := []string{"daemon-reload", "restart roomnode-companion.service"}; !slices.Equal(r.svc.Calls, want) {
 		t.Errorf("calls = %v", r.svc.Calls)
 	}
 	if !strings.Contains(string(r.fs.Files["/run/systemd/system/roomnode-companion.service"]), "--admin-port 8888") {
-		t.Error("binary unit not rendered")
+		t.Error("port not rendered")
 	}
-	// Only the official image, by tag or digest.
-	for _, img := range []string{"evil.example/companion:latest", "ghcr.io/bitfocus/companion/companion:latest --privileged", "ghcr.io/bitfocus/companion/companion-evil", "ghcr.io/bitfocus/companion/companion:../x"} {
-		raw, _ := json.Marshal(map[string]any{"image": img})
-		if err := a.Set(raw); err == nil {
-			t.Errorf("image %q accepted", img)
-		}
+	// A download in progress shows in the status.
+	r.inst.States["companion"] = InstallStatus{State: InstallDownloading, Title: "Companion", Version: "5.1.4", Done: 50, Total: 200}
+	if d := a.Status().(Status).Download; d == nil || d.Summary() != "Downloading Companion 5.1.4: 25%" {
+		t.Errorf("download = %+v", d)
 	}
-	set(t, a, `{"image":"ghcr.io/bitfocus/companion/companion@sha256:`+strings.Repeat("ab", 32)+`"}`)
+	// A failing install fails the Set.
+	r.inst.Err = errors.New("no network")
+	if err := a.Set(json.RawMessage(`{"admin_port":8889}`)); err == nil || !strings.Contains(err.Error(), "no network") {
+		t.Errorf("err = %v", err)
+	}
+	r.inst.Err = nil
 	r.svc.Reset()
 	set(t, a, `{"enabled":false}`)
 	if want := []string{"stop roomnode-companion.service", "daemon-reload"}; !slices.Equal(r.svc.Calls, want) {
@@ -288,6 +330,9 @@ func TestCompanionGeneratedUnit(t *testing.T) {
 	}
 	if len(r.fs.Names()) != 0 {
 		t.Errorf("files left: %v", r.fs.Names())
+	}
+	if a.Status().(Status).Download != nil {
+		t.Error("download status shown while off")
 	}
 }
 
@@ -445,31 +490,6 @@ func TestBeszelManagedEnvFileAndRevert(t *testing.T) {
 	}
 	if want := []string{"daemon-reload", "restart beszel-agent.service"}; !slices.Equal(r.svc.Calls, want) {
 		t.Errorf("calls = %v, want %v", r.svc.Calls, want)
-	}
-}
-
-func TestSatelliteReadsInExistingSettings(t *testing.T) {
-	r := newRig()
-	r.svc.States[SatelliteUnit] = UnitState{LoadState: "loaded", ActiveState: "active", UnitFileState: "enabled"}
-	const cfgPath = "/home/satellite/satellite-config.json"
-	orig := `{"remoteIp":"127.0.0.1","remotePort":16622,"installationName":"Hall","restEnabled":true}`
-	r.fs.Files[cfgPath] = []byte(orig)
-	a := NewSatellite(r.env)
-	a.Adopt(context.Background())
-	// Settings stored before they were read in (no host, not managed).
-	set(t, a, `{"enabled":true,"manage_config":false,"port":16622,"config_path":"`+cfgPath+`"}`)
-	got := a.Get().(SatelliteSettings)
-	if got.Host != "127.0.0.1" || got.DeviceName != "Hall" || got.ManageConfig {
-		t.Fatalf("after load: %+v", got)
-	}
-	if string(r.fs.Files[cfgPath]) != orig || hasCall(r.svc.Calls, "restart satellite.service") {
-		t.Fatalf("existing setup touched: %q %v", r.fs.Files[cfgPath], r.svc.Calls)
-	}
-	// Changing a setting from the dashboard (which keeps hidden keys) manages it.
-	set(t, a, `{"enabled":true,"manage_config":false,"host":"10.0.0.9","port":16622,"device_name":"Hall","config_path":"`+cfgPath+`"}`)
-	if !a.Get().(SatelliteSettings).ManageConfig || !strings.Contains(string(r.fs.Files[cfgPath]), `"remoteIp": "10.0.0.9"`) ||
-		!strings.Contains(string(r.fs.Files[cfgPath]), `"restEnabled": true`) {
-		t.Fatalf("change not applied: %q", r.fs.Files[cfgPath])
 	}
 }
 

@@ -13,9 +13,10 @@ package addons
 //   - commands only for the exact usbip/tailscale/version invocations the
 //     add-ons make, with each argument validated;
 //   - files only at the exact paths add-ons use under the helper's own add-on
-//     directory and the unit directory (plus the default Companion Satellite
-//     config), with the exact mode and group each uses, no symlinks on the
-//     way, and units and drop-ins whose content is what the add-on renders.
+//     directory and the unit directory, with the exact mode and group each
+//     uses, no symlinks on the way, and units, drop-ins and config files
+//     whose content is what the add-on renders;
+//   - downloads only of the releases pinned in Releases, by add-on name;
 //   - peers other than root and the configured uid are refused (SO_PEERCRED).
 
 import (
@@ -61,12 +62,13 @@ type helperRequest struct {
 }
 
 type helperResponse struct {
-	Out      []byte    `json:"out,omitempty"`
-	Err      string    `json:"err,omitempty"`
-	NotExist bool      `json:"not_exist,omitempty"`
-	State    UnitState `json:"state"`
-	BaseDir  string    `json:"base_dir,omitempty"`
-	UnitDir  string    `json:"unit_dir,omitempty"`
+	Out      []byte         `json:"out,omitempty"`
+	Err      string         `json:"err,omitempty"`
+	NotExist bool           `json:"not_exist,omitempty"`
+	State    UnitState      `json:"state"`
+	BaseDir  string         `json:"base_dir,omitempty"`
+	UnitDir  string         `json:"unit_dir,omitempty"`
+	Install  *InstallStatus `json:"install,omitempty"`
 }
 
 // managedUnits are the units the helper will run systemctl on.
@@ -76,7 +78,7 @@ var managedUnits = map[string]bool{
 }
 
 // generatedUnits are the unit files the helper will write into UnitDir.
-var generatedUnits = map[string]bool{CompanionUnit: true, USBIPUnit: true}
+var generatedUnits = map[string]bool{CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true}
 
 // fileRule is the mode and group an add-on file must be written with.
 type fileRule struct {
@@ -86,22 +88,20 @@ type fileRule struct {
 
 // baseFiles are the only files under BaseDir the helper reads or writes.
 var baseFiles = map[string]fileRule{
-	"nut/nut.conf":            {0o644, ""},
-	"nut/ups.conf":            {0o644, ""},
-	"nut/upsd.conf":           {0o640, "nut"},
-	"nut/upsd.users":          {0o640, "nut"},
-	"ser2net/ser2net.yaml":    {0o644, ""},
-	"tailscale/authkey":       {0o600, ""},
-	"beszel/beszel-agent.env": {0o600, ""},
+	"nut/nut.conf":                     {0o644, ""},
+	"nut/ups.conf":                     {0o644, ""},
+	"nut/upsd.conf":                    {0o640, "nut"},
+	"nut/upsd.users":                   {0o640, "nut"},
+	"ser2net/ser2net.yaml":             {0o644, ""},
+	"tailscale/authkey":                {0o600, ""},
+	"beszel/beszel-agent.env":          {0o600, ""},
+	"satellite/" + satelliteConfigFile: {0o644, ""},
 }
 
 // Helper serves add-on side effects as root over a unix socket.
 type Helper struct {
 	BaseDir string // add-on directory (root-owned)
 	UnitDir string // generated units and drop-ins
-	// ExtraFiles are absolute paths outside BaseDir that may be read and
-	// written with mode 0644 (the Companion Satellite config).
-	ExtraFiles []string
 	// AllowUID is the uid served besides root (the roomnode user).
 	AllowUID int
 
@@ -110,13 +110,13 @@ type Helper struct {
 	FS       FS
 	Log      *slog.Logger
 
+	// Installer downloads the pinned add-on releases. Default: a
+	// LocalInstaller on BaseDir.
+	Installer Installer
+
 	// PeerUID returns the uid of the process on the other end of conn.
 	// Defaults to SO_PEERCRED (Linux) or LOCAL_PEERCRED (macOS).
 	PeerUID func(net.Conn) (int, error)
-	// TrustedBinary vets the Companion "binary" runtime launcher, which
-	// systemd runs as root. Defaults to: owned by root and not group- or
-	// world-writable, nor any directory above it.
-	TrustedBinary func(string) error
 
 	resolved map[string]string // root dir -> symlink-resolved path
 }
@@ -137,23 +137,16 @@ func (h *Helper) prepare() error {
 	if h.PeerUID == nil {
 		h.PeerUID = peerUID
 	}
-	if h.TrustedBinary == nil {
-		h.TrustedBinary = rootOwnedPath
+	if h.Installer == nil {
+		h.Installer = &LocalInstaller{BaseDir: h.BaseDir, UnitDir: h.UnitDir, Services: h.Services, Log: h.Log}
 	}
 	h.resolved = map[string]string{}
-	roots := []string{h.BaseDir, h.UnitDir}
-	for _, f := range h.ExtraFiles {
-		roots = append(roots, filepath.Dir(f))
-	}
-	for _, r := range roots {
+	for _, r := range []string{h.BaseDir, h.UnitDir} {
 		if !filepath.IsAbs(r) || filepath.Clean(r) != r {
 			return fmt.Errorf("helper: %q must be a clean absolute path", r)
 		}
 		res, err := filepath.EvalSymlinks(r)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && r != h.BaseDir && r != h.UnitDir {
-				continue // e.g. no satellite user on this device
-			}
 			return fmt.Errorf("helper: %w", err)
 		}
 		h.resolved[r] = res
@@ -268,6 +261,16 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 			return errResp(err)
 		}
 		return errResp(h.FS.Remove(req.Path))
+	case "install":
+		// Only the pinned releases, by name: the client can't pick a URL.
+		return errResp(h.Installer.Install(ctx, req.Name))
+	case "install-status":
+		st, err := h.Installer.InstallStatus(ctx, req.Name)
+		r := errResp(err)
+		if err == nil {
+			r.Install = &st
+		}
+		return r
 	}
 	return errResp(fmt.Errorf("unknown op %q", req.Op))
 }
@@ -370,8 +373,8 @@ func cleanAbs(p string) error {
 	return nil
 }
 
-// pathRule classifies p. kind is "base", "unit", "dropin" or "extra"; key is
-// the base-relative path, unit name or extra path.
+// pathRule classifies p. kind is "base", "unit" or "dropin"; key is the
+// base-relative path or unit name.
 func (h *Helper) pathRule(p string) (kind, key, root string, err error) {
 	if err := cleanAbs(p); err != nil {
 		return "", "", "", err
@@ -387,11 +390,6 @@ func (h *Helper) pathRule(p string) (kind, key, root string, err error) {
 		}
 		if u, ok := strings.CutSuffix(rel, ".d/roomnode.conf"); ok && (managedUnits[u] || isNUTDropInUnit(u)) {
 			return "dropin", u, h.UnitDir, nil
-		}
-	}
-	for _, f := range h.ExtraFiles {
-		if p == f {
-			return "extra", f, filepath.Dir(f), nil
 		}
 	}
 	return "", "", "", fmt.Errorf("path %q is not an add-on file", p)
@@ -510,66 +508,30 @@ func (h *Helper) checkDropIn(unit, body string) error {
 	return nil
 }
 
-var (
-	companionContainerRe = regexp.MustCompile(`(?m)^ExecStart=/usr/bin/(docker|podman) run --rm --name roomnode-companion .* (\S+)$`)
-	companionBinaryRe    = regexp.MustCompile(`(?m)^ExecStart=(\S+) --admin-port ([0-9]+) --admin-address (\S+) --config-dir \S+$`)
-)
+var companionUnitRe = regexp.MustCompile(`(?m)^ExecStart=\S+ \S+ --admin-port ([0-9]+) --admin-address (\S+) --config-dir \S+$`)
 
-// checkUnitBody accepts only the unit bodies the add-ons render: USB/IP is
-// fixed; Companion is re-rendered from the settings in its ExecStart line.
+// checkUnitBody accepts only the unit bodies the add-ons render: USB/IP and
+// Satellite are fixed; Companion is re-rendered from the port and address
+// in its ExecStart line.
 func (h *Helper) checkUnitBody(unit, body string) error {
 	switch unit {
 	case USBIPUnit:
 		if body == usbipUnitBody {
 			return nil
 		}
-	case CompanionUnit:
-		data := path.Join(h.BaseDir, "companion", "data")
-		if m := companionContainerRe.FindStringSubmatch(body); m != nil {
-			s := CompanionSettings{Runtime: "container", Engine: m[1], Image: m[2]}
-			if imageRe.MatchString(s.Image) && companionUnit(s, data) == body {
-				return nil
-			}
+	case SatelliteUnit:
+		if body == satelliteUnit(path.Join(h.BaseDir, "satellite")) {
+			return nil
 		}
-		if m := companionBinaryRe.FindStringSubmatch(body); m != nil {
-			port, _ := strconv.Atoi(m[2])
-			s := CompanionSettings{Runtime: "binary", Binary: m[1], AdminPort: port, AdminAddress: m[3]}
-			if validAbsPath("binary", s.Binary) == nil && validPort("admin_port", port) == nil &&
-				validHost("admin_address", s.AdminAddress) == nil && companionUnit(s, data) == body {
-				// Never trust a launcher under the add-on dir: the Companion
-				// container writes there as root.
-				if rel, err := filepath.Rel(h.BaseDir, s.Binary); err == nil && !strings.HasPrefix(rel, "..") {
-					return fmt.Errorf("companion binary must not be under %s", h.BaseDir)
-				}
-				if err := h.TrustedBinary(s.Binary); err != nil {
-					return fmt.Errorf("companion binary: %w", err)
-				}
+	case CompanionUnit:
+		if m := companionUnitRe.FindStringSubmatch(body); m != nil {
+			port, _ := strconv.Atoi(m[1])
+			s := CompanionSettings{AdminPort: port, AdminAddress: m[2]}
+			if validPort("admin_port", port) == nil && validHost("admin_address", s.AdminAddress) == nil &&
+				companionUnit(s, path.Join(h.BaseDir, "companion", "current")) == body {
 				return nil
 			}
 		}
 	}
 	return fmt.Errorf("unit %s is not one roomnode generates", unit)
-}
-
-// rootOwnedPath requires p (after resolving symlinks) and every directory
-// above it to be owned by root and not writable by group or others, so the
-// roomnode user can't have put it there.
-func rootOwnedPath(p string) error {
-	res, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return err
-	}
-	for cur := res; ; cur = filepath.Dir(cur) {
-		fi, err := os.Stat(cur)
-		if err != nil {
-			return err
-		}
-		uid, ok := fileOwner(fi)
-		if !ok || uid != 0 || fi.Mode().Perm()&0o022 != 0 {
-			return fmt.Errorf("%s must be owned by root and not group/world-writable", cur)
-		}
-		if cur == filepath.Dir(cur) {
-			return nil
-		}
-	}
 }
