@@ -271,8 +271,14 @@ func TestSelectAirPlayWithoutPhoneShowsIdle(t *testing.T) {
 	if r.showing() != "Idle" {
 		t.Fatal(r.showing())
 	}
+	// The idle fallback is not a live signal for the AirPlay selection.
+	r.p[sources.KindIdle].setConnected(true)
+	if ls := r.m.currentLive(); ls.connected {
+		t.Fatalf("idle fallback reported as connected: %+v", ls)
+	}
 	r.p[sources.KindAirPlay].setConnected(true)
 	eventually(t, func() bool { return r.showing() == "AirPlay" })
+	eventually(t, func() bool { return r.m.currentLive().connected })
 }
 
 func TestNDILostFallsBackAfterGrace(t *testing.T) {

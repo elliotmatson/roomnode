@@ -524,6 +524,12 @@ func (m *Manager) currentLive() liveStatus {
 	if p == nil || !m.started {
 		return liveStatus{}
 	}
+	// Falling back to the idle screen because the selected source has no
+	// signal (e.g. AirPlay chosen but nothing mirroring) is "No Source" for
+	// the selection, not a live picture.
+	if m.shown.Kind == sources.KindIdle && m.selected.Kind != sources.KindIdle {
+		return liveStatus{}
+	}
 	st := p.Status()
 	ls := liveStatus{connected: st.Connected, res: st.Resolution, fps: st.FrameRate}
 	if ls.connected && ls.res == "" {
