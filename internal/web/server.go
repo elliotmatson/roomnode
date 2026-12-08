@@ -53,6 +53,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 	"github.com/elliotmatson/roomnode/internal/ui"
@@ -100,6 +101,10 @@ type Options struct {
 	RestartDisplay func() error
 	Reboot         func() error
 	RefreshSources func()
+	// AllowedHosts are extra host names the dashboard answers to (besides
+	// IP addresses, local names and this device's hostname); other Host
+	// headers are refused, which stops DNS rebinding.
+	AllowedHosts []string
 	Log            *slog.Logger
 }
 
@@ -174,7 +179,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /api/identify", s.apiIdentify)
 	mux.Handle("/", s.o.Auth.Require(prot))
 
-	return securityHeaders(http.MaxBytesHandler(mux, maxBody))
+	return s.checkHost(securityHeaders(http.MaxBytesHandler(mux, maxBody)))
 }
 
 func securityHeaders(h http.Handler) http.Handler {
@@ -442,6 +447,18 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		p.Error = msg
 		s.render(w, http.StatusBadRequest, "setup", p)
 	}
+	// The code shown on the TV proves the person is in the room, so
+	// someone else on the network can't claim the device first.
+	if err := s.o.Auth.CheckSetupCode(r, r.PostFormValue("code")); err != nil {
+		p := s.newPage(r, "Set up")
+		p.Error = sentence(err.Error())
+		status := http.StatusForbidden
+		if errors.Is(err, auth.ErrRateLimited) {
+			status = http.StatusTooManyRequests
+		}
+		s.render(w, status, "setup", p)
+		return
+	}
 	if msg := checkNewPassword(pw, confirm); msg != "" {
 		fail(msg)
 		return
@@ -456,7 +473,7 @@ func (s *Server) setupSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/display/sources?msg=setup", http.StatusSeeOther)
 }
 
 func checkNewPassword(pw, confirm string) string {
@@ -513,10 +530,10 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "The device is restarting. This page will work again in about a minute."
 	case "refresh":
 		p.Notice = "Looking for NDI sources…"
+	case "setup":
+		p.Notice = "Password saved. Now choose what this screen shows."
 	}
-	if e := r.URL.Query().Get("error"); e != "" {
-		p.Error = e
-	}
+	p.Error = errorText(r.URL.Query().Get("error"))
 	s.render(w, http.StatusOK, "page", p)
 }
 
@@ -618,6 +635,11 @@ func (s *Server) specSubmit(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusBadRequest, "page", p)
 		return
 	}
+	if name == s.o.Auth.Name() {
+		// The password changes only on its own form, with the current one.
+		delete(next, "password")
+		delete(next, "password_hash")
+	}
 	raw, _ := json.Marshal(next)
 	if err := s.o.Store.Set(name, raw); err != nil {
 		p := s.buildPage(r, sp, &formState{name, group, next, nil, "Not saved: " + sentence(strings.TrimPrefix(err.Error(), name+": "))})
@@ -688,10 +710,29 @@ func (s *Server) restartSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Warn("restart requested on dashboard", "what", r.PostForm.Get("what"), "ip", auth.ClientIP(r))
 	if err := fn(); err != nil {
-		http.Redirect(w, r, "/system/restart?error="+url.QueryEscape("It didn't work: "+err.Error()), http.StatusSeeOther)
+		s.log.Warn("restart failed", "what", r.PostForm.Get("what"), "err", err)
+		http.Redirect(w, r, "/system/restart?error=restart", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/system/restart?msg="+msg, http.StatusSeeOther)
+}
+
+// errorText turns an ?error= code into its message. Only known codes are
+// shown, so a link can't put words of its own on the dashboard.
+func errorText(code string) string {
+	switch code {
+	case "":
+		return ""
+	case "switch":
+		return "Couldn't switch to that source. Check that it is set up, then try again."
+	case "identify":
+		return "Couldn't show the name on the screen. Check that a screen is connected."
+	case "identify-off":
+		return "Identify isn't available on this device."
+	case "restart":
+		return "That didn't work. Try again, or turn the device off and on."
+	}
+	return "Something went wrong. Please try again."
 }
 
 // sentence capitalizes an error message and ends it with a full stop.
@@ -732,7 +773,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	case "identify":
 		p.Notice = "Look at the screen: it is showing this device's name."
 	}
-	p.Error = r.URL.Query().Get("error")
+	p.Error = errorText(r.URL.Query().Get("error"))
 	for name, e := range s.o.Store.LoadErrors() {
 		p.LoadErrors = append(p.LoadErrors, InfoRow{name, sentence(e.Error())})
 	}
@@ -858,6 +899,13 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	b, err := s.o.Screen(ctx)
+	if errors.Is(err, screen.ErrNoScreen) {
+		// A picture that says so, so the preview needs no script to explain.
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, noScreenSVG)
+		return
+	}
 	if err != nil {
 		s.log.Debug("screen capture failed", "err", err)
 		http.Error(w, "screen preview unavailable", http.StatusServiceUnavailable)
@@ -867,13 +915,19 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+const noScreenSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
+	`<rect width="960" height="540" fill="#111827"/>` +
+	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
+	`</svg>`
+
 func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 	back := "/"
 	if r.PostFormValue("back") == "sources" {
 		back = "/display/sources"
 	}
 	if err := s.o.Sources.Select(r.PostFormValue("name")); err != nil {
-		http.Redirect(w, r, back+"?error="+url.QueryEscape("Could not switch: "+err.Error()), http.StatusSeeOther)
+		s.log.Warn("switching source failed", "source", r.PostFormValue("name"), "err", err)
+		http.Redirect(w, r, back+"?error=switch", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
@@ -881,11 +935,12 @@ func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {
 	if s.o.Identify == nil {
-		http.Redirect(w, r, "/?error="+url.QueryEscape("Identify is not available on this device"), http.StatusSeeOther)
+		http.Redirect(w, r, "/?error=identify-off", http.StatusSeeOther)
 		return
 	}
 	if err := s.o.Identify(); err != nil {
-		http.Redirect(w, r, "/?error="+url.QueryEscape("Identify failed: "+err.Error()), http.StatusSeeOther)
+		s.log.Warn("identify failed", "err", err)
+		http.Redirect(w, r, "/?error=identify", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/?msg=identify", http.StatusSeeOther)
@@ -975,11 +1030,60 @@ func (s *Server) apiSetSection(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("body is not valid JSON"))
 		return
 	}
+	body, status, err := s.passwordGuard(r, name, body)
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
 	if err := s.o.Store.Set(name, body); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.describe(sec, nil))
+}
+
+// ErrNeedCurrent is returned when a request changes the password without
+// the current one.
+var ErrNeedCurrent = errors.New(`changing the password needs the current password in "current_password"`)
+
+// passwordGuard lets a change to the auth section set a new password (or
+// hash) only with the right "current_password", which is then removed.
+// Other auth settings pass through.
+func (s *Server) passwordGuard(r *http.Request, name string, raw json.RawMessage) (json.RawMessage, int, error) {
+	if name != s.o.Auth.Name() {
+		return raw, 0, nil
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, http.StatusBadRequest, fmt.Errorf("auth settings must be a JSON object: %w", err)
+	}
+	var cur string
+	if c, ok := m["current_password"]; ok {
+		if err := json.Unmarshal(c, &cur); err != nil {
+			return nil, http.StatusBadRequest, errors.New("current_password must be a string")
+		}
+		delete(m, "current_password")
+	}
+	changes := false
+	for _, k := range []string{"password", "password_hash"} {
+		var v string
+		if b, ok := m[k]; ok && json.Unmarshal(b, &v) == nil && v != "" {
+			changes = true
+		}
+	}
+	if changes && !s.o.Auth.NeedsSetup() {
+		if cur == "" {
+			return nil, http.StatusForbidden, ErrNeedCurrent
+		}
+		if err := s.o.Auth.CheckCurrent(r, cur); err != nil {
+			if errors.Is(err, auth.ErrRateLimited) {
+				return nil, http.StatusTooManyRequests, err
+			}
+			return nil, http.StatusForbidden, err
+		}
+	}
+	out, _ := json.Marshal(m)
+	return out, 0, nil
 }
 
 func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request) {
@@ -991,6 +1095,14 @@ func (s *Server) apiImport(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&doc); err != nil {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("body must be a JSON object: %w", err))
 		return
+	}
+	if raw, ok := doc[s.o.Auth.Name()]; ok {
+		raw, status, err := s.passwordGuard(r, s.o.Auth.Name(), raw)
+		if err != nil {
+			writeErr(w, status, err)
+			return
+		}
+		doc[s.o.Auth.Name()] = raw
 	}
 	if err := s.o.Store.Import(doc); err != nil {
 		writeErr(w, http.StatusBadRequest, err)

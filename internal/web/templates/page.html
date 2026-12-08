@@ -109,7 +109,7 @@
   {{if .CanRestart}}
   <form method="post" action="/system/restart">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" name="what" value="display" class="secondary">Restart the screen</button>
+    <button type="submit" name="what" value="display" class="secondary" data-confirm="Restart the screen now? It goes blank for a few seconds.">Restart the screen</button>
   </form>
   {{else}}<p class="rn-muted">Not available on this device.</p>{{end}}
 </section>
@@ -133,12 +133,12 @@
   {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
   {{template "status" .Status}}
   {{if .NoForm}}<p class="rn-muted">There is nothing to set here.</p>{{else}}
-  <form method="post" action="{{$.Path}}" class="rn-form">
+  <form method="post" action="{{$.Path}}" class="rn-form"{{if eq .Section "tailscale"}} data-confirm-off="Turn off Tailscale? If you are connected through Tailscale you will lose access to this device."{{end}}>
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <input type="hidden" name="section" value="{{.Section}}">
     <input type="hidden" name="group" value="{{.Group}}">
     {{template "rn-fields" .Fields}}
-    <button type="submit">Save</button>
+    <p class="rn-row"><button type="submit">Save</button>{{if .Saved}} <span class="rn-pill ok" role="status"><span class="rn-dot ok"></span>Saved</span>{{end}}</p>
   </form>
   {{end}}
 </section>

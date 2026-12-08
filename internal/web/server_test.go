@@ -18,6 +18,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
+	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 )
@@ -100,6 +101,7 @@ type env struct {
 	reboots  int
 	restarts int
 	shots    int
+	noScreen bool
 }
 
 func newEnv(t *testing.T) *env {
@@ -118,6 +120,9 @@ func newEnv(t *testing.T) *env {
 		Identify: func() error { e.identify++; return nil },
 		Screen: func(context.Context) ([]byte, error) {
 			e.shots++
+			if e.noScreen {
+				return nil, screen.ErrNoScreen
+			}
 			return []byte("\xff\xd8fake-jpeg"), nil
 		},
 		RestartDisplay: func() error { e.restarts++; return nil },
@@ -154,8 +159,8 @@ func (e *env) postForm(path string, v url.Values) (*http.Response, string) {
 
 func (e *env) setupAndLogin() string {
 	e.t.Helper()
-	resp, _ := e.postForm("/setup", url.Values{"password": {"supersecret"}, "confirm": {"supersecret"}})
-	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+	resp, _ := e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"supersecret"}, "confirm": {"supersecret"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/display/sources?msg=setup" {
 		e.t.Fatalf("setup: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	_, body := e.do("GET", "/api/session", nil, nil)
@@ -187,11 +192,11 @@ func TestFirstRunSetupFlow(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "Choose an admin password") {
 		t.Fatalf("setup page: %d", resp.StatusCode)
 	}
-	resp, body = e.postForm("/setup", url.Values{"password": {"supersecret"}, "confirm": {"different1"}})
+	resp, body = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"supersecret"}, "confirm": {"different1"}})
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "do not match") {
 		t.Fatalf("mismatch: %d", resp.StatusCode)
 	}
-	resp, _ = e.postForm("/setup", url.Values{"password": {"short"}, "confirm": {"short"}})
+	resp, _ = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"short"}, "confirm": {"short"}})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("short password: %d", resp.StatusCode)
 	}
@@ -210,7 +215,7 @@ func TestFirstRunSetupFlow(t *testing.T) {
 		t.Fatal("hash leaked")
 	}
 	// Setup can't be repeated.
-	resp, _ = e.postForm("/setup", url.Values{"password": {"hijacked1"}, "confirm": {"hijacked1"}})
+	resp, _ = e.postForm("/setup", url.Values{"code": {e.auth.SetupCode()}, "password": {"hijacked1"}, "confirm": {"hijacked1"}})
 	if resp.Header.Get("Location") != "/login" || !e.auth.CheckPassword("supersecret") {
 		t.Fatal("setup ran twice")
 	}
@@ -504,6 +509,16 @@ func TestScreenshotNeedsLogin(t *testing.T) {
 	}
 }
 
+func TestScreenshotNoScreen(t *testing.T) {
+	e := newEnv(t)
+	e.setupAndLogin()
+	e.noScreen = true
+	resp, body := e.do("GET", "/api/screen.jpg", nil, nil)
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/svg+xml" || !strings.Contains(body, "No screen connected") {
+		t.Fatalf("no screen: %d %s %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+}
+
 func TestOverview(t *testing.T) {
 	e := newEnv(t)
 	csrf := e.setupAndLogin()
@@ -600,10 +615,13 @@ func TestDisplayGroupPages(t *testing.T) {
 	e.setupAndLogin()
 
 	_, body := e.do("GET", "/", nil, nil)
-	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/ndi", "/display/idle", "/display/output"} {
+	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/idle", "/display/output"} {
 		if !strings.Contains(body, `href="`+p+`"`) {
 			t.Errorf("nav lacks %s", p)
 		}
+	}
+	if strings.Contains(body, `href="/display/ndi"`) {
+		t.Error("no NDI page without NDI support")
 	}
 	if strings.Contains(body, `href="/settings/display"`) {
 		t.Error("display has no ungrouped fields; no catch-all page expected")

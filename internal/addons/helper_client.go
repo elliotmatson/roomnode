@@ -21,7 +21,7 @@ type HelperClient struct {
 func HelperEnv(ctx context.Context, socket string) (Env, error) {
 	c := HelperClient{Socket: socket}
 	env := DefaultEnv()
-	env.Services, env.Run, env.FS = c, c, c
+	env.Services, env.Run, env.FS, env.Installer = c, c, c, c
 	env.BaseDir = DefaultHelperBaseDir
 	base, unit, err := c.Info(ctx)
 	if err != nil {
@@ -147,6 +147,27 @@ func (c HelperClient) WriteFile(name string, data []byte, perm fs.FileMode, grou
 	ctx, cancel := fsCtx()
 	defer cancel()
 	return c.simple(ctx, helperRequest{Op: "write", Path: name, Data: data, Mode: uint32(perm), Group: group})
+}
+
+// Install implements Installer: the helper downloads the release pinned for
+// name, in the background.
+func (c HelperClient) Install(ctx context.Context, name string) error {
+	return c.simple(ctx, helperRequest{Op: "install", Name: name})
+}
+
+// InstallStatus implements Installer.
+func (c HelperClient) InstallStatus(ctx context.Context, name string) (InstallStatus, error) {
+	r, err := c.call(ctx, helperRequest{Op: "install-status", Name: name})
+	if err != nil {
+		return InstallStatus{}, err
+	}
+	if err := r.err("install-status", ""); err != nil {
+		return InstallStatus{}, err
+	}
+	if r.Install == nil {
+		return InstallStatus{}, errors.New("addon helper: no install status")
+	}
+	return *r.Install, nil
 }
 
 // Remove implements FS.

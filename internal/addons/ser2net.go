@@ -94,7 +94,7 @@ const Ser2netUnit = "ser2net.service"
 // NewSer2net returns the "ser2net" section.
 func NewSer2net(env Env) *Addon[Ser2netSettings] {
 	return New(Spec[Ser2netSettings]{
-		Name: "ser2net", Title: "Network serial (ser2net)", Unit: Ser2netUnit,
+		Name: "ser2net", Title: "Serial ports over the network", Unit: Ser2netUnit,
 		Defaults: Ser2netSettings{Ports: SerialPorts{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share serial ports on the network", Type: "bool", Help: "Control projectors and other RS-232 gear from the network (e.g. from Companion)."},
@@ -117,55 +117,7 @@ func NewSer2net(env Env) *Addon[Ser2netSettings] {
 			}
 			return map[string][]config.Option{"ports.device": serialChoices(saved)}
 		},
-		Validate: func(s *Ser2netSettings) error {
-			if s.ListenAddress != "" {
-				if err := validHost("listen_address", s.ListenAddress); err != nil {
-					return err
-				}
-			}
-			tcp, dev := map[int]bool{}, map[string]bool{}
-			for i := range s.Ports {
-				p := &s.Ports[i]
-				if p.Baud == 0 {
-					p.Baud = 9600
-				}
-				if p.DataBits == 0 {
-					p.DataBits = 8
-				}
-				if p.Parity == "" {
-					p.Parity = "none"
-				}
-				if p.StopBits == 0 {
-					p.StopBits = 1
-				}
-				if !devRe.MatchString(p.Device) || strings.Contains(p.Device, "..") {
-					return fmt.Errorf("port %d: device %q must be a /dev path", i+1, p.Device)
-				}
-				if err := validPort(fmt.Sprintf("port %d: tcp_port", i+1), p.TCPPort); err != nil {
-					return err
-				}
-				if !baudOK[p.Baud] {
-					return fmt.Errorf("port %d: unsupported baud %d", i+1, p.Baud)
-				}
-				if p.DataBits < 5 || p.DataBits > 8 {
-					return fmt.Errorf("port %d: data_bits must be 5-8", i+1)
-				}
-				if _, ok := parityCh[p.Parity]; !ok {
-					return fmt.Errorf("port %d: parity must be none, even or odd", i+1)
-				}
-				if p.StopBits != 1 && p.StopBits != 2 {
-					return fmt.Errorf("port %d: stop_bits must be 1 or 2", i+1)
-				}
-				if tcp[p.TCPPort] {
-					return fmt.Errorf("tcp port %d used twice", p.TCPPort)
-				}
-				if dev[p.Device] {
-					return fmt.Errorf("device %s used twice", p.Device)
-				}
-				tcp[p.TCPPort], dev[p.Device] = true, true
-			}
-			return nil
-		},
+		Validate: validateSer2net,
 		Plan: func(s Ser2netSettings, p Paths, _ FS) (Plan, error) {
 			cfg := path.Join(p.Dir, "ser2net.yaml")
 			return Plan{
@@ -175,6 +127,58 @@ func NewSer2net(env Env) *Addon[Ser2netSettings] {
 		},
 		Version: []string{"ser2net", "-v"},
 	}, env)
+}
+
+// validateSer2net checks ser2net settings; the helper reuses it on files
+// it is asked to write.
+func validateSer2net(s *Ser2netSettings) error {
+	if s.ListenAddress != "" {
+		if err := validHost("listen_address", s.ListenAddress); err != nil {
+			return err
+		}
+	}
+	tcp, dev := map[int]bool{}, map[string]bool{}
+	for i := range s.Ports {
+		p := &s.Ports[i]
+		if p.Baud == 0 {
+			p.Baud = 9600
+		}
+		if p.DataBits == 0 {
+			p.DataBits = 8
+		}
+		if p.Parity == "" {
+			p.Parity = "none"
+		}
+		if p.StopBits == 0 {
+			p.StopBits = 1
+		}
+		if !devRe.MatchString(p.Device) || strings.Contains(p.Device, "..") {
+			return fmt.Errorf("port %d: device %q must be a /dev path", i+1, p.Device)
+		}
+		if err := validPort(fmt.Sprintf("port %d: tcp_port", i+1), p.TCPPort); err != nil {
+			return err
+		}
+		if !baudOK[p.Baud] {
+			return fmt.Errorf("port %d: unsupported baud %d", i+1, p.Baud)
+		}
+		if p.DataBits < 5 || p.DataBits > 8 {
+			return fmt.Errorf("port %d: data_bits must be 5-8", i+1)
+		}
+		if _, ok := parityCh[p.Parity]; !ok {
+			return fmt.Errorf("port %d: parity must be none, even or odd", i+1)
+		}
+		if p.StopBits != 1 && p.StopBits != 2 {
+			return fmt.Errorf("port %d: stop_bits must be 1 or 2", i+1)
+		}
+		if tcp[p.TCPPort] {
+			return fmt.Errorf("tcp port %d used twice", p.TCPPort)
+		}
+		if dev[p.Device] {
+			return fmt.Errorf("device %s used twice", p.Device)
+		}
+		tcp[p.TCPPort], dev[p.Device] = true, true
+	}
+	return nil
 }
 
 // ser2netDropIn points ser2net.service at roomnode's YAML file.

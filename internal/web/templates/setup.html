@@ -3,8 +3,13 @@
 <p>Choose an admin password for this device's dashboard. You'll need it to change settings, so keep it somewhere safe.</p>
 <form method="post" action="/setup">
   <div class="rn-field">
+    <label for="code">Setup code</label>
+    <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus>
+    <small>The six-digit code on the screen this device is connected to.</small>
+  </div>
+  <div class="rn-field">
     <label for="pw">Admin password</label>
-    <span class="rn-reveal"><input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required autofocus></span>
+    <span class="rn-reveal"><input id="pw" type="password" name="password" autocomplete="new-password" minlength="{{.MinPassword}}" required></span>
     <small>At least {{.MinPassword}} characters.</small>
   </div>
   <div class="rn-field">

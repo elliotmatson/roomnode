@@ -145,6 +145,40 @@ func (m *MemFS) Remove(name string) error {
 	return nil
 }
 
+// FakeInstaller is an Installer for tests: it records Install calls and
+// reports States (default: installed at the pinned version).
+type FakeInstaller struct {
+	mu     sync.Mutex
+	Calls  []string
+	States map[string]InstallStatus
+	Err    error
+}
+
+// NewFakeInstaller returns an empty FakeInstaller.
+func NewFakeInstaller() *FakeInstaller { return &FakeInstaller{States: map[string]InstallStatus{}} }
+
+// Install implements Installer.
+func (f *FakeInstaller) Install(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Calls = append(f.Calls, name)
+	return f.Err
+}
+
+// InstallStatus implements Installer.
+func (f *FakeInstaller) InstallStatus(_ context.Context, name string) (InstallStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st, ok := f.States[name]; ok {
+		return st, nil
+	}
+	v := ""
+	if r := Releases[name]; r != nil {
+		v = r.Version
+	}
+	return InstallStatus{State: InstallDone, Version: v, Installed: v}, nil
+}
+
 // Names returns the stored paths, sorted.
 func (m *MemFS) Names() []string {
 	m.mu.Lock()

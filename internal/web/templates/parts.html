@@ -15,12 +15,12 @@
   <dt>Status</dt><dd data-k="airplay.state">{{template "airplay-state" .}}</dd>
   {{if .Enabled}}
   <dt>Name on phones</dt><dd>{{.Name}}</dd>
-  <dt>Takes over the screen</dt><dd>{{if .Override}}Yes{{else}}No, only when selected{{end}}</dd>
-  <dt>Code required</dt><dd>{{if .RequireCode}}Yes{{else}}No{{end}}</dd>
+  <dt>Interrupts what's on screen</dt><dd>{{if .Override}}Yes{{else}}No, only when selected{{end}}</dd>
+  <dt>Asks for a code</dt><dd>{{if .RequireCode}}Yes{{else}}No{{end}}</dd>
   {{end}}
 </dl>
 <div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>
-  <span class="rn-muted">Code to type on <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
+  <span class="rn-muted">AirPlay code for <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
   <span class="rn-big" data-k="airplay.code">{{.Code}}</span>
 </div>
 {{end}}

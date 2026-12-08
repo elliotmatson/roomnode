@@ -6,6 +6,7 @@ import (
 	"net"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -42,7 +43,7 @@ var (
 // dir via NUT_CONFPATH, set with drop-ins on the NUT units.
 func NewNUT(env Env) *Addon[NUTSettings] {
 	return New(Spec[NUTSettings]{
-		Name: "nut", Title: "UPS server (NUT)", Unit: NUTUnit,
+		Name: "nut", Title: "UPS (battery backup) sharing", Unit: NUTUnit,
 		Defaults: NUTSettings{UPSName: "ups", Driver: "usbhid-ups", Port: "auto", Listen: StringList{"0.0.0.0"}, Users: NUTUsers{}},
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Share the UPS on the network", Type: "bool", Help: "Other computers can watch this UPS and shut down safely when the power fails."},
@@ -60,60 +61,7 @@ func NewNUT(env Env) *Addon[NUTSettings] {
 					{Key: "role", Label: "Role", Type: "select", Choices: []config.Option{{Value: "secondary", Label: "Secondary"}, {Value: "primary", Label: "Primary"}}},
 				}},
 		},
-		Validate: func(s *NUTSettings) error {
-			if !nutNameRe.MatchString(s.UPSName) {
-				return fmt.Errorf("ups_name must be 1-32 letters, digits, _ or -")
-			}
-			if !nutDriverRe.MatchString(s.Driver) {
-				return fmt.Errorf("driver %q is not a valid NUT driver name", s.Driver)
-			}
-			if s.Port != "auto" && !devRe.MatchString(s.Port) {
-				return fmt.Errorf("port must be auto or a /dev path")
-			}
-			if err := safeText("description", s.Description, 128); err != nil {
-				return err
-			}
-			for _, l := range s.Listen {
-				host := l
-				if h, p, err := net.SplitHostPort(l); err == nil {
-					host = h
-					var n int
-					if _, err := fmt.Sscanf(p, "%d", &n); err != nil {
-						return fmt.Errorf("listen %q: bad port", l)
-					}
-					if err := validPort("listen port", n); err != nil {
-						return err
-					}
-				}
-				if net.ParseIP(host) == nil {
-					return fmt.Errorf("listen %q must be an IP address", l)
-				}
-			}
-			seen := map[string]bool{}
-			for i := range s.Users {
-				u := &s.Users[i]
-				if !nutNameRe.MatchString(u.Name) {
-					return fmt.Errorf("user %d: bad name %q", i+1, u.Name)
-				}
-				if seen[u.Name] {
-					return fmt.Errorf("user %q listed twice", u.Name)
-				}
-				seen[u.Name] = true
-				if u.Password == "" {
-					return fmt.Errorf("user %q needs a password", u.Name)
-				}
-				if err := safeText("password", u.Password, 64); err != nil {
-					return fmt.Errorf("user %q: %w", u.Name, err)
-				}
-				if u.Role == "" {
-					u.Role = "secondary"
-				}
-				if u.Role != "primary" && u.Role != "secondary" {
-					return fmt.Errorf("user %q: role must be primary or secondary", u.Name)
-				}
-			}
-			return nil
-		},
+		Validate: validateNUT,
 		Plan: func(s NUTSettings, p Paths, _ FS) (Plan, error) {
 			files := RenderNUT(s)
 			plan := Plan{DropIns: map[string]string{}}
@@ -161,6 +109,63 @@ func keepNUTSecrets(n *NUTSettings, prev NUTSettings) {
 		}
 		return pw
 	})
+}
+
+// validateNUT checks NUT settings; the helper reuses it on files it is
+// asked to write.
+func validateNUT(s *NUTSettings) error {
+	if !nutNameRe.MatchString(s.UPSName) {
+		return fmt.Errorf("ups_name must be 1-32 letters, digits, _ or -")
+	}
+	if !nutDriverRe.MatchString(s.Driver) {
+		return fmt.Errorf("driver %q is not a valid NUT driver name", s.Driver)
+	}
+	if s.Port != "auto" && !devRe.MatchString(s.Port) {
+		return fmt.Errorf("port must be auto or a /dev path")
+	}
+	if err := safeText("description", s.Description, 128); err != nil {
+		return err
+	}
+	for _, l := range s.Listen {
+		host := l
+		if h, p, err := net.SplitHostPort(l); err == nil {
+			host = h
+			n, err := strconv.Atoi(p)
+			if err != nil || strconv.Itoa(n) != p {
+				return fmt.Errorf("listen %q: bad port", l)
+			}
+			if err := validPort("listen port", n); err != nil {
+				return err
+			}
+		}
+		if net.ParseIP(host) == nil {
+			return fmt.Errorf("listen %q must be an IP address", l)
+		}
+	}
+	seen := map[string]bool{}
+	for i := range s.Users {
+		u := &s.Users[i]
+		if !nutNameRe.MatchString(u.Name) {
+			return fmt.Errorf("user %d: bad name %q", i+1, u.Name)
+		}
+		if seen[u.Name] {
+			return fmt.Errorf("user %q listed twice", u.Name)
+		}
+		seen[u.Name] = true
+		if u.Password == "" {
+			return fmt.Errorf("user %q needs a password", u.Name)
+		}
+		if err := safeText("password", u.Password, 64); err != nil {
+			return fmt.Errorf("user %q: %w", u.Name, err)
+		}
+		if u.Role == "" {
+			u.Role = "secondary"
+		}
+		if u.Role != "primary" && u.Role != "secondary" {
+			return fmt.Errorf("user %q: role must be primary or secondary", u.Name)
+		}
+	}
+	return nil
 }
 
 // RenderNUT renders nut.conf, ups.conf, upsd.conf and upsd.users.

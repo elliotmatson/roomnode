@@ -34,14 +34,25 @@ type Sink interface {
 type PlayerFactory func(kind sources.Kind, s Settings) players.Player
 
 // Options configure a Manager. Zero values are filled with defaults.
+// NDIViewerFile holds the NDI viewer command line when Options doesn't. It
+// is in /etc (root-owned, from the image), not in network-settable config.
+const NDIViewerFile = "/etc/roomnode/ndi-viewer"
+
 type Options struct {
 	Compositor Compositor    // default: &Sway{RuntimeDir: RuntimeDir}
 	Players    PlayerFactory // default: m.DefaultPlayers
 	RuntimeDir string        // Wayland session dir, default $XDG_RUNTIME_DIR or /run/user/<uid>
 	StateDir   string        // browser profiles live here; default /var/lib/roomnode
 	PagesAddr  string        // local pages listener; default 127.0.0.1:6791
-	Log        *slog.Logger
-	Now        func() time.Time
+	// Programs run for the players. They are options, not settings, so the
+	// network-reachable dashboard can't choose what runs.
+	ChromiumPath string // default "chromium"
+	UxPlayPath   string // default "uxplay"
+	// NDIViewerCmd is the NDI viewer command line ({source} is replaced);
+	// default: the first line of /etc/roomnode/ndi-viewer, if it exists.
+	NDIViewerCmd string
+	Log          *slog.Logger
+	Now          func() time.Time
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -83,7 +94,14 @@ type Manager struct {
 
 	setupMu    sync.Mutex
 	setupCheck func() bool
+	setupCode  func() string
 	setupPort  int
+
+	// identifyUntil: the idle screen shows the device's name and address
+	// until then (Identify). identifySeen is closed when the idle page
+	// first fetches its info with identify on.
+	identifyUntil time.Time
+	identifySeen  chan struct{}
 
 	kick       chan struct{}
 	statusKick chan struct{}
@@ -108,6 +126,17 @@ func New(opt Options) *Manager {
 	}
 	if opt.Compositor == nil {
 		opt.Compositor = &Sway{RuntimeDir: opt.RuntimeDir, Log: opt.Log}
+	}
+	if opt.ChromiumPath == "" {
+		opt.ChromiumPath = "chromium"
+	}
+	if opt.UxPlayPath == "" {
+		opt.UxPlayPath = "uxplay"
+	}
+	if opt.NDIViewerCmd == "" {
+		if b, err := os.ReadFile(NDIViewerFile); err == nil {
+			opt.NDIViewerCmd = strings.TrimSpace(strings.SplitN(string(b), "\n", 2)[0])
+		}
 	}
 	m := &Manager{
 		opt:        opt,
@@ -404,6 +433,15 @@ func (m *Manager) reconcile() error {
 	m.updateSignals(now)
 
 	d := Decide(Input{Mode: ModeAuto, Selected: m.selected, SelectedAt: m.selectedAt, Now: now, Live: m.signals, Rules: m.rules})
+	// Identify: show the idle screen, which shows the name and address
+	// large, until the time is up.
+	if until := m.identifyUntil; now.Before(until) {
+		left := until.Sub(now)
+		if d.Recheck > 0 && d.Recheck < left {
+			left = d.Recheck
+		}
+		d = Decision{Show: "Idle", Rule: -1, Reason: "showing this device's name (Identify)", Recheck: left}
+	}
 	// A phone asking for the AirPlay code: show it on the idle screen
 	// (which displays it large) until the phone connects or gives up.
 	if ap := m.players[sources.KindAirPlay]; ap != nil {
@@ -687,6 +725,70 @@ func (m *Manager) AirPlay() AirPlayInfo {
 	return in
 }
 
+// Identify shows the device's name and network address full screen for
+// d (15 s if d <= 0), then whatever was showing before. It does not block
+// for d: it returns once the name is on screen (the idle page has picked
+// it up, or after about 2 s), or when ctx is done. Calling it again
+// restarts the time.
+func (m *Manager) Identify(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		d = 15 * time.Second
+	}
+	m.mu.Lock()
+	if !m.started {
+		m.mu.Unlock()
+		return errors.New("display: not started")
+	}
+	m.identifyUntil = m.opt.Now().Add(d)
+	seen := make(chan struct{})
+	m.identifySeen = seen
+	err := m.reconcile()
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	t := time.NewTimer(2 * time.Second)
+	defer t.Stop()
+	select {
+	case <-seen:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+// identifying reports whether Identify is on; the idle page calling it
+// marks the name as shown.
+func (m *Manager) identifying(fromPage bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	on := m.opt.Now().Before(m.identifyUntil)
+	if on && fromPage && m.identifySeen != nil {
+		close(m.identifySeen)
+		m.identifySeen = nil
+	}
+	return on
+}
+
+// SetSetupCode gives the idle screen the one-time code that the
+// dashboard's first-run page asks for (auth.Auth.SetupCode). Without it
+// the setup screen shows no code.
+func (m *Manager) SetSetupCode(code func() string) {
+	m.setupMu.Lock()
+	m.setupCode = code
+	m.setupMu.Unlock()
+}
+
+func (m *Manager) currentSetupCode() string {
+	m.setupMu.Lock()
+	f := m.setupCode
+	m.setupMu.Unlock()
+	if f == nil {
+		return ""
+	}
+	return f()
+}
+
 // SetSetup lets the idle screen explain first-time setup: while needed
 // returns true it shows the device's addresses and the dashboard URL
 // (port is the dashboard's port; 80 is left out of the URL).
@@ -705,7 +807,26 @@ func (m *Manager) Setup() (bool, []string) {
 	if f == nil || !f() {
 		return false, nil
 	}
-	return true, DashboardURLs(localIPs(), port)
+	return true, DashboardURLs(setupIPs(localIPs()), port)
+}
+
+// cgnat is 100.64.0.0/10, the range Tailscale (and carrier NAT) uses:
+// those addresses don't work from the room's network, so the setup
+// screen leaves them out.
+var cgnat = net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+func setupIPs(ips []string) []string {
+	var out []string
+	for _, s := range ips {
+		if ip := net.ParseIP(s); ip != nil && cgnat.Contains(ip) {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(s), "fd7a:115c:a1e0:") { // Tailscale IPv6
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // DashboardURLs turns addresses into dashboard links, IPv4 first.
@@ -740,7 +861,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 	}
 	chromium := func(name string) players.ChromiumConfig {
 		return players.ChromiumConfig{
-			Binary:     s.ChromiumPath,
+			Binary:     m.opt.ChromiumPath,
 			ProfileDir: filepath.Join(m.opt.StateDir, "chromium-"+name),
 			AppID:      "roomnode-" + name,
 		}
@@ -755,11 +876,11 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		if i := strings.IndexByte(res, '@'); i > 0 {
 			res = res[:i]
 		}
-		return players.NewUxPlay(players.UxPlayConfig{Binary: s.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
+		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:
-		return players.NewNDI(players.NDIConfig{Command: s.NDIViewerCmd}, common)
+		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd}, common)
 	}
 	return nil
 }

@@ -19,10 +19,21 @@ import (
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// MaxStatusClients caps open status sockets; more are refused with 503.
+const MaxStatusClients = 32
+
 // Status returns the handler for port 6790. Each client gets the current
 // status on connect and every change after that.
 func (s *Server) Status() http.Handler {
+	slots := make(chan struct{}, MaxStatusClients)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			http.Error(w, "too many status clients", http.StatusServiceUnavailable)
+			return
+		}
 		conn, rw, err := upgrade(w, r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -111,6 +112,13 @@ type Auth struct {
 	oidc     oidcState
 
 	limiter *Limiter
+
+	// setupCode is the one-time code shown on the TV that first-run setup
+	// asks for, so someone else on the network can't claim the device
+	// first. setupLimiter counts wrong codes per client and in all.
+	setupCode    string
+	setupLimiter *Limiter
+	setupTotal   *Limiter
 }
 
 var _ config.Section = (*Auth)(nil)
@@ -128,6 +136,9 @@ func New(log *slog.Logger) *Auth {
 		set:        Settings{SessionHours: defaultSessionHours, OIDCGroupsClaim: "groups"},
 		sessions:   map[string]*Session{},
 		limiter:    NewLimiter(5, 15*time.Minute),
+
+		setupLimiter: NewLimiter(5, 15*time.Minute),
+		setupTotal:   NewLimiter(30, 15*time.Minute),
 	}
 }
 
@@ -338,27 +349,76 @@ func (a *Auth) OIDCEnabled() bool {
 var ErrWrongCurrent = errors.New("the current password is not right")
 
 // CheckCurrent verifies the current password before a change, with the
-// same rate limiting as logins (keyed by the client IP).
+// same rate limiting as logins (keyed by the client address).
 func (a *Auth) CheckCurrent(r *http.Request, pw string) error {
 	ip := ClientIP(r)
-	if !a.limiter.Allow(ip) {
+	key := LimitKey(ip)
+	if !a.limiter.Take(key) {
 		return ErrRateLimited
 	}
 	if !a.CheckPassword(pw) {
-		a.limiter.Fail(ip)
 		a.log.Warn("wrong current password on password change", "ip", ip)
 		return ErrWrongCurrent
 	}
-	a.limiter.Reset(ip)
+	a.limiter.Reset(key)
 	return nil
 }
+
+// verifySem bounds concurrent password hashing (PBKDF2 is deliberately
+// slow): a burst of logins from many addresses can't use every CPU.
+var verifySem = make(chan struct{}, 2)
 
 // CheckPassword verifies the admin password.
 func (a *Auth) CheckPassword(pw string) bool {
 	a.mu.Lock()
 	h := a.hash
 	a.mu.Unlock()
-	return h != "" && VerifyPassword(h, pw)
+	if h == "" {
+		return false
+	}
+	verifySem <- struct{}{}
+	defer func() { <-verifySem }()
+	return VerifyPassword(h, pw)
+}
+
+// ErrBadSetupCode is returned by CheckSetupCode for a wrong code.
+var ErrBadSetupCode = errors.New("that setup code is not right; check the code on the screen")
+
+// SetupCode returns the six-digit code the TV shows during first-run
+// setup, or "" once a password is set.
+func (a *Auth) SetupCode() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hash != "" {
+		a.setupCode = ""
+		return ""
+	}
+	if a.setupCode == "" {
+		n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+		if err != nil {
+			return ""
+		}
+		a.setupCode = fmt.Sprintf("%06d", n.Int64())
+	}
+	return a.setupCode
+}
+
+// CheckSetupCode verifies the setup code, rate limited per client and in
+// total (so a network full of guessers gets few tries).
+func (a *Auth) CheckSetupCode(r *http.Request, code string) error {
+	ip := ClientIP(r)
+	key := LimitKey(ip)
+	if !a.setupLimiter.Take(key) || !a.setupTotal.Take("all") {
+		return ErrRateLimited
+	}
+	want := a.SetupCode()
+	code = strings.TrimSpace(code)
+	if want == "" || subtle.ConstantTimeCompare([]byte(code), []byte(want)) != 1 {
+		a.log.Warn("wrong setup code", "ip", ip)
+		return ErrBadSetupCode
+	}
+	a.setupLimiter.Reset(key)
+	return nil
 }
 
 // Limiter returns the login rate limiter.
@@ -374,15 +434,15 @@ var ErrBadPassword = errors.New("incorrect password")
 // success, starts a session (setting the cookie on w).
 func (a *Auth) PasswordLogin(w http.ResponseWriter, r *http.Request, pw string) error {
 	ip := ClientIP(r)
-	if !a.limiter.Allow(ip) {
+	key := LimitKey(ip)
+	if !a.limiter.Take(key) {
 		return ErrRateLimited
 	}
 	if !a.CheckPassword(pw) {
-		a.limiter.Fail(ip)
 		a.log.Warn("failed dashboard login", "ip", ip)
 		return ErrBadPassword
 	}
-	a.limiter.Reset(ip)
+	a.limiter.Reset(key)
 	_, err := a.StartSession(w, r, AdminUser)
 	return err
 }

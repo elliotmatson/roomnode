@@ -34,6 +34,47 @@
     });
   });
 
+  // Forms that turn something off ask first (e.g. Tailscale).
+  document.querySelectorAll('form[data-confirm-off]').forEach(function (form) {
+    var box = form.querySelector('input[type=checkbox][name=enabled]');
+    if (!box) return;
+    var was = box.checked;
+    form.addEventListener('submit', function (e) {
+      if (was && !box.checked && !window.confirm(form.getAttribute('data-confirm-off'))) e.preventDefault();
+    });
+  });
+
+  // A banner while the device can't be reached.
+  var stale = null;
+  function setStale(on) {
+    if (on && !stale) {
+      stale = document.createElement('div');
+      stale.className = 'rn-msg warn';
+      stale.setAttribute('role', 'status');
+      stale.textContent = "Can't reach this device. Trying again…";
+      var main = document.querySelector('.rn-main') || document.body;
+      main.insertBefore(stale, main.firstChild);
+    } else if (!on && stale) {
+      stale.remove();
+      stale = null;
+    }
+  }
+
+  // After "Restart the device": wait for it to go away and come back,
+  // then open the overview.
+  if (/[?&]msg=reboot\b/.test(location.search)) {
+    var wentAway = false;
+    setInterval(function () {
+      fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) {
+          if (!r.ok && r.status !== 401) throw new Error('down');
+          setStale(false);
+          if (wentAway) location.href = '/';
+        })
+        .catch(function () { wentAway = true; setStale(true); });
+    }, 3000);
+  }
+
   // Live preview: reload the screenshot every few seconds while visible.
   document.querySelectorAll('img[data-refresh]').forEach(function (img) {
     var every = parseInt(img.getAttribute('data-refresh'), 10) || 3000;
@@ -107,8 +148,8 @@
     var q = (n++ % 5 === 0) ? '' : '?services=0';
     fetch(url + q, { credentials: 'same-origin' })
       .then(function (r) { if (r.status === 401) location.reload(); return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) update(d); })
-      .catch(function () {});
+      .then(function (d) { setStale(!d); if (d) update(d); })
+      .catch(function () { setStale(true); });
   }
   setInterval(tick, 3000);
 })();

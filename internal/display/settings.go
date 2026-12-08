@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,15 +37,16 @@ type Settings struct {
 	AirPlayCode bool `json:"airplay_require_code"`
 	AirPlayFPS  int  `json:"airplay_fps"`
 
-	NDIViewerCmd string `json:"ndi_viewer_cmd"` // {source} is replaced; "" = NDI unavailable
-
-	IdleLogo     string `json:"idle_logo"` // path to an image file
+	IdleLogo     string `json:"idle_logo"` // path to an image file under MediaRoot
 	IdleMessage  string `json:"idle_message"`
 	IdleShowInfo bool   `json:"idle_show_info"` // device name and addresses at the bottom
-
-	ChromiumPath string `json:"chromium_path"`
-	UxPlayPath   string `json:"uxplay_path"`
 }
+
+// MediaRoot is the only directory the slides folder and the idle logo may
+// be in. The dashboard can be reached over the network, so it must not be
+// able to put arbitrary device files (the config, keys) on the screen,
+// where the screen preview would show them.
+var MediaRoot = "/var/lib/roomnode"
 
 // DefaultSettings returns the settings used before any config is stored.
 func DefaultSettings() Settings {
@@ -56,12 +58,23 @@ func DefaultSettings() Settings {
 		AirPlayOverride:  true,
 		AirPlayFPS:       30,
 		IdleShowInfo:     true,
-		ChromiumPath:     "chromium",
-		UxPlayPath:       "uxplay",
 	}
 }
 
-var resRE = regexp.MustCompile(`^\d{2,5}x\d{2,5}(@\d+(\.\d+)?)?$`)
+var (
+	resRE      = regexp.MustCompile(`^\d{2,5}x\d{2,5}(@\d+(\.\d+)?)?$`)
+	outputRE   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
+	imageExtRE = regexp.MustCompile(`(?i)\.(png|jpe?g|webp|gif|svg)$`)
+)
+
+// underMediaRoot reports whether p is a clean absolute path in MediaRoot.
+func underMediaRoot(p string) bool {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return false
+	}
+	rel, err := filepath.Rel(MediaRoot, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
 
 // Validate checks settings. Messages are written for the dashboard.
 func (s Settings) Validate() error {
@@ -72,11 +85,20 @@ func (s Settings) Validate() error {
 	if !slices.Contains([]int{0, 90, 180, 270}, s.Rotation) {
 		errs = append(errs, errors.New("rotation must be 0, 90, 180 or 270 degrees"))
 	}
+	if s.Output != "" && !outputRE.MatchString(s.Output) {
+		errs = append(errs, fmt.Errorf("video output %q isn't valid: use an output name like HDMI-A-1", s.Output))
+	}
 	if s.WebURL != "" {
 		u, err := url.Parse(s.WebURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file") || (u.Host == "" && u.Scheme != "file") {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.ContainsAny(s.WebURL, " \n\r\t") {
 			errs = append(errs, fmt.Errorf("web page address %q isn't valid: it should start with https:// (or http://)", s.WebURL))
 		}
+	}
+	if s.SlidesDir != "" && !underMediaRoot(s.SlidesDir) {
+		errs = append(errs, fmt.Errorf("slides folder must be inside %s", MediaRoot))
+	}
+	if s.IdleLogo != "" && (!underMediaRoot(s.IdleLogo) || !imageExtRE.MatchString(s.IdleLogo)) {
+		errs = append(errs, fmt.Errorf("logo must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
 	}
 	if s.SlidesInterval < 1 || s.SlidesInterval > 86400 {
 		errs = append(errs, errors.New("seconds per slide must be between 1 and 86400"))
@@ -95,6 +117,11 @@ type legacy struct {
 	Mode       *string `json:"mode"`        // "auto" or "manual"
 	Rules      *string `json:"rules"`       // priority rules text
 	AirPlayPIN *string `json:"airplay_pin"` // fixed 4-digit PIN
+	// Program paths used to be settings; they are now Manager options
+	// (set on the command line), not settable over the network.
+	ChromiumPath *string `json:"chromium_path"`
+	UxPlayPath   *string `json:"uxplay_path"`
+	NDIViewerCmd *string `json:"ndi_viewer_cmd"`
 }
 
 // parseSettings decodes raw over the defaults and validates. Settings from
@@ -164,17 +191,14 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut (no transition)"}}},
 		{Group: GroupSlides, Key: "slides_dir", Label: "Slides folder", Type: "string", Advanced: true,
-			Help: "Pictures (JPG, PNG, WebP, GIF, SVG) in this folder on the device are shown in name order."},
-
-		{Group: GroupNDI, Key: "ndi_viewer_cmd", Label: "NDI viewer command", Type: "string", Advanced: true,
-			Help: "Filled in by the NDI runtime. {source} is replaced by the NDI source name."},
+			Help: "Pictures (JPG, PNG, WebP, GIF, SVG) in this folder on the device are shown in name order. Must be inside /var/lib/roomnode."},
 
 		{Group: GroupIdle, Key: "idle_message", Label: "Message", Type: "string", Placeholder: "Welcome!",
 			Help: "Shown under the clock when nothing else is on screen."},
 		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
 			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
 		{Group: GroupIdle, Key: "idle_logo", Label: "Logo file", Type: "string", Advanced: true,
-			Help: "Path to a picture on the device, shown above the clock."},
+			Help: "A picture inside /var/lib/roomnode on the device, shown above the clock."},
 
 		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
@@ -182,7 +206,5 @@ func (m *Manager) Fields() []config.Field {
 			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
 		{Group: GroupOutput, Key: "output", Label: "Video output", Type: "string", Placeholder: "All outputs", Advanced: true,
 			Help: "Only needed with more than one screen, e.g. HDMI-A-1."},
-		{Group: GroupOutput, Key: "chromium_path", Label: "Chromium program", Type: "string", Advanced: true},
-		{Group: GroupOutput, Key: "uxplay_path", Label: "UxPlay program", Type: "string", Advanced: true},
 	}
 }

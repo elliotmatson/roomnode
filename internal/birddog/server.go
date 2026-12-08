@@ -12,6 +12,12 @@
 //	GET  :8080/reboot     reboot device
 //	GET  :8080/restart    restart video
 //	ws://:6790/           pushes vid_str_name, src_stat, vid_res, vid_fr, vid_disp
+//
+// The module (Node's HTTP client) sends no Origin or Sec-Fetch-* headers,
+// so the actions stay GET for it. A web page could also make a visitor's
+// browser send those GETs (an <img> tag, say); browsers mark such requests
+// with Sec-Fetch-Site or Origin, and the actions refuse any request marked
+// as coming from another site. The actions also accept POST.
 package birddog
 
 import (
@@ -19,6 +25,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/sources"
 )
@@ -63,10 +71,15 @@ func (s *Server) API() http.Handler {
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("GET /List", s.list)
 	mux.HandleFunc("GET /connectTo", s.getConnectTo)
-	mux.HandleFunc("POST /connectTo", s.postConnectTo)
-	mux.HandleFunc("GET /refresh", s.action(func() error { s.run(s.hooks.Refresh); return nil }))
-	mux.HandleFunc("GET /reboot", s.action(func() error { s.run(s.hooks.Reboot); return nil }))
-	mux.HandleFunc("GET /restart", s.action(s.mgr.Restart))
+	mux.HandleFunc("POST /connectTo", notCrossSite(s.postConnectTo))
+	for path, f := range map[string]func() error{
+		"/refresh": func() error { s.run(s.hooks.Refresh); return nil },
+		"/reboot":  func() error { s.run(s.hooks.Reboot); return nil },
+		"/restart": s.mgr.Restart,
+	} {
+		mux.HandleFunc("GET "+path, notCrossSite(s.action(f)))
+		mux.HandleFunc("POST "+path, notCrossSite(s.action(f)))
+	}
 	return mux
 }
 
@@ -117,7 +130,7 @@ func (s *Server) postConnectTo(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SourceName string `json:"sourceName"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.SourceName == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil || body.SourceName == "" {
 		writeJSON(w, map[string]any{"success": false, "error": "sourceName required"})
 		return
 	}
@@ -145,6 +158,32 @@ func (s *Server) action(f func() error) http.HandlerFunc {
 		}
 		writeJSON(w, map[string]any{"success": true})
 	}
+}
+
+// notCrossSite refuses requests a browser marks as sent from another
+// site: Sec-Fetch-Site cross-site or same-site, or an Origin whose host
+// isn't this one. Clients that send neither (Companion) are let through.
+func notCrossSite(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if crossSite(r) {
+			http.Error(w, "cross-site request refused", http.StatusForbidden)
+			return
+		}
+		h(w, r)
+	}
+}
+
+func crossSite(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return true
+	}
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return false
+	}
+	u, err := url.Parse(o)
+	return err != nil || !strings.EqualFold(u.Host, r.Host)
 }
 
 // statusMessage is the WebSocket payload, using BirdDog's key names.

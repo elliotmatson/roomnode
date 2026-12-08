@@ -58,7 +58,7 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 	active := str(unit["active_state"])
 	switch {
 	case str(unit["load_state"]) == "not-found" && !enabled:
-		v.Text = "Off (not installed)"
+		v.Text = "Off"
 	case active == "active" || active == "reloading":
 		v.Dot, v.Text = "ok", "Running"
 	case active == "activating":
@@ -70,12 +70,21 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 	default:
 		v.Text = "Off"
 	}
+	if d, ok := m["download"].(map[string]any); ok {
+		downloadStatus(v, d)
+	}
+	if s := str(m["blocked"]); s != "" && !enabled {
+		v.Rows = append(v.Rows, InfoRow{"Can't turn on", s})
+	}
 	if s := str(m["version"]); s != "" {
 		v.Rows = append(v.Rows, InfoRow{"Version", s})
 	}
 	if x, ok := m["extra"].(map[string]any); ok {
 		if s := str(x["backend_state"]); s != "" { // Tailscale
 			v.Rows = append(v.Rows, InfoRow{"Tailscale", tailscaleState(s)})
+			if s == "NeedsLogin" && enabled {
+				v.Dot, v.Text = "warn", "Needs login"
+			}
 		}
 		if s := str(x["dns_name"]); s != "" {
 			v.Rows = append(v.Rows, InfoRow{"Name", strings.TrimSuffix(s, ".")})
@@ -88,9 +97,40 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 	if b, _ := m["adopted"].(bool); b {
 		v.Rows = append(v.Rows, InfoRow{"Note", "This service was already set up on the device; roomnode leaves it as it was until you save here."})
 	}
-	if s := str(m["unit"]); s != "" {
-		v.Rows = append(v.Rows, InfoRow{"Service", s})
+	// The systemd unit name is in Technical details (Raw).
+}
+
+// downloadStatus shows the install of a downloaded add-on (Companion,
+// Satellite): progress while it downloads, the error if it failed.
+func downloadStatus(v *statusView, d map[string]any) {
+	title, ver := str(d["title"]), str(d["version"])
+	name := strings.TrimSpace(title + " " + ver)
+	switch str(d["state"]) {
+	case "downloading":
+		text := "Downloading " + name
+		if done, total := num(d["done"]), num(d["total"]); total > 0 {
+			text += fmt.Sprintf(": %d%%", int(done*100/total))
+		}
+		v.Dot, v.Text = "warn", text+"…"
+	case "unpacking":
+		v.Dot, v.Text = "warn", "Installing "+name+"…"
+	case "error":
+		v.Dot, v.Text = "bad", "Couldn't download "+name
+		if e := str(d["error"]); e != "" && v.Error == "" {
+			v.Error = e
+		}
 	}
+}
+
+func num(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case json.Number:
+		f, _ := x.Float64()
+		return f
+	}
+	return 0
 }
 
 func tailscaleState(s string) string {

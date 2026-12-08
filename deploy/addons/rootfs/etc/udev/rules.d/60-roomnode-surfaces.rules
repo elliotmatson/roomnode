@@ -1,0 +1,15 @@
+# Control surfaces (Stream Deck and similar) for Bitfocus Companion and
+# Companion Satellite. roomnode runs them as dynamic users in the
+# roomnode-surfaces group (see internal/addons/companion.go), so that group
+# gets the surfaces' HID and USB device nodes. Vendors are those in Companion
+# Satellite's own 50-satellite.rules, without the general keyboard makers.
+#   0fd9 Elgato (Stream Deck)        05f3 P.I. Engineering (X-keys)
+#   0b33 Contour (ShuttlePRO)        1edb Blackmagic Design
+#   2ec2 Loupedeck                   28bd XenceLabs (Quick Keys)
+#   0300 iDisplay (Infinitton)       1500, 5548, 6602, 6603 Mirabox (Stream Dock)
+ACTION=="remove", GOTO="roomnode_surfaces_end"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0fd9|05f3|0b33|1edb|2ec2|28bd|0300|1500|5548|6602|6603", MODE="0660", GROUP="roomnode-surfaces"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0fd9|05f3|0b33|1edb|2ec2|28bd|0300|1500|5548|6602|6603", MODE="0660", GROUP="roomnode-surfaces"
+# Loupedeck Live and some others are USB serial devices.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2ec2", MODE="0660", GROUP="roomnode-surfaces"
+LABEL="roomnode_surfaces_end"

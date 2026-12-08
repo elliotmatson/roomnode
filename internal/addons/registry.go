@@ -10,12 +10,26 @@ import (
 type Adopter interface{ Adopt(ctx context.Context) }
 
 // All returns every add-on section, in dashboard order. Call AdoptAll before
-// loading stored settings so pre-existing units (satellite.service,
-// beszel-agent.service) are reported as enabled and left untouched.
+// loading stored settings so a pre-existing unit
+// (beszel-agent.service) is reported as enabled and left untouched.
 func All(env Env) []config.Section {
+	// One installer for every add-on, so a download in flight is shared.
+	env = env.withDefaults()
+	companion, satellite := NewCompanion(env), NewSatellite(env)
+	peer := func(name string) (string, bool) {
+		switch name {
+		case "companion":
+			return companion.EnabledIn(nil)
+		case "satellite":
+			return satellite.EnabledIn(nil)
+		}
+		return "", false
+	}
+	companion.SetPeers(peer)
+	satellite.SetPeers(peer)
 	return []config.Section{
-		NewCompanion(env),
-		NewSatellite(env),
+		companion,
+		satellite,
 		NewUSBIP(env),
 		NewSer2net(env),
 		NewNUT(env),

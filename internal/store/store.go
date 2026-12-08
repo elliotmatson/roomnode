@@ -35,6 +35,15 @@ type Persister interface {
 	Persist() any
 }
 
+// DocValidator is an optional interface for sections whose settings depend
+// on other sections' (e.g. Companion and Companion Satellite can't both be
+// on). Set and Import call ValidateDoc on every registered section that
+// implements it before applying anything: next returns a section's incoming
+// value (nil if it isn't changing) and section looks a section up.
+type DocValidator interface {
+	ValidateDoc(next func(name string) json.RawMessage, section func(name string) (config.Section, bool)) error
+}
+
 // ErrUnknownSection is returned for names that were never registered.
 var ErrUnknownSection = errors.New("unknown config section")
 
@@ -46,7 +55,11 @@ type Change struct {
 
 // Store holds the registered sections and the on-disk document.
 type Store struct {
-	mu       sync.Mutex // serialises Set/Import/save; guards fields below
+	// wmu serialises Set, Import and Load. It is held while sections apply
+	// their settings, which can take a while (add-ons run systemctl); mu is
+	// not, so Get, Sections and Export don't wait for an apply.
+	wmu      sync.Mutex
+	mu       sync.Mutex // guards the fields below
 	path     string
 	log      *slog.Logger
 	sections map[string]config.Section
@@ -105,6 +118,8 @@ func (s *Store) Register(secs ...config.Section) error {
 // the file untouched and the error is reported by LoadErrors and returned
 // (joined) so main can log it, but loading continues for other sections.
 func (s *Store) Load() error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, err := os.ReadFile(s.path)
@@ -183,31 +198,53 @@ func (s *Store) Get(name string) (any, error) {
 // changes. If the write fails the section is rolled back to its previous
 // value and the write error is returned.
 func (s *Store) Set(name string, raw json.RawMessage) error {
-	s.mu.Lock()
-	sec, ok := s.sections[name]
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	sec, ok := s.Section(name)
 	if !ok {
-		s.mu.Unlock()
 		return ErrUnknownSection
+	}
+	if err := s.validateDoc(map[string]json.RawMessage{name: raw}); err != nil {
+		return err
 	}
 	prev, perr := json.Marshal(stored(sec))
 	if err := sec.Set(raw); err != nil {
-		s.mu.Unlock()
 		return err
 	}
-	if err := s.saveLocked(); err != nil {
+	s.mu.Lock()
+	err := s.saveLocked()
+	if err == nil {
+		delete(s.extra, name)
+		delete(s.loadErrs, name)
+	}
+	s.mu.Unlock()
+	if err != nil {
 		if perr == nil {
 			if rerr := sec.Set(prev); rerr != nil {
 				s.log.Error("config rollback failed", "section", name, "err", rerr)
 			}
 		}
-		s.mu.Unlock()
 		return err
 	}
-	delete(s.extra, name)
-	delete(s.loadErrs, name)
-	val := sec.Get()
-	s.mu.Unlock()
-	s.notify(Change{Section: name, Value: val})
+	s.notify(Change{Section: name, Value: sec.Get()})
+	return nil
+}
+
+// validateDoc runs every DocValidator against an incoming change. It is
+// called with wmu held, so the sections' current values can't move.
+func (s *Store) validateDoc(doc map[string]json.RawMessage) error {
+	var vs []DocValidator
+	for _, sec := range s.Sections() {
+		if v, ok := sec.(DocValidator); ok {
+			vs = append(vs, v)
+		}
+	}
+	next := func(n string) json.RawMessage { return doc[n] }
+	for _, v := range vs {
+		if err := v.ValidateDoc(next, s.Section); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -236,7 +273,11 @@ func (s *Store) ExportPublic() map[string]json.RawMessage {
 // written. Unknown keys are kept and persisted. Sections absent from doc are
 // left as they are.
 func (s *Store) Import(doc map[string]json.RawMessage) error {
-	s.mu.Lock()
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	if err := s.validateDoc(doc); err != nil {
+		return err
+	}
 	names := make([]string, 0, len(doc))
 	for n := range doc {
 		names = append(names, n)
@@ -255,23 +296,22 @@ func (s *Store) Import(doc map[string]json.RawMessage) error {
 		}
 	}
 	for _, n := range names {
-		sec, ok := s.sections[n]
+		sec, ok := s.Section(n)
 		if !ok {
 			continue
 		}
 		prev, err := json.Marshal(stored(sec))
 		if err != nil {
 			rollback()
-			s.mu.Unlock()
 			return fmt.Errorf("section %q: snapshot: %w", n, err)
 		}
 		if err := sec.Set(doc[n]); err != nil {
 			rollback()
-			s.mu.Unlock()
 			return fmt.Errorf("section %q: %w", n, err)
 		}
 		applied = append(applied, undo{sec, prev})
 	}
+	s.mu.Lock()
 	oldExtra := s.extra
 	s.extra = map[string]json.RawMessage{}
 	for k, v := range oldExtra {
@@ -286,18 +326,14 @@ func (s *Store) Import(doc map[string]json.RawMessage) error {
 		}
 	}
 	if err := s.saveLocked(); err != nil {
-		rollback()
 		s.extra = oldExtra
 		s.mu.Unlock()
+		rollback()
 		return err
 	}
-	var changes []Change
-	for _, u := range applied {
-		changes = append(changes, Change{Section: u.sec.Name(), Value: u.sec.Get()})
-	}
 	s.mu.Unlock()
-	for _, c := range changes {
-		s.notify(c)
+	for _, u := range applied {
+		s.notify(Change{Section: u.sec.Name(), Value: u.sec.Get()})
 	}
 	return nil
 }

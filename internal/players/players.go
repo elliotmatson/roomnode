@@ -181,6 +181,7 @@ type UxPlay struct {
 	res     string
 	pin     string
 	pinGen  int
+	pinAt   []time.Time // recent PIN prompts shown (rate limit)
 	client  string
 }
 
@@ -231,9 +232,11 @@ var (
 	uxOpenConns = regexp.MustCompile(`(?i)open connections:\s*([1-9]\d*)`)
 	uxSize      = regexp.MustCompile(`width\s*=\s*(\d+)(?:\.\d+)?\s+height\s*=\s*(\d+)`)
 	// uxplay 1.71: *** CLIENT MUST NOW ENTER PIN = "1234" AS AIRPLAY PASSWORD
-	uxPIN = regexp.MustCompile(`(?i)enter pin\s*=\s*"?(\d{4})"?`)
+	// Anchored to the whole line: a phone's name appears in other lines
+	// and must not be able to fake a PIN prompt.
+	uxPIN = regexp.MustCompile(`(?i)^\s*\**\s*client must now enter pin\s*=\s*"?(\d{4})"?(?:\s+as airplay password)?\s*$`)
 	// uxplay 1.71: connection request from Anna's iPhone (iPhone15,2) with deviceID = ...
-	uxClient  = regexp.MustCompile(`(?i)connection request from (.+?) \(([^)]*)\) with deviceid`)
+	uxClient  = regexp.MustCompile(`(?i)^\s*connection request from (.+?) \(([^)]*)\) with deviceid`)
 	uxPINDone = []string{"pair-pin-setup success", "begin streaming to gstreamer video pipeline"}
 )
 
@@ -252,7 +255,22 @@ func (u *UxPlay) parseLine(line string) {
 	l := strings.ToLower(line)
 	changed := false
 	u.smu.Lock()
-	if pin := ParsePIN(line); pin != "" {
+	// A connection request line carries the phone's chosen name: take the
+	// name and the connect from it and match nothing else in it.
+	if m := uxClient.FindStringSubmatch(line); m != nil {
+		if m[1] != u.client {
+			u.client, changed = m[1], true
+		}
+		if !u.logConn {
+			u.logConn, changed = true, true
+		}
+		u.smu.Unlock()
+		if changed {
+			u.changed()
+		}
+		return
+	}
+	if pin := ParsePIN(line); pin != "" && u.allowPIN() {
 		u.pin, changed = pin, true
 		u.pinGen++
 		gen := u.pinGen
@@ -262,9 +280,6 @@ func (u *UxPlay) parseLine(line string) {
 		if strings.Contains(l, p) && u.pin != "" {
 			u.pin, changed = "", true
 		}
-	}
-	if m := uxClient.FindStringSubmatch(line); m != nil && m[1] != u.client {
-		u.client, changed = m[1], true
 	}
 	disc := false
 	for _, p := range uxDisconnect {
@@ -309,6 +324,31 @@ func (u *UxPlay) WindowChanged(present bool) {
 	if changed {
 		u.changed()
 	}
+}
+
+// PIN prompts take over the screen, so anyone on the network could keep
+// it on the code screen; at most maxPINs prompts per pinWindow are shown.
+const (
+	maxPINs   = 3
+	pinWindow = time.Minute
+)
+
+// allowPIN records a PIN prompt and reports whether to show it. Caller
+// holds smu.
+func (u *UxPlay) allowPIN() bool {
+	now := time.Now()
+	kept := u.pinAt[:0]
+	for _, t := range u.pinAt {
+		if now.Sub(t) < pinWindow {
+			kept = append(kept, t)
+		}
+	}
+	u.pinAt = kept
+	if len(kept) >= maxPINs {
+		return false
+	}
+	u.pinAt = append(u.pinAt, now)
+	return true
 }
 
 func (u *UxPlay) reset() {
@@ -428,6 +468,9 @@ func NewNDI(cfg NDIConfig, c Common) *NDI {
 	n.build = func(src string) (Cmd, error) {
 		if strings.TrimSpace(cfg.Command) == "" {
 			return Cmd{}, fmt.Errorf("NDI viewer command not set (display.ndi_viewer_cmd; install the NDI add-on): %w", ErrNotConfigured)
+		}
+		if !sources.ValidNDIName(src) {
+			return Cmd{}, fmt.Errorf("NDI source name %q can't be used", src)
 		}
 		f, err := SplitCommand(cfg.Command)
 		if err != nil {

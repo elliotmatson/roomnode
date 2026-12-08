@@ -53,15 +53,15 @@ func TestRenderForm(t *testing.T) {
 	html := buf.String()
 	for _, want := range []string{
 		`name="enabled" value="on" checked`,
-		`name="name" value="Hall"`,
-		`type="number" inputmode="numeric" name="port" value="80" min="1" max="65535"`,
+		`name="name" aria-label="Name" value="Hall"`,
+		`type="number" inputmode="numeric" name="port" aria-label="Port" value="80" min="1" max="65535"`,
 		`<option value="90" selected>Right</option>`,
 		`<option value="a" selected>a</option>`,
 		`type="password" name="secret"`,
 		`Saved. Leave blank to keep it`,
 		">x\ny</textarea>",
-		`name="users.0.name" value="mon"`,
-		`name="users.1.name" value=""`, // blank row
+		`name="users.0.name" aria-label="Name" value="mon"`,
+		`name="users.1.name" aria-label="Name" value=""`, // blank row
 		`<option value="primary" selected>primary</option>`,
 		`class="rn-error" role="alert">Port must be between 1 and 65535.`,
 		`<details class="rn-more">`,
