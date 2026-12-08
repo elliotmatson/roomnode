@@ -52,7 +52,7 @@ operating system starts.
 1. As the NUC restarts, press **F10** a few times. A boot menu appears.
 2. Pick the USB stick. It's often listed by its brand name, e.g.
    "UEFI: SanDisk". With Ventoy, pick the roomnode `.iso` from Ventoy's
-   menu next.
+   menu next, then **Boot in normal mode**.
 
 The installer loads into the NUC's memory first, which takes a minute or two
 from a USB stick.

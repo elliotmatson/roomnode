@@ -129,7 +129,9 @@ iso|ventoy)
     $sudo mount -t exfat "${loop}p1" "$work/ventoy"
     $sudo cp "$iso" "$work/ventoy/roomnode.iso"
     $sudo mkdir -p "$work/ventoy/ventoy"
-    printf '%s\n' '{"control":[{"VTOY_DEFAULT_IMAGE":"/roomnode.iso"},{"VTOY_MENU_TIMEOUT":"5"}]}' |
+    # Pick the ISO after 5 s and skip the second menu ("Boot in normal
+    # mode"), as a person would by pressing Enter twice.
+    printf '%s\n' '{"control":[{"VTOY_DEFAULT_IMAGE":"/roomnode.iso"},{"VTOY_MENU_TIMEOUT":"5"},{"VTOY_SECONDARY_BOOT_MENU":"0"}]}' |
       $sudo tee "$work/ventoy/ventoy/ventoy.json" >/dev/null
     $sudo umount "$work/ventoy"
     $sudo losetup -d "$loop"
@@ -197,6 +199,8 @@ shot() {
   local f
   f=$(printf '%s/%02d-%s.png' "$out" "$shot_n" "$1")
   monitor "screendump -f png $f" || true
+  # The monitor answers before the file is written.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$f" ] && break; sleep 0.5; done
   log "screenshot $f"
 }
 keys() {
