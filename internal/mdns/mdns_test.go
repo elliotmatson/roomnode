@@ -1,50 +1,95 @@
 package mdns
 
 import (
+	"encoding/binary"
 	"net"
 	"testing"
-	"time"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
-func TestReadAnswers(t *testing.T) {
-	q := dnsmessage.MustNewName("_ndi._tcp.local.")
-	inst := dnsmessage.MustNewName("STUDIO (Cam 1)._ndi._tcp.local.")
-	host := dnsmessage.MustNewName("studio.local.")
-	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{Response: true})
-	_ = b.StartAnswers()
-	_ = b.PTRResource(dnsmessage.ResourceHeader{Name: q, Class: dnsmessage.ClassINET}, dnsmessage.PTRResource{PTR: inst})
-	_ = b.SRVResource(dnsmessage.ResourceHeader{Name: inst, Class: dnsmessage.ClassINET}, dnsmessage.SRVResource{Target: host, Port: 5961})
-	_ = b.TXTResource(dnsmessage.ResourceHeader{Name: inst, Class: dnsmessage.ClassINET}, dnsmessage.TXTResource{TXT: []string{"a=1"}})
-	_ = b.StartAdditionals()
-	_ = b.AAAAResource(dnsmessage.ResourceHeader{Name: host, Class: dnsmessage.ClassINET}, dnsmessage.AAAAResource{})
-	_ = b.TXTResource(dnsmessage.ResourceHeader{Name: inst, Class: dnsmessage.ClassINET}, dnsmessage.TXTResource{TXT: []string{"b=2"}})
-	_ = b.AResource(dnsmessage.ResourceHeader{Name: host, Class: dnsmessage.ClassINET}, dnsmessage.AResource{A: [4]byte{10, 0, 0, 7}})
-	msg, err := b.Finish()
-	if err != nil {
-		t.Fatal(err)
+// reply builds an mDNS response by hand. Names are label lists; a name
+// whose first element is "@ptr" is compressed: a pointer to the offset
+// given by the second element (an int).
+type reply struct {
+	b     []byte
+	count int
+}
+
+func newReply() *reply { return &reply{b: make([]byte, 12)} }
+
+func (r *reply) name(labels []string) { r.b = appendName(r.b, labels) }
+
+func (r *reply) rr(name []string, typ uint16, rdata func()) {
+	r.name(name)
+	r.b = binary.BigEndian.AppendUint16(r.b, typ)
+	r.b = binary.BigEndian.AppendUint16(r.b, 1)
+	r.b = binary.BigEndian.AppendUint32(r.b, 120)
+	lenAt := len(r.b)
+	r.b = append(r.b, 0, 0)
+	start := len(r.b)
+	rdata()
+	binary.BigEndian.PutUint16(r.b[lenAt:], uint16(len(r.b)-start))
+	r.count++
+}
+
+func (r *reply) bytes() []byte {
+	r.b[2] = 0x84 // response, authoritative
+	binary.BigEndian.PutUint16(r.b[6:], uint16(r.count))
+	return r.b
+}
+
+func TestRecordsWithDotsInInstanceName(t *testing.T) {
+	svc := splitName("_ndi._tcp.local")
+	inst := append([]string{"EMSTUDIO.THEPROMISEDLAN.ONLINE (EM-STUDIO - NDI 1)"}, svc...)
+	host := []string{"EM-STUDIO", "local"}
+
+	r := newReply()
+	r.rr(svc, typePTR, func() { r.name(inst) })
+	r.rr(inst, 16, func() { r.b = append(r.b, 3, 'a', '=', '1') }) // TXT, skipped
+	r.rr(inst, typeSRV, func() {
+		r.b = append(r.b, 0, 0, 0, 0)
+		r.b = binary.BigEndian.AppendUint16(r.b, 5961)
+		// Compressed target: "EM-STUDIO" then a pointer to "local" in
+		// the PTR's owner name (offset 12 + len("_ndi")+1 + len("_tcp")+1).
+		r.b = append(r.b, 9)
+		r.b = append(r.b, "EM-STUDIO"...)
+		r.b = binary.BigEndian.AppendUint16(r.b, 0xC000|uint16(12+5+5))
+	})
+	r.rr(host, 28, func() { r.b = append(r.b, make([]byte, 16)...) }) // AAAA, skipped
+	r.rr(host, typeA, func() { r.b = append(r.b, 10, 0, 20, 108) })
+
+	rs := newRecords()
+	rs.add(r.bytes(), svc, net.IPv4(10, 0, 20, 1))
+	got := rs.instances(svc)
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
 	}
-	var p dnsmessage.Parser
-	if _, err := p.Start(msg); err != nil {
-		t.Fatal(err)
+	in := got[0]
+	if in.Name != "EMSTUDIO.THEPROMISEDLAN.ONLINE (EM-STUDIO - NDI 1)" || in.Port != 5961 ||
+		in.Host != "EM-STUDIO.local" || in.Addr != "10.0.20.108" {
+		t.Fatalf("got %+v", in)
 	}
-	_ = p.SkipAllQuestions()
-	ptr, srv, addr := map[string]bool{}, map[string]dnsmessage.SRVResource{}, map[string]string{}
-	done := make(chan struct{})
-	go func() {
-		readAll(&p, q, ptr, srv, addr, &net.UDPAddr{IP: net.IPv4(10, 0, 0, 7)})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("readAll never returned (unconsumed record)")
+}
+
+func TestRecordsCaseAndFallbackAddress(t *testing.T) {
+	svc := splitName("_companion-satellite._tcp.local")
+	inst := append([]string{"Companion"}, svc...)
+	r := newReply()
+	r.rr([]string{"_COMPANION-SATELLITE", "_TCP", "LOCAL"}, typePTR, func() { r.name(inst) })
+	rs := newRecords()
+	rs.add(r.bytes(), svc, net.IPv4(10, 0, 0, 5))
+	got := rs.instances(svc)
+	if len(got) != 1 || got[0].Addr != "10.0.0.5" || got[0].Port != 0 {
+		t.Fatalf("got %+v", got)
 	}
-	if !ptr[inst.String()] || srv[inst.String()].Port != 5961 || addr[host.String()] != "10.0.0.7" {
-		t.Fatalf("ptr=%v srv=%v addr=%v", ptr, srv, addr)
-	}
-	if got := instanceLabel(inst.String(), q.String()); got != "STUDIO (Cam 1)" {
-		t.Fatalf("label %q", got)
+}
+
+func TestRecordsTruncated(t *testing.T) {
+	svc := splitName("_ndi._tcp.local")
+	r := newReply()
+	r.rr(svc, typePTR, func() { r.name(append([]string{"Cam"}, svc...)) })
+	msg := r.bytes()
+	rs := newRecords()
+	for n := 0; n < len(msg); n++ {
+		rs.add(msg[:n], svc, nil) // must not panic
 	}
 }

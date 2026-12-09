@@ -5,13 +5,13 @@ package mdns
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"net"
 	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
 // Instance is one service found.
@@ -24,21 +24,21 @@ type Instance struct {
 
 var group = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 
+const (
+	typeA   = 1
+	typePTR = 12
+	typeSRV = 33
+)
+
 // Browse asks for service (e.g. "_companion-satellite._tcp") and collects
 // answers until wait has passed.
+//
+// Replies are read by hand, label by label: instance names may contain
+// dots ("HOST.EXAMPLE.COM (Cam 1)" is one label), which general DNS
+// libraries reject as invalid host names.
 func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance, error) {
-	qname, err := dnsmessage.NewName(strings.TrimSuffix(service, ".") + ".local.")
-	if err != nil {
-		return nil, err
-	}
-	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{})
-	b.EnableCompression()
-	_ = b.StartQuestions()
-	_ = b.Question(dnsmessage.Question{Name: qname, Type: dnsmessage.TypePTR, Class: dnsmessage.ClassINET})
-	q, err := b.Finish()
-	if err != nil {
-		return nil, err
-	}
+	svc := splitName(strings.TrimSuffix(service, ".") + ".local")
+	q := query(svc)
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
 		return nil, err
@@ -62,102 +62,169 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 		_, _ = conn.WriteToUDP(q, group)
 	}()
 
-	ptr := map[string]bool{}
-	srv := map[string]dnsmessage.SRVResource{}
-	addr := map[string]string{}
+	rs := newRecords()
 	buf := make([]byte, 9000)
 	for {
 		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			break
 		}
-		var p dnsmessage.Parser
-		if _, err := p.Start(buf[:n]); err != nil {
+		rs.add(buf[:n], svc, from.IP)
+	}
+	return rs.instances(svc), nil
+}
+
+// records is what the replies said, by lower-cased name key.
+type records struct {
+	ptr  map[string][]string // instance key -> instance labels
+	from map[string]string   // instance key -> address of the replier
+	srv  map[string]srvRec   // instance key -> target, port
+	addr map[string]string   // host key -> IPv4
+}
+
+type srvRec struct {
+	target []string
+	port   int
+}
+
+func newRecords() *records {
+	return &records{ptr: map[string][]string{}, from: map[string]string{}, srv: map[string]srvRec{}, addr: map[string]string{}}
+}
+
+func key(labels []string) string { return strings.ToLower(strings.Join(labels, "\x00")) }
+
+// add reads one reply. Malformed or truncated replies are dropped from
+// the first bad record on.
+func (rs *records) add(msg []byte, svc []string, from net.IP) {
+	if len(msg) < 12 {
+		return
+	}
+	qd := int(binary.BigEndian.Uint16(msg[4:]))
+	rr := int(binary.BigEndian.Uint16(msg[6:])) + int(binary.BigEndian.Uint16(msg[8:])) + int(binary.BigEndian.Uint16(msg[10:]))
+	off := 12
+	for i := 0; i < qd; i++ {
+		_, next, err := readName(msg, off)
+		if err != nil || next+4 > len(msg) {
+			return
+		}
+		off = next + 4
+	}
+	for i := 0; i < rr && i < 512; i++ {
+		name, next, err := readName(msg, off)
+		if err != nil || next+10 > len(msg) {
+			return
+		}
+		typ := binary.BigEndian.Uint16(msg[next:])
+		rdlen := int(binary.BigEndian.Uint16(msg[next+8:]))
+		rd := next + 10
+		if rd+rdlen > len(msg) {
+			return
+		}
+		switch typ {
+		case typePTR:
+			if key(name) == key(svc) {
+				if inst, _, err := readName(msg, rd); err == nil {
+					rs.ptr[key(inst)] = inst
+					if from != nil {
+						rs.from[key(inst)] = from.String()
+					}
+				}
+			}
+		case typeSRV:
+			if rdlen >= 7 {
+				if target, _, err := readName(msg, rd+6); err == nil {
+					rs.srv[key(name)] = srvRec{target: target, port: int(binary.BigEndian.Uint16(msg[rd+4:]))}
+				}
+			}
+		case typeA:
+			if rdlen == 4 {
+				rs.addr[key(name)] = net.IP(msg[rd : rd+4]).String()
+			}
+		}
+		off = rd + rdlen
+	}
+}
+
+// instances pairs each instance with its host, port and address.
+func (rs *records) instances(svc []string) []Instance {
+	var out []Instance
+	for k, labels := range rs.ptr {
+		if len(labels) != len(svc)+1 {
 			continue
 		}
-		_ = p.SkipAllQuestions()
-		readAll(&p, qname, ptr, srv, addr, from)
-	}
-	var out []Instance
-	for name := range ptr {
-		in := Instance{Name: instanceLabel(name, qname.String())}
-		if s, ok := srv[name]; ok {
-			in.Host = strings.TrimSuffix(s.Target.String(), ".")
-			in.Port = int(s.Port)
-			in.Addr = addr[s.Target.String()]
+		in := Instance{Name: labels[0]}
+		if s, ok := rs.srv[k]; ok {
+			in.Host = strings.Join(s.target, ".")
+			in.Port = s.port
+			in.Addr = rs.addr[key(s.target)]
 		}
 		if in.Addr == "" {
-			in.Addr = addr["from:"+name]
+			in.Addr = rs.from[k]
 		}
 		if in.Addr != "" {
 			out = append(out, in)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
+	return out
 }
 
-// readAll reads the answer and additional records of a reply. Every
-// record must be consumed (read or skipped in its own section): a record
-// left unread is returned again by the next header call, forever.
-func readAll(p *dnsmessage.Parser, q dnsmessage.Name, ptr map[string]bool,
-	srv map[string]dnsmessage.SRVResource, addr map[string]string, from *net.UDPAddr) {
-	for i := 0; i < 256; i++ {
-		h, err := p.AnswerHeader()
-		if err != nil {
-			break
-		}
-		if !read(p, h, q, ptr, srv, addr, from) && p.SkipAnswer() != nil {
-			return
-		}
-	}
-	if p.SkipAllAuthorities() != nil {
-		return
-	}
-	for i := 0; i < 256; i++ {
-		h, err := p.AdditionalHeader()
-		if err != nil {
-			break
-		}
-		if !read(p, h, q, ptr, srv, addr, nil) && p.SkipAdditional() != nil {
-			return
-		}
-	}
+func splitName(s string) []string { return strings.Split(strings.Trim(s, "."), ".") }
+
+// query is a PTR question for name, from an ephemeral port (legacy
+// unicast), so answers come straight back to us.
+func query(name []string) []byte {
+	b := []byte{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+	b = appendName(b, name)
+	return append(b, 0, typePTR, 0, 1)
 }
 
-// read consumes a PTR, SRV or A record and reports true; other types are
-// left for the caller to skip.
-func read(p *dnsmessage.Parser, h dnsmessage.ResourceHeader, q dnsmessage.Name, ptr map[string]bool,
-	srv map[string]dnsmessage.SRVResource, addr map[string]string, from *net.UDPAddr) bool {
-	switch h.Type {
-	case dnsmessage.TypePTR:
-		r, err := p.PTRResource()
-		if err == nil && strings.EqualFold(h.Name.String(), q.String()) {
-			ptr[r.PTR.String()] = true
-			if from != nil {
-				addr["from:"+r.PTR.String()] = from.IP.String()
+func appendName(b []byte, labels []string) []byte {
+	for _, l := range labels {
+		if len(l) > 63 {
+			l = l[:63]
+		}
+		b = append(b, byte(len(l)))
+		b = append(b, l...)
+	}
+	return append(b, 0)
+}
+
+// readName reads a (possibly compressed) name as raw labels and returns
+// the offset just past it.
+func readName(msg []byte, off int) ([]string, int, error) {
+	var labels []string
+	end, jumps := -1, 0
+	for {
+		if off >= len(msg) {
+			return nil, 0, errors.New("name overflow")
+		}
+		l := int(msg[off])
+		switch {
+		case l == 0:
+			if end < 0 {
+				end = off + 1
 			}
+			return labels, end, nil
+		case l&0xC0 == 0xC0:
+			if off+1 >= len(msg) || jumps > 16 {
+				return nil, 0, errors.New("bad pointer")
+			}
+			if end < 0 {
+				end = off + 2
+			}
+			off = int(binary.BigEndian.Uint16(msg[off:]) & 0x3FFF)
+			jumps++
+		case l&0xC0 != 0:
+			return nil, 0, errors.New("bad label")
+		default:
+			if off+1+l > len(msg) {
+				return nil, 0, errors.New("label overflow")
+			}
+			labels = append(labels, string(msg[off+1:off+1+l]))
+			off += 1 + l
 		}
-	case dnsmessage.TypeSRV:
-		if r, err := p.SRVResource(); err == nil {
-			srv[h.Name.String()] = r
-		}
-	case dnsmessage.TypeA:
-		if r, err := p.AResource(); err == nil {
-			addr[h.Name.String()] = net.IP(r.A[:]).String()
-		}
-	default:
-		return false
 	}
-	return true
-}
-
-// instanceLabel turns "Studio\032Mac._companion-satellite._tcp.local." into
-// "Studio Mac".
-func instanceLabel(name, service string) string {
-	s := strings.TrimSuffix(name, "."+service)
-	s = strings.TrimSuffix(s, service)
-	return strings.ReplaceAll(strings.ReplaceAll(s, `\032`, " "), `\`, "")
 }
 
 // Cache browses in the background and keeps the last answer.
