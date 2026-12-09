@@ -1,6 +1,9 @@
 [Unit]
 Description=Mark booted RAUC slot good once roomnode is healthy
-After=rauc.service roomnoded.service network.target
+# Not ordered after roomnoded.service: if a new image hangs before
+# roomnoded starts, this must still run, time out and roll back. It polls
+# roomnoded's health itself.
+After=rauc.service network.target
 Wants=rauc.service
 ConditionKernelCommandLine=rauc.slot
 
@@ -8,7 +11,7 @@ ConditionKernelCommandLine=rauc.slot
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/lib/roomnode/mark-good
-TimeoutStartSec=300
+TimeoutStartSec=420
 
 [Install]
 WantedBy=multi-user.target

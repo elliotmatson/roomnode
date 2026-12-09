@@ -11,7 +11,7 @@
 set -eu
 
 HEALTH_URL=${HEALTH_URL:-http://127.0.0.1:8080/about}
-HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180}
+HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-300}
 STATE=/var/lib/roomnode-os/update/confirmed
 
 slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)
