@@ -307,11 +307,17 @@ func (u *UxPlay) parseLine(line string) {
 		}
 		return
 	}
-	if pin := ParsePIN(line); pin != "" && u.allowPIN() {
-		u.pin, changed = pin, true
-		u.pinGen++
-		gen := u.pinGen
-		time.AfterFunc(PINTimeout, func() { u.clearPIN(gen) })
+	if pin := ParsePIN(line); pin != "" {
+		if u.allowPIN() {
+			u.pin, changed = pin, true
+			u.pinGen++
+			gen := u.pinGen
+			time.AfterFunc(PINTimeout, func() { u.clearPIN(gen) })
+		} else if u.pin != "" {
+			// uxplay has made a new code, and the old one no longer
+			// works: hide it rather than show a code that will fail.
+			u.pin, changed = "", true
+		}
 	}
 	for _, p := range uxPINDone {
 		if strings.Contains(l, p) && u.pin != "" {

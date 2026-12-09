@@ -576,9 +576,17 @@ func descends(parent func(int) int, pid, ancestor int) bool {
 
 // gstSink is the GStreamer element for the video_sink setting ("" leaves
 // the players' default, waylandsink).
-func gstSink(v string) string {
-	if v == "gl" {
+// gstSink is the GStreamer video sink for a player kind: v is the
+// "Video playback" setting. Automatic ("") uses glimagesink for AirPlay:
+// uxplay hands waylandsink decoded YUV frames as shared memory, which sway
+// refuses ("Invalid stride") and mirroring shows black. The NDI viewer
+// converts to RGB first, so waylandsink works there.
+func gstSink(v string, k sources.Kind) string {
+	switch {
+	case v == "gl", v == "" && k == sources.KindAirPlay:
 		return "glimagesink"
+	case v == "wayland":
+		return "waylandsink"
 	}
 	return ""
 }
@@ -991,11 +999,11 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		}
 		stdbuf, _ := exec.LookPath("stdbuf")
 		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode, Stdbuf: stdbuf,
-			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink)}, common)
+			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:
-		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd, Sink: gstSink(s.VideoSink)}, common)
+		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd, Sink: gstSink(s.VideoSink, sources.KindNDI)}, common)
 	}
 	return nil
 }

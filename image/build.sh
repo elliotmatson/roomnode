@@ -82,11 +82,16 @@ tar -xzf "$beszel_tgz" -C "$stage/usr/bin" beszel-agent
 chmod 0755 "$stage/usr/bin/beszel-agent"
 
 # uxplay source for mkosi.build.chroot (see there for why it isn't Debian's).
-UXPLAY_VERSION=1.73.7
-uxplay_sum=65feb8732de666a7161a9e562aa603a7f5fe0ebb890c2a30c5e1a9c85c76309f
-echo "==> uxplay $UXPLAY_VERSION source"
-uxplay_tgz=$(fetch "https://github.com/FDH2/UxPlay/archive/refs/tags/v$UXPLAY_VERSION.tar.gz" "$uxplay_sum")
-uxplay_src="$here/.build/src/uxplay-$UXPLAY_VERSION"
+# Pinned to an upstream commit after 1.73.7: 1.73.7 rejects every AirPlay
+# code ("client_proof_len 20 invalid": it wanted a 64-byte SRP proof where
+# iPhones send 20), and the fixes for that, for the pairing salt and for a
+# crash after PIN pairing aren't in a release yet. Go back to a tag once
+# one includes 3af5c23.
+UXPLAY_REF=3af5c2367ee966968195a76e4494d4a540ec00ed
+uxplay_sum=9eb9f118d68892f030db64bf7a81864c9c4ab21321697b20d71a2488d7d03fde
+echo "==> uxplay ${UXPLAY_REF:0:7} source"
+uxplay_tgz=$(fetch "https://github.com/FDH2/UxPlay/archive/$UXPLAY_REF.tar.gz" "$uxplay_sum")
+uxplay_src="$here/.build/src/uxplay-${UXPLAY_REF:0:7}"
 rm -rf "$uxplay_src"
 mkdir -p "$uxplay_src"
 tar -xzf "$uxplay_tgz" -C "$uxplay_src" --strip-components=1

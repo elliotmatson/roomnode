@@ -36,3 +36,23 @@ func TestUxPlayPINRateLimit(t *testing.T) {
 		t.Fatalf("%d PIN prompts shown, want %d", shown, maxPINs)
 	}
 }
+
+// Past the limit a new code isn't shown, and the old one (which uxplay no
+// longer accepts) is hidden rather than left on screen.
+func TestUxPlayPINRateLimitHidesStaleCode(t *testing.T) {
+	u := NewUxPlay(UxPlayConfig{}, Common{})
+	for i := 0; i < maxPINs; i++ {
+		u.parseLine(`*** CLIENT MUST NOW ENTER PIN = "100` + string(rune('0'+i)) + `" AS AIRPLAY PASSWORD`)
+	}
+	u.smu.Lock()
+	if u.pin == "" {
+		t.Fatal("code within the limit not shown")
+	}
+	u.smu.Unlock()
+	u.parseLine(`*** CLIENT MUST NOW ENTER PIN = "9999" AS AIRPLAY PASSWORD`)
+	u.smu.Lock()
+	defer u.smu.Unlock()
+	if u.pin != "" {
+		t.Fatalf("stale code %q still shown after a new one was made", u.pin)
+	}
+}

@@ -571,3 +571,20 @@ func TestDescends(t *testing.T) {
 		t.Fatal("descends wrong")
 	}
 }
+
+func TestGstSink(t *testing.T) {
+	for _, c := range []struct {
+		v    string
+		k    sources.Kind
+		want string
+	}{
+		{"", sources.KindAirPlay, "glimagesink"},
+		{"", sources.KindNDI, ""},
+		{"gl", sources.KindNDI, "glimagesink"},
+		{"wayland", sources.KindAirPlay, "waylandsink"},
+	} {
+		if got := gstSink(c.v, c.k); got != c.want {
+			t.Errorf("gstSink(%q, %s) = %q, want %q", c.v, c.k, got, c.want)
+		}
+	}
+}

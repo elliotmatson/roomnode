@@ -19,8 +19,9 @@ type Settings struct {
 	Output     string `json:"output"`     // sway output name, e.g. "HDMI-A-1"; "" = all/first
 	Resolution string `json:"resolution"` // "1920x1080" or "1920x1080@60"; "" = preferred
 	Rotation   int    `json:"rotation"`   // 0, 90, 180, 270
-	// VideoSink is how AirPlay and NDI video is drawn: "" (waylandsink)
-	// or "gl" (glimagesink).
+	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic:
+	// glimagesink for AirPlay, waylandsink for NDI), "gl" (glimagesink)
+	// or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
 
 	WebURL string `json:"web_url"`
@@ -127,7 +128,7 @@ func (s Settings) Validate() error {
 	if s.SlidesTransition != "fade" && s.SlidesTransition != "none" {
 		errs = append(errs, errors.New("slide transition must be fade or none"))
 	}
-	if s.VideoSink != "" && s.VideoSink != "gl" {
+	if s.VideoSink != "" && s.VideoSink != "gl" && s.VideoSink != "wayland" {
 		errs = append(errs, errors.New("video playback must be standard or OpenGL"))
 	}
 	if s.AirPlayFPS < 0 || s.AirPlayFPS > 120 {
@@ -251,8 +252,8 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "string", Placeholder: "Automatic",
 			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
 		{Group: GroupOutput, Key: "video_sink", Label: "Video playback", Type: "select", Advanced: true,
-			Choices: []config.Option{{Value: "", Label: "Standard (Wayland)"}, {Value: "gl", Label: "OpenGL"}},
-			Help:    "How AirPlay and NDI video is drawn. Try OpenGL if they show a black screen."},
+			Choices: []config.Option{{Value: "", Label: "Automatic"}, {Value: "gl", Label: "OpenGL"}, {Value: "wayland", Label: "Wayland"}},
+			Help:    "How AirPlay and NDI video is drawn. Automatic uses OpenGL for AirPlay and Wayland for NDI; try the other if one shows a black screen."},
 		{Group: GroupOutput, Key: "output", Label: "Video output", Type: "string", Placeholder: "All outputs", Advanced: true,
 			Help: "Only needed with more than one screen, e.g. HDMI-A-1."},
 	}
