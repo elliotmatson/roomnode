@@ -93,3 +93,17 @@ func TestRecordsTruncated(t *testing.T) {
 		rs.add(msg[:n], svc, nil) // must not panic
 	}
 }
+
+func TestPickAddrPrefersLocalSubnet(t *testing.T) {
+	_, dev, _ := net.ParseCIDR("10.0.40.0/22")
+	addrs := []string{"10.0.20.10", "10.0.20.108", "10.0.43.157"}
+	if got := pickAddr(addrs, []*net.IPNet{dev}); got != "10.0.43.157" {
+		t.Fatalf("got %s, want the address on the local subnet", got)
+	}
+	if got := pickAddr(addrs, nil); got != "10.0.20.10" {
+		t.Fatalf("got %s, want the first", got)
+	}
+	if got := pickAddr(nil, []*net.IPNet{dev}); got != "" {
+		t.Fatalf("got %q", got)
+	}
+}

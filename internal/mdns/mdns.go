@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,7 +19,7 @@ import (
 type Instance struct {
 	Name string // instance name, e.g. "Companion (studio-mac)"
 	Host string // target host name
-	Addr string // IPv4 address
+	Addr string // IPv4 address, one on this machine's own subnets if any
 	Port int
 }
 
@@ -48,7 +49,7 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 	var hosts [][]string
 	asked := map[string]bool{}
 	for k := range rs.ptr {
-		if s, ok := rs.srv[k]; ok && rs.addr[key(s.target)] == "" && !asked[key(s.target)] {
+		if s, ok := rs.srv[k]; ok && len(rs.addr[key(s.target)]) == 0 && !asked[key(s.target)] {
 			asked[key(s.target)] = true
 			hosts = append(hosts, s.target)
 		}
@@ -101,7 +102,7 @@ type records struct {
 	ptr  map[string][]string // instance key -> instance labels
 	from map[string]string   // instance key -> address of the replier
 	srv  map[string]srvRec   // instance key -> target, port
-	addr map[string]string   // host key -> IPv4
+	addr map[string][]string // host key -> IPv4 addresses, in order seen
 }
 
 type srvRec struct {
@@ -110,7 +111,7 @@ type srvRec struct {
 }
 
 func newRecords() *records {
-	return &records{ptr: map[string][]string{}, from: map[string]string{}, srv: map[string]srvRec{}, addr: map[string]string{}}
+	return &records{ptr: map[string][]string{}, from: map[string]string{}, srv: map[string]srvRec{}, addr: map[string][]string{}}
 }
 
 func key(labels []string) string { return strings.ToLower(strings.Join(labels, "\x00")) }
@@ -160,11 +161,45 @@ func (rs *records) add(msg []byte, svc []string, from net.IP) {
 			}
 		case typeA:
 			if rdlen == 4 {
-				rs.addr[key(name)] = net.IP(msg[rd : rd+4]).String()
+				a := net.IP(msg[rd : rd+4]).String()
+				if !slices.Contains(rs.addr[key(name)], a) {
+					rs.addr[key(name)] = append(rs.addr[key(name)], a)
+				}
 			}
 		}
 		off = rd + rdlen
 	}
+}
+
+// pickAddr chooses among a host's addresses: one on a subnet this machine
+// is on (reachable without a router or firewall in between), otherwise the
+// first. A computer on several networks advertises them all, and only some
+// may be reachable from here.
+func pickAddr(addrs []string, local []*net.IPNet) string {
+	for _, a := range addrs {
+		ip := net.ParseIP(a)
+		for _, n := range local {
+			if ip != nil && n.Contains(ip) {
+				return a
+			}
+		}
+	}
+	if len(addrs) > 0 {
+		return addrs[0]
+	}
+	return ""
+}
+
+// localNets is this machine's IPv4 subnets (loopback left out).
+var localNets = func() []*net.IPNet {
+	var out []*net.IPNet
+	as, _ := net.InterfaceAddrs()
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // instances pairs each instance with its host, port and address.
@@ -178,7 +213,7 @@ func (rs *records) instances(svc []string) []Instance {
 		if s, ok := rs.srv[k]; ok {
 			in.Host = strings.Join(s.target, ".")
 			in.Port = s.port
-			in.Addr = rs.addr[key(s.target)]
+			in.Addr = pickAddr(rs.addr[key(s.target)], localNets())
 		}
 		if in.Addr == "" {
 			in.Addr = rs.from[k]
