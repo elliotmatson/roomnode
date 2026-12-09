@@ -25,7 +25,7 @@ id="$slot $version"
 # this slot is confirmed, its grub.cfg replaces the EFI partition's. Every
 # grub.cfg keeps the same grubenv contract, so the other slot still boots.
 ESP_CFG=/efi/EFI/BOOT/grub.cfg
-SLOT_CFG=/usr/lib/roomnode/esp/EFI/BOOT/grub.cfg
+SLOT_CFG=/usr/lib/roomnode/grub.cfg
 sync_grub_cfg() {
   [ -f "$SLOT_CFG" ] && [ -f "$ESP_CFG" ] || return 0
   cmp -s "$SLOT_CFG" "$ESP_CFG" && return 0
