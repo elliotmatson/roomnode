@@ -14,6 +14,7 @@ import (
 // downloaded when the add-on is turned on.
 type CompanionSettings struct {
 	Base
+	ReleaseChoice
 	AdminPort    int    `json:"admin_port"`    // web UI port
 	AdminAddress string `json:"admin_address"` // web UI bind address
 }
@@ -57,16 +58,23 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 	return New(Spec[CompanionSettings]{
 		Name: "companion", Title: "Bitfocus Companion", Unit: CompanionUnit, GeneratedUnit: true,
 		Release:  "companion",
+		Want:     func(s CompanionSettings) ReleaseChoice { return s.ReleaseChoice },
 		Excludes: []string{"satellite"}, ExcludeMsg: streamDeckClash,
 		Defaults: CompanionSettings{AdminPort: 8000, AdminAddress: "0.0.0.0"},
-		Fields: []config.Field{
+		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion on this device", Type: "bool",
 				Help: companionWhat + " It is downloaded from Bitfocus when you turn it on. To use Companion on another computer instead, turn this off and use Companion Satellite."},
 			{Key: "admin_port", Label: "Web page port", Type: "int", Placeholder: "8000", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "admin_address", Label: "Web page address", Type: "string", Placeholder: "0.0.0.0", Advanced: true,
 				Help: "0.0.0.0 to reach Companion's page from other computers; 127.0.0.1 for this device only."},
+		}, releaseFields("Companion")...),
+		Choices: func(s CompanionSettings) map[string][]config.Option {
+			return map[string][]config.Option{"version": versionChoices("companion", s.ReleaseChoice)}
 		},
 		Validate: func(s *CompanionSettings) error {
+			if err := s.ReleaseChoice.Check(); err != nil {
+				return err
+			}
 			if err := validPort("admin_port", s.AdminPort); err != nil {
 				return err
 			}

@@ -69,7 +69,7 @@ The helper (`helper.go`) is not a root shell. It serves only uid 0 and the
 | files under `<addon-dir>` | `nut/{nut.conf,ups.conf}` 0644, `nut/{upsd.conf,upsd.users}` 0640 group nut, `ser2net/ser2net.yaml` 0644, `tailscale/authkey` 0600, `beszel/beszel-agent.env` 0600 (only `KEY/LISTEN/HUB_URL/TOKEN` lines) |
 | files under `<addon-dir>` (Satellite) | `satellite/satellite-config.json` 0644, only the keys roomnode renders |
 | files under the unit dir | `roomnode-usbipd.service`, `roomnode-companion.service` and `roomnode-satellite.service` (0644, body must be exactly what the add-on renders), `<unit>.d/roomnode.conf` drop-ins (write: only the exact ser2net/NUT/Beszel drop-ins; read/remove: any add-on unit) |
-| downloads | `install` / `install-status` with an add-on name (`companion`, `satellite`): the helper fetches only the release pinned in `release.go` for its own CPU |
+| downloads | `install` / `install-status` with an add-on name (`companion`, `satellite`) and a choice of build (`Want`: channel and version, never a URL): the helper fetches the release pinned in `release.go`, or looks the build up itself in Bitfocus's stable or beta list and downloads it only from Bitfocus's hosts over HTTPS, for its own CPU |
 
 Paths must be clean and absolute; no directory between the allowed root and
 the file may be a symlink, and the file itself must be a regular file.
@@ -88,6 +88,15 @@ installer restarts it when the download is done (if its unit file is there,
 i.e. the add-on is on). Status shows the download (`Status.Download`).
 Changing a pin installs the new version on the next apply, then removes the
 old one.
+
+The Version setting (`ReleaseChoice`, in `channels.go`) can instead follow
+Bitfocus's stable or beta channel, newest or a particular build. Those have
+no published checksum, so they are trusted as far as HTTPS to Bitfocus: the
+helper reads `api.bitfocus.io` and accepts only `.tar.gz` archives on
+`cf-pub.bitfocus.io` or `s4.bitfocus.io`. `<addon-dir>/<name>/install.json`
+records the installed build's channel. "Newest" keeps the build installed
+when it was chosen; with "Update automatically" roomnoded asks for newer
+builds every half hour between 2 and 5 a.m. (`RunAutoUpdates`).
 
 Both units run as `DynamicUser=` in the `roomnode-surfaces` group
 (`deploy/addons/rootfs`: sysusers.d and a udev rule for control surfaces),

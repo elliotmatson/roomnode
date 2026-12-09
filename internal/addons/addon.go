@@ -104,10 +104,36 @@ type Spec[T Settings] struct {
 	// the add-on is enabled, Apply asks Env.Installer to install it; the
 	// unit runs it from BaseDir/<name>/current.
 	Release string
+	// Want picks the build of Release to install (ReleaseChoice); nil is
+	// the pinned release.
+	Want func(T) ReleaseChoice
 	// Excludes are add-ons that can't be on at the same time as this one;
 	// ExcludeMsg says why. Checked by ValidateDoc before anything changes.
 	Excludes   []string
 	ExcludeMsg string
+}
+
+// AutoUpdate installs the newest build of the add-on's Bitfocus channel if
+// it is on and its settings follow that channel with automatic updates on
+// (ReleaseChoice.Follows). The installer restarts the add-on when a newer
+// build is in. roomnoded calls it overnight.
+func (a *Addon[T]) AutoUpdate(ctx context.Context) error {
+	if a.spec.Release == "" || a.spec.Want == nil {
+		return nil
+	}
+	a.mu.Lock()
+	s := a.cur
+	a.mu.Unlock()
+	if !s.IsEnabled() {
+		return nil
+	}
+	c := a.spec.Want(s)
+	if !c.Follows() {
+		return nil
+	}
+	w := c.Want()
+	w.Upgrade = true
+	return a.env.Installer.Install(ctx, a.spec.Release, w)
 }
 
 // Redacted replaces secrets in Get output. Sending it back in Set keeps the
@@ -462,7 +488,11 @@ func (a *Addon[T]) apply(ctx context.Context, prev T, first bool, next T, plan P
 		// Starts the download if the pinned version isn't installed yet. The
 		// unit's ConditionPathExists keeps it from running until then, and
 		// the installer starts it when the download is done.
-		if err := env.Installer.Install(ctx, a.spec.Release); err != nil {
+		var w Want
+		if a.spec.Want != nil {
+			w = a.spec.Want(next).Want()
+		}
+		if err := env.Installer.Install(ctx, a.spec.Release, w); err != nil {
 			return fmt.Errorf("download: %w", err)
 		}
 	}

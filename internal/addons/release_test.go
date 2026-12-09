@@ -94,7 +94,7 @@ func newTestInstaller(t *testing.T, r *Release, fetch Fetcher) (*LocalInstaller,
 
 func installNow(t *testing.T, l *LocalInstaller, name string) InstallStatus {
 	t.Helper()
-	if err := l.Install(context.Background(), name); err != nil {
+	if err := l.Install(context.Background(), name, Want{}); err != nil {
 		t.Fatal(err)
 	}
 	l.Wait()
@@ -192,7 +192,7 @@ func TestInstallRefusesBadDownloads(t *testing.T) {
 				c.mutate(r)
 			}
 			l, _ := newTestInstaller(t, r, fetch)
-			err := l.Install(context.Background(), "companion")
+			err := l.Install(context.Background(), "companion", Want{})
 			if err == nil {
 				l.Wait()
 				st, _ := l.InstallStatus(context.Background(), "companion")
@@ -304,12 +304,12 @@ func TestUnpackAsar(t *testing.T) {
 // each architecture roomnode images are built for.
 func TestReleasePins(t *testing.T) {
 	for name, r := range Releases {
-		if r.Name != name || !versionRe.MatchString(r.Version) || r.Unit == "" {
+		if r.Name != name || !buildVersionRe.MatchString(r.Version) || r.Unit == "" || r.Product == "" {
 			t.Errorf("%s: %+v", name, r)
 		}
 		for _, arch := range []string{"amd64", "arm64"} {
 			a, ok := r.Assets[arch]
-			if !ok || !strings.HasPrefix(a.URL, "https://") || len(a.SHA256) != 64 || a.Size <= 0 || a.Size > maxReleaseDownload {
+			if !ok || a.Unverified || !strings.HasPrefix(a.URL, "https://") || len(a.SHA256) != 64 || a.Size <= 0 || a.Size > maxReleaseDownload {
 				t.Errorf("%s/%s: %+v", name, arch, a)
 			}
 			if _, err := hex.DecodeString(a.SHA256); err != nil {

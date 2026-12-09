@@ -150,6 +150,7 @@ func (m *MemFS) Remove(name string) error {
 type FakeInstaller struct {
 	mu     sync.Mutex
 	Calls  []string
+	Wants  []Want
 	States map[string]InstallStatus
 	Err    error
 }
@@ -158,10 +159,11 @@ type FakeInstaller struct {
 func NewFakeInstaller() *FakeInstaller { return &FakeInstaller{States: map[string]InstallStatus{}} }
 
 // Install implements Installer.
-func (f *FakeInstaller) Install(_ context.Context, name string) error {
+func (f *FakeInstaller) Install(_ context.Context, name string, w Want) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Calls = append(f.Calls, name)
+	f.Wants = append(f.Wants, w)
 	return f.Err
 }
 

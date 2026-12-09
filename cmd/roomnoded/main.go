@@ -257,6 +257,7 @@ func main() {
 	env.Log = log
 	addonSections := addons.All(env)
 	addons.AdoptAll(ctx, addonSections)
+	go addons.RunAutoUpdates(ctx, addonSections, idleZone, log)
 	ndiRuntime := ndi.New(filepath.Join(*addonDir, "ndi"), nil)
 
 	// Name, time zone and network: changed as root through the helper.

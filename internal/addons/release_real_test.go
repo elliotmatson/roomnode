@@ -31,7 +31,7 @@ func TestRealReleases(t *testing.T) {
 			},
 		}
 		for name := range Releases {
-			if err := l.Install(context.Background(), name); err != nil {
+			if err := l.Install(context.Background(), name, Want{}); err != nil {
 				t.Fatal(err)
 			}
 		}

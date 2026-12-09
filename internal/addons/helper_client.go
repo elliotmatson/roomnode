@@ -152,10 +152,14 @@ func (c HelperClient) WriteFile(name string, data []byte, perm fs.FileMode, grou
 	return c.simple(ctx, helperRequest{Op: "write", Path: name, Data: data, Mode: uint32(perm), Group: group})
 }
 
-// Install implements Installer: the helper downloads the release pinned for
-// name, in the background.
-func (c HelperClient) Install(ctx context.Context, name string) error {
-	return c.simple(ctx, helperRequest{Op: "install", Name: name})
+// Install implements Installer: the helper looks up and downloads the build
+// of name that w asks for, in the background.
+func (c HelperClient) Install(ctx context.Context, name string, w Want) error {
+	var data []byte
+	if w != (Want{}) {
+		data, _ = json.Marshal(w)
+	}
+	return c.simple(ctx, helperRequest{Op: "install", Name: name, Data: data})
 }
 
 // InstallStatus implements Installer.

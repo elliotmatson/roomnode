@@ -275,7 +275,7 @@ func TestHelperInstallOps(t *testing.T) {
 	sock := startHelper(t, h)
 	c := HelperClient{Socket: sock}
 	ctx := context.Background()
-	if err := c.Install(ctx, "satellite"); err != nil {
+	if err := c.Install(ctx, "satellite", Want{}); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := c.InstallStatus(ctx, "satellite"); err != nil || st.State != InstallDone {

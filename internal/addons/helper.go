@@ -282,8 +282,18 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 	case "boot-log":
 		return h.bootLog(ctx, req.Name)
 	case "install":
-		// Only the pinned releases, by name: the client can't pick a URL.
-		return errResp(h.Installer.Install(ctx, req.Name))
+		// Only the add-ons in Releases, by name, and a channel and version:
+		// the client can't pick a URL (see channels.go).
+		var w Want
+		if len(req.Data) > 0 {
+			if err := json.Unmarshal(req.Data, &w); err != nil {
+				return errResp(fmt.Errorf("install: %w", err))
+			}
+		}
+		if err := w.Check(); err != nil {
+			return errResp(err)
+		}
+		return errResp(h.Installer.Install(ctx, req.Name, w))
 	case "install-status":
 		st, err := h.Installer.InstallStatus(ctx, req.Name)
 		r := errResp(err)

@@ -18,6 +18,7 @@ import (
 // is turned on, and roomnode renders its unit.
 type SatelliteSettings struct {
 	Base
+	ReleaseChoice
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
 	DeviceName string `json:"device_name"`
@@ -52,17 +53,21 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 	return New(Spec[SatelliteSettings]{
 		Name: "satellite", Title: "Companion Satellite", Unit: SatelliteUnit, GeneratedUnit: true,
 		Release:  "satellite",
+		Want:     func(s SatelliteSettings) ReleaseChoice { return s.ReleaseChoice },
 		Excludes: []string{"companion"}, ExcludeMsg: streamDeckClash,
 		Defaults: SatelliteSettings{Port: 16622},
-		Fields: []config.Field{
+		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion Satellite", Type: "bool",
 				Help: satelliteWhat + " It is downloaded from Bitfocus when you turn it on. To run Companion on this device instead, turn this off and use Bitfocus Companion."},
 			{Key: "host", Label: "Companion computer", Type: "string", Placeholder: "Set from Companion",
 				Help: "Optional. Leave blank to connect this device from Companion (Surfaces → Remote Satellite), or type or pick the address of the computer running Companion. Companion computers found on the network are suggested."},
 			{Key: "port", Label: "Companion port", Type: "int", Placeholder: "16622", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Same as the device name"},
-		},
+		}, releaseFields("Companion Satellite")...),
 		Validate: func(s *SatelliteSettings) error {
+			if err := s.ReleaseChoice.Check(); err != nil {
+				return err
+			}
 			if s.Host != "" {
 				if err := validHost("host", s.Host); err != nil {
 					return err
@@ -73,7 +78,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 			}
 			return safeText("device_name", s.DeviceName, 64)
 		},
-		Choices: func(SatelliteSettings) map[string][]config.Option {
+		Choices: func(s SatelliteSettings) map[string][]config.Option {
 			var opts []config.Option
 			for _, in := range companions.Instances() {
 				label := in.Name
@@ -82,7 +87,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 				}
 				opts = append(opts, config.Option{Value: in.Addr, Label: label})
 			}
-			return map[string][]config.Option{"host": opts}
+			return map[string][]config.Option{"host": opts, "version": versionChoices("satellite", s.ReleaseChoice)}
 		},
 		Plan: func(s SatelliteSettings, p Paths, _ FS) (Plan, error) {
 			return Plan{

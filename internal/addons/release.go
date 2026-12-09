@@ -28,7 +28,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -40,12 +39,16 @@ type Asset struct {
 	URL    string
 	SHA256 string
 	Size   int64
+	// Unverified: a Bitfocus channel build, which has no published
+	// checksum (see channels.go). A pinned asset always has SHA256.
+	Unverified bool
 }
 
 // Release is a pinned upstream release of a downloaded add-on.
 type Release struct {
 	Name    string // add-on name; also the directory under BaseDir
 	Title   string // shown in status, e.g. "Companion"
+	Product string // Bitfocus's product name, for its stable and beta builds
 	Version string
 	Unit    string           // restarted when an install finishes, if its unit file exists
 	Assets  map[string]Asset // by GOARCH
@@ -66,7 +69,7 @@ type Release struct {
 // the files downloaded on 2026-12-08.
 var Releases = map[string]*Release{
 	"companion": {
-		Name: "companion", Title: "Companion", Version: "5.1.4", Unit: CompanionUnit,
+		Name: "companion", Title: "Companion", Product: "companion", Version: "5.1.4", Unit: CompanionUnit,
 		Assets: map[string]Asset{
 			"amd64": {
 				URL:    "https://cf-pub.bitfocus.io/companion/companion/companion-linux-x64-5.1.4-10065-stable-6b1f1ee943.tar.gz",
@@ -82,7 +85,7 @@ var Releases = map[string]*Release{
 		Check: []string{companionNode, companionMain},
 	},
 	"satellite": {
-		Name: "satellite", Title: "Companion Satellite", Version: "3.9.0", Unit: SatelliteUnit,
+		Name: "satellite", Title: "Companion Satellite", Product: "companion-satellite", Version: "3.9.0", Unit: SatelliteUnit,
 		Assets: map[string]Asset{
 			"amd64": {
 				URL:    "https://cf-pub.bitfocus.io/companion/companion-satellite/companion-satellite-x64-817-a055972.tar.gz",
@@ -118,6 +121,7 @@ const (
 // Install states.
 const (
 	InstallNone        = "not-installed"
+	InstallChecking    = "checking" // looking up a Bitfocus build
 	InstallDownloading = "downloading"
 	InstallUnpacking   = "unpacking"
 	InstallDone        = "installed"
@@ -128,7 +132,8 @@ const (
 type InstallStatus struct {
 	State   string `json:"state"`
 	Title   string `json:"title,omitempty"`
-	Version string `json:"version,omitempty"` // the pinned version
+	Version string `json:"version,omitempty"` // the version wanted (being installed)
+	Channel string `json:"channel,omitempty"` // its channel; "" recommended
 	// Installed is the version "current" points at, if any.
 	Installed string `json:"installed,omitempty"`
 	Done      int64  `json:"done,omitempty"`  // bytes downloaded
@@ -148,6 +153,8 @@ func (s InstallStatus) Percent() int {
 // Summary is a one-line description for the dashboard.
 func (s InstallStatus) Summary() string {
 	switch s.State {
+	case InstallChecking:
+		return fmt.Sprintf("Looking up the %s build from Bitfocus…", s.Title)
 	case InstallDownloading:
 		return fmt.Sprintf("Downloading %s %s: %d%%", s.Title, s.Version, s.Percent())
 	case InstallUnpacking:
@@ -160,12 +167,13 @@ func (s InstallStatus) Summary() string {
 	return fmt.Sprintf("%s isn't installed yet", s.Title)
 }
 
-// Installer installs the pinned release of a downloaded add-on.
+// Installer installs a downloaded add-on.
 type Installer interface {
-	// Install makes sure the pinned release of name is installed. It
-	// returns at once; a download runs in the background (see Status) and
-	// restarts the add-on's unit when it finishes.
-	Install(ctx context.Context, name string) error
+	// Install makes sure the build w asks for (by default the pinned
+	// release) of name is installed. It returns at once; a lookup and
+	// download run in the background (see InstallStatus) and restart the
+	// add-on's unit when they finish.
+	Install(ctx context.Context, name string, w Want) error
 	// InstallStatus reports the install of name.
 	InstallStatus(ctx context.Context, name string) (InstallStatus, error)
 }
@@ -210,9 +218,34 @@ type LocalInstaller struct {
 }
 
 type installJob struct {
-	version string
+	want    Want
 	st      InstallStatus
 	running bool
+}
+
+// installedInfo is BaseDir/<name>/install.json: which channel the installed
+// build came from, so the newest-in-channel choice knows whether to keep it.
+type installedInfo struct {
+	Version string `json:"version"`
+	Channel string `json:"channel"`
+}
+
+const installedInfoFile = "install.json"
+
+func (l *LocalInstaller) installedInfo(r *Release) installedInfo {
+	b, err := os.ReadFile(filepath.Join(l.BaseDir, r.Name, installedInfoFile))
+	var in installedInfo
+	if err == nil {
+		_ = json.Unmarshal(b, &in)
+	}
+	return in
+}
+
+func archOr(a string) string {
+	if a == "" {
+		return runtime.GOARCH
+	}
+	return a
 }
 
 func (l *LocalInstaller) release(name string) (*Release, Asset, error) {
@@ -224,10 +257,7 @@ func (l *LocalInstaller) release(name string) (*Release, Asset, error) {
 	if !ok {
 		return nil, Asset{}, fmt.Errorf("%q is not a downloaded add-on", name)
 	}
-	arch := l.GOARCH
-	if arch == "" {
-		arch = runtime.GOARCH
-	}
+	arch := archOr(l.GOARCH)
 	a, ok := r.Assets[arch]
 	if !ok {
 		return nil, Asset{}, fmt.Errorf("%s has no download for %s", r.Title, arch)
@@ -251,7 +281,10 @@ func (l *LocalInstaller) installed(r *Release) string {
 }
 
 // Install implements Installer.
-func (l *LocalInstaller) Install(_ context.Context, name string) error {
+func (l *LocalInstaller) Install(_ context.Context, name string, w Want) error {
+	if err := w.Check(); err != nil {
+		return err
+	}
 	r, a, err := l.release(name)
 	if err != nil {
 		return err
@@ -261,18 +294,88 @@ func (l *LocalInstaller) Install(_ context.Context, name string) error {
 	if l.jobs == nil {
 		l.jobs = map[string]*installJob{}
 	}
-	if j := l.jobs[name]; j != nil && j.running && j.version == r.Version {
+	if j := l.jobs[name]; j != nil && j.running {
+		if j.want == w {
+			return nil
+		}
+		return fmt.Errorf("%s is still installing %s; try again when it's done", r.Title, j.st.Version)
+	}
+	installed := l.installed(r)
+	if w.Channel == ChannelRecommended {
+		if installed == r.Version {
+			l.jobs[name] = &installJob{want: w, st: InstallStatus{State: InstallDone, Title: r.Title, Version: r.Version, Installed: r.Version}}
+			return nil
+		}
+		j := &installJob{want: w, running: true,
+			st: InstallStatus{State: InstallDownloading, Title: r.Title, Version: r.Version, Installed: installed, Total: a.Size}}
+		l.jobs[name] = j
+		go l.run(r, a, j)
 		return nil
 	}
-	if l.installed(r) == r.Version {
-		l.jobs[name] = &installJob{version: r.Version, st: InstallStatus{State: InstallDone, Title: r.Title, Version: r.Version, Installed: r.Version}}
+	// A Bitfocus build. Picked one already in: nothing to do, no lookup.
+	info := l.installedInfo(r)
+	fromChannel := installed != "" && info.Version == installed && info.Channel == w.Channel
+	if fromChannel && (w.Version == installed || (w.Version == "" && !w.Upgrade)) {
+		l.jobs[name] = &installJob{want: w, st: InstallStatus{State: InstallDone, Title: r.Title, Version: installed, Channel: w.Channel, Installed: installed}}
 		return nil
 	}
-	j := &installJob{version: r.Version, running: true,
-		st: InstallStatus{State: InstallDownloading, Title: r.Title, Version: r.Version, Installed: l.installed(r), Total: a.Size}}
+	j := &installJob{want: w, running: true,
+		st: InstallStatus{State: InstallChecking, Title: r.Title, Version: w.Version, Channel: w.Channel, Installed: installed}}
 	l.jobs[name] = j
-	go l.run(r, a, j)
+	go l.runChannel(r, j, installed)
 	return nil
+}
+
+// runChannel looks up the Bitfocus build j wants and installs it.
+func (l *LocalInstaller) runChannel(r *Release, j *installJob, installed string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	list, err := listBuilds(ctx, l.Fetch, r.Product, j.want.Channel, archOr(l.GOARCH))
+	cancel()
+	var b Build
+	if err == nil {
+		b, err = resolve(list, j.want)
+	}
+	if err == nil {
+		err = checkBuildURL(b.URL) // listBuilds already did; never download elsewhere
+	}
+	if err != nil {
+		if l.Log != nil {
+			l.Log.Warn("addon build lookup failed", "addon", r.Name, "channel", j.want.Channel, "err", err)
+		}
+		l.mu.Lock()
+		j.running = false
+		j.st.State, j.st.Error = InstallFailed, err.Error()
+		l.mu.Unlock()
+		return
+	}
+	if b.Version == installed {
+		// Already installed (say, from another channel): just note it.
+		err := l.writeInstalledInfo(r, installedInfo{Version: b.Version, Channel: j.want.Channel})
+		l.mu.Lock()
+		j.running = false
+		j.st = InstallStatus{State: InstallDone, Title: r.Title, Version: b.Version, Channel: j.want.Channel, Installed: b.Version}
+		if err != nil {
+			j.st.State, j.st.Error = InstallFailed, err.Error()
+		}
+		l.mu.Unlock()
+		return
+	}
+	rc := *r
+	rc.Version = b.Version
+	l.mu.Lock()
+	j.st.State, j.st.Version = InstallDownloading, b.Version
+	l.mu.Unlock()
+	l.run(&rc, Asset{URL: b.URL, Unverified: true}, j)
+}
+
+func (l *LocalInstaller) writeInstalledInfo(r *Release, in installedInfo) error {
+	b, _ := json.Marshal(in)
+	p := filepath.Join(l.BaseDir, r.Name, installedInfoFile)
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 // InstallStatus implements Installer.
@@ -287,8 +390,11 @@ func (l *LocalInstaller) InstallStatus(_ context.Context, name string) (InstallS
 		return j.st, nil
 	}
 	st := InstallStatus{State: InstallNone, Title: r.Title, Version: r.Version, Installed: l.installed(r)}
-	if st.Installed == r.Version {
-		st.State = InstallDone
+	if st.Installed != "" {
+		st.State, st.Version = InstallDone, st.Installed
+		if in := l.installedInfo(r); in.Version == st.Installed {
+			st.Channel = in.Channel
+		}
 	}
 	return st, nil
 }
@@ -331,7 +437,7 @@ func (l *LocalInstaller) run(r *Release, a Asset, j *installJob) {
 		j.st.State, j.st.Error = InstallFailed, err.Error()
 		return
 	}
-	j.st = InstallStatus{State: InstallDone, Title: r.Title, Version: r.Version, Installed: r.Version}
+	j.st = InstallStatus{State: InstallDone, Title: r.Title, Version: r.Version, Channel: j.want.Channel, Installed: r.Version}
 }
 
 // progressWriter counts bytes into the job's status.
@@ -381,7 +487,12 @@ func (l *LocalInstaller) install(ctx context.Context, r *Release, a Asset, j *in
 	if a.Size > 0 && cw.n != a.Size {
 		return fmt.Errorf("download is %d bytes, expected %d", cw.n, a.Size)
 	}
-	if sum := hex.EncodeToString(h.Sum(nil)); sum != a.SHA256 {
+	switch sum := hex.EncodeToString(h.Sum(nil)); {
+	case a.Unverified:
+		// A Bitfocus channel build: no checksum to check (see channels.go).
+	case a.SHA256 == "":
+		return errors.New("the download has no checksum to check")
+	case sum != a.SHA256:
 		return fmt.Errorf("download checksum is %s, expected %s", sum, a.SHA256)
 	}
 	l.mu.Lock()
@@ -437,6 +548,9 @@ func (l *LocalInstaller) install(ctx context.Context, r *Release, a Asset, j *in
 	if err := os.Rename(tmp, filepath.Join(dir, "current")); err != nil {
 		return err
 	}
+	if err := l.writeInstalledInfo(r, installedInfo{Version: r.Version, Channel: j.want.Channel}); err != nil {
+		return err
+	}
 	// Drop other versions (only version-named dirs: an older roomnode kept
 	// Companion's own data in BaseDir/companion/data).
 	ents, err := os.ReadDir(dir)
@@ -444,14 +558,12 @@ func (l *LocalInstaller) install(ctx context.Context, r *Release, a Asset, j *in
 		return err
 	}
 	for _, e := range ents {
-		if n := e.Name(); e.IsDir() && n != r.Version && versionRe.MatchString(n) {
+		if n := e.Name(); e.IsDir() && n != r.Version && buildVersionRe.MatchString(n) {
 			_ = os.RemoveAll(filepath.Join(dir, n))
 		}
 	}
 	return nil
 }
-
-var versionRe = regexp.MustCompile(`^[0-9]+\.[0-9]+(\.[0-9]+)?$`)
 
 type countWriter struct{ n, max int64 }
 
