@@ -20,11 +20,16 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os/signal"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/elliotmatson/roomnode/internal/mdns"
 )
 
 // videoSink is the GStreamer element that draws the picture.
@@ -62,8 +67,19 @@ func main() {
 
 func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 	name, recvName := cstr(source), cstr("roomnode")
+	src := ndiSource{name: &name[0]}
+	// Connect straight to the sender's address when mDNS finds it: NDI's
+	// own lookup by name doesn't always work from the kiosk session.
+	var urlb []byte
+	if addr := findSender(ctx, source); addr != "" {
+		urlb = cstr(addr)
+		src.url = &urlb[0]
+		log.Printf("found %s at %s", source, addr)
+	} else {
+		log.Printf("%s not found over mDNS; letting NDI look it up by name", source)
+	}
 	create := ndiRecvCreate{
-		src:         ndiSource{name: &name[0]},
+		src:         src,
 		colorFormat: colorUYVYBGRA,
 		bandwidth:   bandwidthHigh,
 		recvName:    &recvName[0],
@@ -71,6 +87,7 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 	recv := l.recvCreate(&create)
 	runtime.KeepAlive(name)
 	runtime.KeepAlive(recvName)
+	runtime.KeepAlive(urlb)
 	if recv == 0 {
 		return fmt.Errorf("could not open a receiver for %q", source)
 	}
@@ -82,7 +99,10 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 	defer video.close()
 	defer sound.close()
 
-	lastVideo, lost := time.Now(), true
+	// lost starts false so a source that never sends a frame is reported
+	// ("no video") after noVideoAfter, instead of looking connected.
+	lastVideo, lost := time.Now(), false
+	seen := false
 	var v ndiVideoFrame
 	var a ndiAudioFrame
 	var buf []byte
@@ -100,9 +120,9 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 				src := unsafe.Slice(v.data, stride*h)
 				buf = packRows(buf, src, w*bpp, stride, h)
 				args := videoArgs(format, w, h, int(v.frN), int(v.frD))
-				if video.key != fmt.Sprint(args) || lost {
+				if video.key != fmt.Sprint(args) || lost || !seen {
 					log.Printf("video %dx%d %d/%d", w, h, v.frN, v.frD)
-					lost = false
+					lost, seen = false, true
 				}
 				video.write(args, buf)
 			}
@@ -127,6 +147,23 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 		}
 	}
 	return nil
+}
+
+// findSender returns "ip:port" of the NDI sender called source, or "".
+func findSender(ctx context.Context, source string) string {
+	for try := 0; try < 2; try++ {
+		found, err := mdns.Browse(ctx, "_ndi._tcp", 1500*time.Millisecond)
+		if err != nil {
+			log.Printf("mDNS: %v", err)
+			return ""
+		}
+		for _, in := range found {
+			if strings.EqualFold(strings.TrimSpace(in.Name), source) && in.Addr != "" && in.Port > 0 {
+				return net.JoinHostPort(in.Addr, strconv.Itoa(in.Port))
+			}
+		}
+	}
+	return ""
 }
 
 // packRows copies h rows of rowBytes from src (rows stride bytes apart)

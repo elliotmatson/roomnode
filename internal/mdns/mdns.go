@@ -44,6 +44,10 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 		return nil, err
 	}
 	defer conn.Close()
+	// Closing the socket ends a write or read that ignores the deadline
+	// (a host that holds back multicast).
+	stop := time.AfterFunc(wait+time.Second, func() { conn.Close() })
+	defer stop.Stop()
 	deadline := time.Now().Add(wait)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
