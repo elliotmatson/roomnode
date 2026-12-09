@@ -93,7 +93,7 @@ func TestFormatsAndPipelines(t *testing.T) {
 		t.Fatal("I420 should be unsupported (we ask for UYVY/BGRA)")
 	}
 	v := strings.Join(videoArgs("UYVY", 1920, 1080, 30000, 1001), " ")
-	for _, want := range []string{"fdsrc fd=0", "format=uyvy width=1920 height=1080 framerate=30000/1001", "leaky=downstream", "waylandsink fullscreen=true sync=false"} {
+	for _, want := range []string{"fdsrc fd=0", "format=uyvy width=1920 height=1080 framerate=30000/1001", "leaky=downstream", "waylandsink sync=false"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("video pipeline lacks %q: %s", want, v)
 		}

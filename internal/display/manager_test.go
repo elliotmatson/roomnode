@@ -579,7 +579,7 @@ func TestGstSink(t *testing.T) {
 		want string
 	}{
 		{"", sources.KindAirPlay, "glimagesink"},
-		{"", sources.KindNDI, ""},
+		{"", sources.KindNDI, "glimagesink"},
 		{"gl", sources.KindNDI, "glimagesink"},
 		{"wayland", sources.KindAirPlay, "waylandsink"},
 	} {

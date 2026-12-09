@@ -577,13 +577,13 @@ func descends(parent func(int) int, pid, ancestor int) bool {
 // gstSink is the GStreamer element for the video_sink setting ("" leaves
 // the players' default, waylandsink).
 // gstSink is the GStreamer video sink for a player kind: v is the
-// "Video playback" setting. Automatic ("") uses glimagesink for AirPlay:
-// uxplay hands waylandsink decoded YUV frames as shared memory, which sway
-// refuses ("Invalid stride") and mirroring shows black. The NDI viewer
-// converts to RGB first, so waylandsink works there.
+// "Video playback" setting. Automatic ("") is glimagesink: with
+// waylandsink, uxplay's YUV frames are refused by sway ("Invalid stride")
+// and the NDI viewer's pipeline fails at its first frame ("Window has no
+// size set"). Both checked on a NUC.
 func gstSink(v string, k sources.Kind) string {
 	switch {
-	case v == "gl", v == "" && k == sources.KindAirPlay:
+	case v == "gl", v == "":
 		return "glimagesink"
 	case v == "wayland":
 		return "waylandsink"

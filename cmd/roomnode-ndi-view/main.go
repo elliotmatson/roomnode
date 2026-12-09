@@ -5,8 +5,8 @@
 //
 // It loads NDI's runtime (libndi.so, downloaded by roomnoded after the
 // license is accepted; never bundled) without cgo, receives the source, and
-// pipes raw frames into GStreamer: one gst-launch-1.0 for video (to
-// waylandsink, full screen) and one for audio. Each pipeline is restarted
+// pipes raw frames into GStreamer: one gst-launch-1.0 for video (its
+// window is made full screen by sway) and one for audio. Each pipeline is restarted
 // when the picture size or audio format changes.
 //
 // It prints status lines that the NDI player reads:
@@ -240,13 +240,15 @@ func videoArgs(format string, w, h, frN, frD int) []string {
 	}, sinkArgs(videoSink)...)
 }
 
-// sinkArgs is the video sink element. sway makes every window full screen;
-// waylandsink is asked to as well.
+// sinkArgs is the video sink element. sway makes every window full screen.
 func sinkArgs(sink string) []string {
 	if sink == "glimagesink" {
 		return []string{"glimagesink", "sync=false"}
 	}
-	return []string{"waylandsink", "fullscreen=true", "sync=false"}
+	// No fullscreen=true: sway makes the window full screen itself, and
+	// asking waylandsink to fails the pipeline at the first frame ("Window
+	// has no size set").
+	return []string{"waylandsink", "sync=false"}
 }
 
 func audioArgs(rate, ch int) []string {
