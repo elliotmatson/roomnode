@@ -355,7 +355,7 @@ bundles replace the ones on the `test` prerelease, at
 `https://github.com/elliotmatson/roomnode/releases/download/test/roomnode-<target>-<ver>.raucb`
 (the run's summary lists the links). Install one from the device's Device
 page, under **Install from a link**. Devices never offer the test build as
-an update. A test build's version (`git describe`, e.g.
+an update. A test build's version (e.g.
 `0.1.0-beta.8.2.gabc1234`) sorts just above the release it came from and
 below the next, so a device on it takes the next release as usual.
 
