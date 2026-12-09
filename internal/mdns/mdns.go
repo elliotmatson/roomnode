@@ -76,28 +76,7 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 			continue
 		}
 		_ = p.SkipAllQuestions()
-		for {
-			h, err := p.AnswerHeader()
-			if err != nil {
-				break
-			}
-			read(&p, h, qname, ptr, srv, addr, from)
-		}
-		for {
-			h, err := p.AuthorityHeader()
-			if err != nil {
-				break
-			}
-			_ = p.SkipAuthority()
-			_ = h
-		}
-		for {
-			h, err := p.AdditionalHeader()
-			if err != nil {
-				break
-			}
-			read(&p, h, qname, ptr, srv, addr, nil)
-		}
+		readAll(&p, qname, ptr, srv, addr, from)
 	}
 	var out []Instance
 	for name := range ptr {
@@ -118,8 +97,38 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 	return out, nil
 }
 
-func read(p *dnsmessage.Parser, h dnsmessage.ResourceHeader, q dnsmessage.Name, ptr map[string]bool,
+// readAll reads the answer and additional records of a reply. Every
+// record must be consumed (read or skipped in its own section): a record
+// left unread is returned again by the next header call, forever.
+func readAll(p *dnsmessage.Parser, q dnsmessage.Name, ptr map[string]bool,
 	srv map[string]dnsmessage.SRVResource, addr map[string]string, from *net.UDPAddr) {
+	for i := 0; i < 256; i++ {
+		h, err := p.AnswerHeader()
+		if err != nil {
+			break
+		}
+		if !read(p, h, q, ptr, srv, addr, from) && p.SkipAnswer() != nil {
+			return
+		}
+	}
+	if p.SkipAllAuthorities() != nil {
+		return
+	}
+	for i := 0; i < 256; i++ {
+		h, err := p.AdditionalHeader()
+		if err != nil {
+			break
+		}
+		if !read(p, h, q, ptr, srv, addr, nil) && p.SkipAdditional() != nil {
+			return
+		}
+	}
+}
+
+// read consumes a PTR, SRV or A record and reports true; other types are
+// left for the caller to skip.
+func read(p *dnsmessage.Parser, h dnsmessage.ResourceHeader, q dnsmessage.Name, ptr map[string]bool,
+	srv map[string]dnsmessage.SRVResource, addr map[string]string, from *net.UDPAddr) bool {
 	switch h.Type {
 	case dnsmessage.TypePTR:
 		r, err := p.PTRResource()
@@ -138,8 +147,9 @@ func read(p *dnsmessage.Parser, h dnsmessage.ResourceHeader, q dnsmessage.Name, 
 			addr[h.Name.String()] = net.IP(r.A[:]).String()
 		}
 	default:
-		_ = p.SkipAnswer()
+		return false
 	}
+	return true
 }
 
 // instanceLabel turns "Studio\032Mac._companion-satellite._tcp.local." into
