@@ -4,6 +4,7 @@
 //
 //	go run ./image/splash image/mkosi/mkosi.extra/usr/share/roomnode/splash.png
 //	cp image/mkosi/mkosi.extra/usr/share/roomnode/splash.png image/mkosi/mkosi.extra/usr/share/plymouth/themes/roomnode/
+//	go run ./image/splash -dot image/mkosi/mkosi.extra/usr/share/plymouth/themes/roomnode/dot.png
 package main
 
 import (
@@ -22,8 +23,12 @@ const W, H = 1920, 1080
 var bayer = [4][4]float64{{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}}
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "-dot" {
+		save(os.Args[2], dot(28))
+		return
+	}
 	if len(os.Args) != 2 {
-		log.Fatal("usage: splash out.png")
+		log.Fatal("usage: splash out.png | splash -dot dot.png")
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, W, H))
 	for y := 0; y < H; y++ {
@@ -35,7 +40,26 @@ func main() {
 			img.SetNRGBA(x, y, color.NRGBA{q(r + d), q(g + d), q(b + d), 255})
 		}
 	}
-	f, err := os.Create(os.Args[1])
+	save(os.Args[1], img)
+}
+
+// dot is one spinner dot: a white anti-aliased disc on transparency. The
+// boot screen turns a ring of them, fading each by its place in the ring.
+func dot(size int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	c, r := float64(size)/2, float64(size)/2-1
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			d := math.Hypot(float64(x)+.5-c, float64(y)+.5-c)
+			a := math.Min(1, math.Max(0, r-d+.5))
+			img.SetNRGBA(x, y, color.NRGBA{245, 247, 250, q(a * 255)})
+		}
+	}
+	return img
+}
+
+func save(path string, img image.Image) {
+	f, err := os.Create(path)
 	if err != nil {
 		log.Fatal(err)
 	}
