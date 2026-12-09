@@ -104,6 +104,9 @@ type Spec[T Settings] struct {
 	// the add-on is enabled, Apply asks Env.Installer to install it; the
 	// unit runs it from BaseDir/<name>/current.
 	Release string
+	// Choice, if set, points at the settings' ReleaseChoice, so a save
+	// that changes the channel drops a build left over from the old one.
+	Choice func(*T) *ReleaseChoice
 	// Want picks the build of Release to install (ReleaseChoice); nil is
 	// the pinned release.
 	Want func(T) ReleaseChoice
@@ -332,6 +335,9 @@ func (a *Addon[T]) prepare(raw json.RawMessage, prev T) (T, Plan, error) {
 	}
 	if a.spec.KeepSecrets != nil {
 		a.spec.KeepSecrets(&next, prev)
+	}
+	if a.spec.Choice != nil {
+		a.spec.Choice(&next).carry(*a.spec.Choice(&prev))
 	}
 	if a.spec.Validate != nil {
 		if err := a.spec.Validate(&next); err != nil {

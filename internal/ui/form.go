@@ -35,6 +35,9 @@ type FieldView struct {
 	Value   string
 	Checked bool
 	Choices []config.Option
+	// Pick is set for a "select" that offers "Choose…" while nothing is
+	// picked: not required, and no choice of its own has the empty value.
+	Pick bool
 	// Checks are the boxes of a "checklist" field.
 	Checks []Check
 	// HasSecret is set for password fields with a stored value.
@@ -96,6 +99,12 @@ func view(prefix string, f config.Field, v any, errMsg string) FieldView {
 	case "select":
 		fv.Choices = f.ChoiceList()
 		fv.Value = scalar(v)
+		fv.Pick = !f.Required && fv.Value == ""
+		for _, c := range fv.Choices {
+			if c.Value == "" {
+				fv.Pick = false
+			}
+		}
 	case "string", "":
 		// Suggestions (a <datalist>); any other value can still be typed.
 		fv.Choices = f.Choices
@@ -386,7 +395,7 @@ const FormTemplates = `
 
 {{define "rn-input"}}
 {{- if eq .Type "bool"}}<label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}} aria-label="{{.Label}}"><span></span></label>
-{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if not .Required}}{{if eq $v ""}}<option value="" selected>Choose…</option>{{end}}{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{if .Upload}}<label class="rn-pick-upload secondary small">Upload…<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-upload-area="{{.Upload}}" data-upload-for="{{.ID}}" hidden></label><small class="rn-muted" data-upload-note></small>{{end}}
+{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if .Pick}}<option value="" selected>Choose…</option>{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{if .Upload}}<label class="rn-pick-upload secondary small">Upload…<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-upload-area="{{.Upload}}" data-upload-for="{{.ID}}" hidden></label><small class="rn-muted" data-upload-note></small>{{end}}
 {{- else if eq .Type "text"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "list"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "password"}}<input id="{{.ID}}" type="password" name="{{.Name}}" aria-label="{{.Label}}" autocomplete="new-password" placeholder="{{if .HasSecret}}Saved. Leave blank to keep it{{else if .Placeholder}}{{.Placeholder}}{{else}}Not set{{end}}">

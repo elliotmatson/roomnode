@@ -59,6 +59,7 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 		Name: "companion", Title: "Bitfocus Companion", Unit: CompanionUnit, GeneratedUnit: true,
 		Release:  "companion",
 		Want:     func(s CompanionSettings) ReleaseChoice { return s.ReleaseChoice },
+		Choice:   func(s *CompanionSettings) *ReleaseChoice { return &s.ReleaseChoice },
 		Excludes: []string{"satellite"}, ExcludeMsg: streamDeckClash,
 		Defaults: CompanionSettings{AdminPort: 8000, AdminAddress: "0.0.0.0"},
 		Fields: append([]config.Field{

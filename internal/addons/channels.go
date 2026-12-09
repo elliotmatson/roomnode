@@ -73,6 +73,16 @@ type ReleaseChoice struct {
 func (c ReleaseChoice) Want() Want { return Want{Channel: c.Channel, Version: c.Version} }
 
 // Check validates the choice.
+// carry adjusts c, a submitted choice, to the saved one: when the channel
+// changes but the build is still the one saved for the old channel (the
+// form sends the menu's old value back), the build goes back to the newest
+// of the new channel. A build picked in the same save is kept.
+func (c *ReleaseChoice) carry(prev ReleaseChoice) {
+	if c.Channel != prev.Channel && c.Version == prev.Version {
+		c.Version = ""
+	}
+}
+
 func (c ReleaseChoice) Check() error { return c.Want().Check() }
 
 // Follows reports whether automatic updates apply: a channel's newest build.

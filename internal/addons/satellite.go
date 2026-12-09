@@ -54,6 +54,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 		Name: "satellite", Title: "Companion Satellite", Unit: SatelliteUnit, GeneratedUnit: true,
 		Release:  "satellite",
 		Want:     func(s SatelliteSettings) ReleaseChoice { return s.ReleaseChoice },
+		Choice:   func(s *SatelliteSettings) *ReleaseChoice { return &s.ReleaseChoice },
 		Excludes: []string{"companion"}, ExcludeMsg: streamDeckClash,
 		Defaults: SatelliteSettings{Port: 16622},
 		Fields: append([]config.Field{

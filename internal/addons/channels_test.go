@@ -176,7 +176,7 @@ func TestAutoUpdate(t *testing.T) {
 	for _, s := range []string{
 		`{"enabled":true,"channel":"beta","version":"5.2.0+1","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 		`{"enabled":true,"channel":"stable","auto_update":false,"admin_port":8000,"admin_address":"0.0.0.0"}`,
-		`{"enabled":true,"auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
+		`{"enabled":true,"channel":"","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 		`{"enabled":false,"channel":"beta","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 	} {
 		set(s)
@@ -196,6 +196,26 @@ func TestAutoUpdateWindow(t *testing.T) {
 	for h, want := range map[int]bool{1: false, 2: true, 4: true, 5: false, 14: false} {
 		if got := inAutoUpdateWindow(time.Date(2026, 12, 9, h, 30, 0, 0, loc).UTC(), zone); got != want {
 			t.Errorf("%d:30 Chicago: %v", h, got)
+		}
+	}
+}
+
+func TestChannelChangeResetsBuild(t *testing.T) {
+	cases := []struct {
+		prev, next, want ReleaseChoice
+	}{
+		// The form sends the old channel's build back with the new channel.
+		{ReleaseChoice{Channel: ChannelBeta, Version: "3.8.0-816+1d969ca"}, ReleaseChoice{Channel: ChannelStable, Version: "3.8.0-816+1d969ca"}, ReleaseChoice{Channel: ChannelStable}},
+		{ReleaseChoice{Channel: ChannelBeta, Version: "3.8.0-816+1d969ca"}, ReleaseChoice{Version: "3.8.0-816+1d969ca"}, ReleaseChoice{}},
+		// A build picked in the same save, or with the channel unchanged, stays.
+		{ReleaseChoice{Channel: ChannelBeta}, ReleaseChoice{Channel: ChannelStable, Version: "3.9.0"}, ReleaseChoice{Channel: ChannelStable, Version: "3.9.0"}},
+		{ReleaseChoice{Channel: ChannelBeta, Version: "a"}, ReleaseChoice{Channel: ChannelBeta, Version: "3.8.0"}, ReleaseChoice{Channel: ChannelBeta, Version: "3.8.0"}},
+	}
+	for _, c := range cases {
+		got := c.next
+		got.carry(c.prev)
+		if got != c.want {
+			t.Errorf("carry(%+v) onto %+v = %+v, want %+v", c.prev, c.next, got, c.want)
 		}
 	}
 }
