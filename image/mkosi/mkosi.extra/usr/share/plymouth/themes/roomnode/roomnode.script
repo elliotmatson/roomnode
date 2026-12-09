@@ -1,6 +1,6 @@
 # roomnode boot screen. The picture is also sway's background
 # (/usr/share/roomnode/splash.png), so the hand-over to the kiosk is seamless.
-# A ring of dots turns under the label to show the device is working.
+# A still picture: a boot takes well under a minute, so nothing animates.
 
 sw = Window.GetWidth();
 sh = Window.GetHeight();
@@ -27,46 +27,14 @@ label.SetImage(img);
 label.SetX(Math.Int(sw / 2 - img.GetWidth() / 2));
 label.SetY(Math.Int(y));
 
-# Spinner: 12 dots on a circle under the label. Each frame the bright dot
-# moves on one place; the ones behind it fade out like a tail.
-n = 12;
-dotsize = Math.Int(sh / 160);
-if (dotsize < 4) dotsize = 4;
-dotimg = Image("dot.png").Scale(dotsize, dotsize);
-radius = dotsize * 2.6;
-cx = sw / 2;
-cy = y + fontsize * 2.4 + radius;
-for (i = 0; i < n; i++) {
-  a = 2 * Math.Pi * i / n;
-  dots[i] = Sprite(dotimg);
-  dots[i].SetX(Math.Int(cx + radius * Math.Sin(a) - dotsize / 2));
-  dots[i].SetY(Math.Int(cy - radius * Math.Cos(a) - dotsize / 2));
-  dots[i].SetZ(10);
-  dots[i].SetOpacity(0.15);
-}
-
-tick = 0;
-fun refresh() {
-  tick++;
-  # Plymouth refreshes about 50 times a second: one step every 4 frames.
-  head = Math.Int(tick / 4) % n;
-  for (i = 0; i < n; i++) {
-    behind = (head - i + n) % n;
-    o = 1 - behind / 8;
-    if (o < 0.15) o = 0.15;
-    dots[i].SetOpacity(o);
-  }
-}
-Plymouth.SetRefreshFunction(refresh);
-
-# Messages from the system (a disk check, say) show under the spinner.
+# Messages from the system (a disk check, say) show under the label.
 note = Sprite();
 note.SetZ(10);
 fun message(text) {
   m = Image.Text(text, 0.6, 0.65, 0.72, 1, "Sans " + Math.Int(fontsize * 0.7));
   note.SetImage(m);
   note.SetX(Math.Int(sw / 2 - m.GetWidth() / 2));
-  note.SetY(Math.Int(cy + radius + fontsize * 1.5));
+  note.SetY(Math.Int(y + fontsize * 2.5));
 }
 Plymouth.SetDisplayMessageFunction(message);
 fun quiet() { note.SetImage(Image.Text("", 0, 0, 0, 0, font)); }
