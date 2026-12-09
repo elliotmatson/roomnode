@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -44,7 +45,7 @@ func TestSatelliteGeneratedUnitAndConfig(t *testing.T) {
 	set(t, a, `{"enabled":true,"host":"10.1.2.3","device_name":"Room 101"}`)
 
 	cfg := string(r.fs.Files["/var/lib/roomnode/addons/satellite/satellite-config.json"])
-	want := "{\n  \"remoteProtocol\": \"tcp\",\n  \"remoteIp\": \"10.1.2.3\",\n  \"remotePort\": 16622,\n  \"installationName\": \"Room 101\"\n}\n"
+	want := "{\n  \"installationName\": \"Room 101\",\n  \"remoteIp\": \"10.1.2.3\",\n  \"remotePort\": 16622,\n  \"remoteProtocol\": \"tcp\"\n}\n"
 	if cfg != want {
 		t.Errorf("config = %q, want %q", cfg, want)
 	}
@@ -81,9 +82,14 @@ func TestSatelliteGeneratedUnitAndConfig(t *testing.T) {
 	if len(r.svc.Calls) != 0 {
 		t.Errorf("repeat Set made calls %v", r.svc.Calls)
 	}
-	// On needs an address.
-	if err := NewSatellite(newRig().env).Set(json.RawMessage(`{"enabled":true}`)); err == nil {
-		t.Error("enabled without a host accepted")
+	// Without an address Companion sets the connection: roomnode leaves
+	// it alone and names the device after it.
+	hostname = func() (string, error) { return "room-102", nil }
+	defer func() { hostname = os.Hostname }()
+	r2 := newRig()
+	set(t, NewSatellite(r2.env), `{"enabled":true}`)
+	if got := string(r2.fs.Files["/var/lib/roomnode/addons/satellite/satellite-config.json"]); got != "{\n  \"installationName\": \"room-102\"\n}\n" {
+		t.Errorf("config without host = %q", got)
 	}
 	r.svc.Reset()
 	set(t, a, `{"enabled":false}`)

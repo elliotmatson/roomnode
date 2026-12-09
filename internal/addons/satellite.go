@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path"
+	"strconv"
+
+	"github.com/elliotmatson/roomnode/internal/mdns"
 
 	"github.com/elliotmatson/roomnode/internal/config"
 )
@@ -53,12 +57,13 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 		Fields: []config.Field{
 			{Key: "enabled", Label: "Run Companion Satellite", Type: "bool",
 				Help: satelliteWhat + " It is downloaded from Bitfocus when you turn it on. To run Companion on this device instead, turn this off and use Bitfocus Companion."},
-			{Key: "host", Label: "Companion computer", Type: "string", Placeholder: "192.168.1.20", Help: "Address of the computer running Companion."},
+			{Key: "host", Label: "Companion computer", Type: "string", Placeholder: "Set from Companion",
+				Help: "Optional. Leave blank to connect this device from Companion (Surfaces → Remote Satellite), or type or pick the address of the computer running Companion. Companion computers found on the network are suggested."},
 			{Key: "port", Label: "Companion port", Type: "int", Placeholder: "16622", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
-			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Chosen by Satellite"},
+			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Same as the device name"},
 		},
 		Validate: func(s *SatelliteSettings) error {
-			if s.Enabled || s.Host != "" {
+			if s.Host != "" {
 				if err := validHost("host", s.Host); err != nil {
 					return err
 				}
@@ -67,6 +72,17 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 				return err
 			}
 			return safeText("device_name", s.DeviceName, 64)
+		},
+		Choices: func(SatelliteSettings) map[string][]config.Option {
+			var opts []config.Option
+			for _, in := range companions.Instances() {
+				label := in.Name
+				if in.Port != 0 && in.Port != 16622 {
+					label += " (port " + strconv.Itoa(in.Port) + ")"
+				}
+				opts = append(opts, config.Option{Value: in.Addr, Label: label})
+			}
+			return map[string][]config.Option{"host": opts}
 		},
 		Plan: func(s SatelliteSettings, p Paths, _ FS) (Plan, error) {
 			return Plan{
@@ -77,14 +93,28 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 	}, env)
 }
 
-// satelliteConfig is roomnode's part of the Satellite config.
+// companions finds Companion computers: Companion announces itself for
+// Satellites as _companion-satellite._tcp. Tests replace it.
+var companions interface{ Instances() []mdns.Instance } = &mdns.Cache{Service: "_companion-satellite._tcp"}
+
+// hostname is the device name Satellite reports by default.
+var hostname = os.Hostname
+
+// satelliteConfig is roomnode's part of the Satellite config. Without a
+// host it leaves the connection alone, so Companion can set it (Satellite
+// keeps that in its own config file).
 func satelliteConfig(s SatelliteSettings) []byte {
-	cfg := struct {
-		RemoteProtocol   string `json:"remoteProtocol"`
-		RemoteIP         string `json:"remoteIp"`
-		RemotePort       int    `json:"remotePort"`
-		InstallationName string `json:"installationName,omitempty"`
-	}{"tcp", s.Host, s.Port, s.DeviceName}
+	cfg := map[string]any{}
+	if s.Host != "" {
+		cfg["remoteProtocol"], cfg["remoteIp"], cfg["remotePort"] = "tcp", s.Host, s.Port
+	}
+	name := s.DeviceName
+	if name == "" {
+		name, _ = hostname()
+	}
+	if name != "" {
+		cfg["installationName"] = name
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return append(b, '\n')
 }

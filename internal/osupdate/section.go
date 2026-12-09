@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -257,6 +260,24 @@ func (m *Manager) Install(ctx context.Context, version string) error {
 		return err
 	}
 	m.log().Info("software update started", "version", rel.Version, "from", m.Current)
+	m.watch()
+	return nil
+}
+
+// InstallURL installs a bundle from any https link (a test build that
+// isn't released). RAUC still refuses anything not signed for roomnode.
+func (m *Manager) InstallURL(ctx context.Context, link string) error {
+	if m.Inst == nil {
+		return errors.New("this device can't be updated (not installed from a roomnode image)")
+	}
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return errors.New("the link must start with https://")
+	}
+	if err := m.Inst.StartUpdate(ctx, Request{URL: u.String(), Version: path.Base(u.Path)}); err != nil {
+		return err
+	}
+	m.log().Info("software update from a link started", "url", u.Redacted(), "from", m.Current)
 	m.watch()
 	return nil
 }

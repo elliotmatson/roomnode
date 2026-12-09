@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,7 +34,12 @@ type Status struct {
 	PIN string `json:"pin,omitempty"`
 	// Client names the connected AirPlay device, e.g. "Anna's iPhone".
 	Client string `json:"client,omitempty"`
+	// Output is the player's last lines of output, for troubleshooting.
+	Output []string `json:"output,omitempty"`
 }
+
+// outputLines is how many lines of player output are kept.
+const outputLines = 40
 
 // Player puts one kind of source on screen.
 type Player interface {
@@ -78,12 +84,22 @@ type proc struct {
 	target   string
 	started  bool
 	onChange func()
+	out      []string // last outputLines lines
 }
 
 func newProc(kind sources.Kind, appID string, c Common) *proc {
 	p := &proc{kind: kind, appID: appID}
 	p.sup = Supervisor{Name: string(kind), Start: c.Start, Log: c.Log}
 	p.sup.OnLine = func(l string) {
+		p.mu.Lock()
+		if len(p.out) >= outputLines {
+			p.out = append(p.out[:0], p.out[1:]...)
+		}
+		if len(l) > 300 {
+			l = l[:300]
+		}
+		p.out = append(p.out, l)
+		p.mu.Unlock()
 		if p.line != nil {
 			p.line(l)
 		}
@@ -139,7 +155,7 @@ func (p *proc) baseStatus() Status {
 	st := p.sup.State()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	s := Status{Running: st.Running, PID: st.PID, Restarts: st.Restarts}
+	s := Status{Running: st.Running, PID: st.PID, Restarts: st.Restarts, Output: append([]string(nil), p.out...)}
 	if p.started {
 		s.Target = p.target
 	}
@@ -166,6 +182,12 @@ type UxPlayConfig struct {
 	// RandomPIN makes phones type a new random 4-digit code, shown on the
 	// screen, each time they connect (uxplay -pin).
 	RandomPIN bool
+	// KeyFile keeps uxplay's private key (-key), so the receiver keeps the
+	// same identity across restarts: a phone that paired with a code
+	// otherwise doesn't recognise it and asks again.
+	KeyFile string
+	// Sink is the GStreamer video sink; default waylandsink.
+	Sink      string
 	ExtraArgs []string
 	// Stdbuf, when set, is the stdbuf program uxplay is run under with
 	// line-buffered output. uxplay logs with printf, which a pipe holds in
@@ -218,7 +240,10 @@ func NewUxPlay(cfg UxPlayConfig, c Common) *UxPlay {
 
 // Args returns the uxplay command line.
 func (u *UxPlay) Args() []string {
-	a := []string{"-n", or(u.cfg.Name, "roomnode"), "-nh", "-vs", "waylandsink", "-nohold"}
+	a := []string{"-n", or(u.cfg.Name, "roomnode"), "-nh", "-vs", or(u.cfg.Sink, "waylandsink"), "-nohold"}
+	if u.cfg.KeyFile != "" {
+		a = append(a, "-key", u.cfg.KeyFile)
+	}
 	if u.cfg.Resolution != "" {
 		a = append(a, "-s", u.cfg.Resolution)
 	}
@@ -463,6 +488,8 @@ func (c *Chromium) Args(url string) []string {
 type NDIConfig struct {
 	Command string
 	AppID   string
+	// Sink is passed to roomnode-ndi-view as --sink (video sink).
+	Sink string
 }
 
 // NDI runs an external NDI viewer. The NDI runtime and viewer come from the
@@ -544,6 +571,9 @@ func NewNDI(cfg NDIConfig, c Common) *NDI {
 		}
 		for i := range f {
 			f[i] = strings.ReplaceAll(f[i], "{source}", src)
+		}
+		if cfg.Sink != "" && filepath.Base(f[0]) == "roomnode-ndi-view" {
+			f = append(f, "--sink", cfg.Sink)
 		}
 		return Cmd{Path: f[0], Args: f[1:], Env: c.env()}, nil
 	}

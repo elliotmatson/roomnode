@@ -19,10 +19,16 @@ func (s *Server) updateSubmit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	v := r.PostFormValue("version")
+	v, link := r.PostFormValue("version"), r.PostFormValue("url")
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	if err := s.o.Updates.Install(ctx, v); err != nil {
+	var err error
+	if link != "" {
+		err = s.o.Updates.InstallURL(ctx, link)
+	} else {
+		err = s.o.Updates.Install(ctx, v)
+	}
+	if err != nil {
 		s.log.Warn("software update not started", "version", v, "err", err)
 		p := s.buildPage(r, mustSpec(s, "/system"), nil)
 		p.Error = "The update didn't start: " + sentence(err.Error())

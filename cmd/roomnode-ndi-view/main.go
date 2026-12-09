@@ -27,6 +27,9 @@ import (
 	"unsafe"
 )
 
+// videoSink is the GStreamer element that draws the picture.
+var videoSink = "waylandsink"
+
 // noVideoAfter: report the signal as lost after this long without frames.
 const noVideoAfter = 3 * time.Second
 
@@ -35,6 +38,7 @@ func main() {
 	source := flag.String("source", "", "NDI source name, e.g. \"STUDIO (Cam 1)\"")
 	gst := flag.String("gst", "gst-launch-1.0", "gst-launch program")
 	noAudio := flag.Bool("no-audio", false, "don't play the source's sound")
+	flag.StringVar(&videoSink, "sink", "waylandsink", "GStreamer video sink: waylandsink or glimagesink")
 	flag.Parse()
 	log.SetFlags(0)
 	log.SetPrefix("roomnode-ndi: ")
@@ -157,13 +161,21 @@ func videoArgs(format string, w, h, frN, frD int) []string {
 	if frN <= 0 || frD <= 0 {
 		frN, frD = 30, 1
 	}
-	return []string{"-q",
+	return append([]string{"-q",
 		"fdsrc", "fd=0", "!",
 		"rawvideoparse", "format=" + lowerFormat(format), fmt.Sprintf("width=%d", w), fmt.Sprintf("height=%d", h), fmt.Sprintf("framerate=%d/%d", frN, frD), "!",
 		"queue", "max-size-buffers=2", "leaky=downstream", "!",
 		"videoconvert", "!",
-		"waylandsink", "fullscreen=true", "sync=false",
+	}, sinkArgs(videoSink)...)
+}
+
+// sinkArgs is the video sink element. sway makes every window full screen;
+// waylandsink is asked to as well.
+func sinkArgs(sink string) []string {
+	if sink == "glimagesink" {
+		return []string{"glimagesink", "sync=false"}
 	}
+	return []string{"waylandsink", "fullscreen=true", "sync=false"}
 }
 
 func audioArgs(rate, ch int) []string {

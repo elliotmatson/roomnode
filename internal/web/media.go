@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/media"
@@ -75,7 +76,16 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	wantJSON := strings.Contains(r.Header.Get("Accept"), "application/json")
 	back := func(msg, code string) {
+		if wantJSON {
+			st := http.StatusOK
+			if code != "" {
+				st = http.StatusBadRequest
+			}
+			writeJSON(w, st, map[string]string{"error": errorText(code)})
+			return
+		}
 		v := url.Values{}
 		if msg != "" {
 			v.Set("msg", msg)
@@ -107,7 +117,7 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue
 		}
-		_, err = s.o.Media.Save(area, fh.Filename, f)
+		saved, err := s.o.Media.Save(area, fh.Filename, f)
 		f.Close()
 		if err != nil {
 			s.log.Warn("media upload refused", "file", fh.Filename, "err", err)
@@ -115,6 +125,11 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n++
+		if wantJSON {
+			s.log.Info("media uploaded", "area", area, "file", saved.Name, "ip", auth.ClientIP(r))
+			writeJSON(w, http.StatusOK, map[string]string{"path": saved.Path, "name": saved.Name})
+			return
+		}
 	}
 	s.log.Info("media uploaded", "area", area, "files", n, "ip", auth.ClientIP(r))
 	back("uploaded", "")

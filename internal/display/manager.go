@@ -327,10 +327,13 @@ func (m *Manager) buildPlayers() {
 // playerKey is what a kind's player is built from (see DefaultPlayers):
 // a player is rebuilt when its key changes.
 func playerKey(k sources.Kind, s Settings) any {
-	if k != sources.KindAirPlay {
-		return nil
+	switch k {
+	case sources.KindNDI:
+		return s.VideoSink
+	case sources.KindAirPlay:
+		return [6]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayCode, s.VideoSink}
 	}
-	return [5]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayCode}
+	return nil
 }
 
 // rebuildPlayer stops one kind's player and builds it again from the
@@ -357,10 +360,11 @@ func (m *Manager) stopPlayers() {
 
 // builtin local sources, as registered by sources.NewManager.
 var builtin = map[string]sources.Source{
-	"Idle":    {Name: "Idle", Kind: sources.KindIdle},
-	"AirPlay": {Name: "AirPlay", Kind: sources.KindAirPlay},
-	"Web":     {Name: "Web", Kind: sources.KindWeb},
-	"Slides":  {Name: "Slides", Kind: sources.KindSlides},
+	"Idle":                   {Name: "Idle", Kind: sources.KindIdle},
+	"AirPlay":                {Name: "AirPlay", Kind: sources.KindAirPlay},
+	"Web":                    {Name: "Web", Kind: sources.KindWeb},
+	"Slides":                 {Name: "Slides", Kind: sources.KindSlides},
+	sources.TestPattern.Name: sources.TestPattern,
 }
 
 func (m *Manager) lookup(name string) (sources.Source, bool) {
@@ -405,6 +409,9 @@ func (m *Manager) target(src sources.Source) string {
 	base := "http://" + m.opt.PagesAddr
 	switch src.Kind {
 	case sources.KindWeb:
+		if src.Target == sources.TestPatternTarget {
+			return base + "/test/"
+		}
 		if src.Target != "" {
 			return src.Target
 		}
@@ -565,6 +572,15 @@ func descends(parent func(int) int, pid, ancestor int) bool {
 		}
 	}
 	return false
+}
+
+// gstSink is the GStreamer element for the video_sink setting ("" leaves
+// the players' default, waylandsink).
+func gstSink(v string) string {
+	if v == "gl" {
+		return "glimagesink"
+	}
+	return ""
 }
 
 func workspace(k sources.Kind) string { return "rn-" + string(k) }
@@ -974,11 +990,12 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 			res = res[:i]
 		}
 		stdbuf, _ := exec.LookPath("stdbuf")
-		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode, Stdbuf: stdbuf}, common)
+		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode, Stdbuf: stdbuf,
+			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink)}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)
 	case sources.KindNDI:
-		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd}, common)
+		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd, Sink: gstSink(s.VideoSink)}, common)
 	}
 	return nil
 }

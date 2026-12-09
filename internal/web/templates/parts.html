@@ -31,7 +31,7 @@
   {{if eq .Extra "sources"}}<input type="hidden" name="back" value="sources">{{end}}
   {{range .Sources}}
   <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $.Over.Selected}} active{{end}}" data-source="{{.Name}}">
-    {{.Name}}<small>{{template "kind" .Kind}}</small>
+    {{.Name}}<small>{{if eq .Target "roomnode:test-pattern"}}Colour bars and grid{{else}}{{template "kind" .Kind}}{{end}}</small>
   </button>
   {{end}}
 </form>

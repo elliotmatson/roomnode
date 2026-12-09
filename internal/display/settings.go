@@ -19,6 +19,9 @@ type Settings struct {
 	Output     string `json:"output"`     // sway output name, e.g. "HDMI-A-1"; "" = all/first
 	Resolution string `json:"resolution"` // "1920x1080" or "1920x1080@60"; "" = preferred
 	Rotation   int    `json:"rotation"`   // 0, 90, 180, 270
+	// VideoSink is how AirPlay and NDI video is drawn: "" (waylandsink)
+	// or "gl" (glimagesink).
+	VideoSink string `json:"video_sink"`
 
 	WebURL string `json:"web_url"`
 
@@ -124,6 +127,9 @@ func (s Settings) Validate() error {
 	if s.SlidesTransition != "fade" && s.SlidesTransition != "none" {
 		errs = append(errs, errors.New("slide transition must be fade or none"))
 	}
+	if s.VideoSink != "" && s.VideoSink != "gl" {
+		errs = append(errs, errors.New("video playback must be standard or OpenGL"))
+	}
 	if s.AirPlayFPS < 0 || s.AirPlayFPS > 120 {
 		errs = append(errs, errors.New("AirPlay frame rate must be between 0 and 120"))
 	}
@@ -193,7 +199,7 @@ func (m *Manager) CalendarURL() string { return m.settings().IdleCalendar }
 
 // pictureField is a choice of the pictures uploaded on the Media page.
 func (m *Manager) pictureField(key, label, help string) config.Field {
-	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "select", Help: help,
+	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "select", Help: help, Upload: "pictures",
 		Choices: []config.Option{{Value: "", Label: "None"}}}
 	if m.opt.Pictures != nil {
 		for _, p := range m.opt.Pictures() {
@@ -229,14 +235,12 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupSlides, Key: "slides_interval", Label: "Seconds per slide", Type: "int", Min: config.Int(1), Max: config.Int(86400)},
 		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut (no transition)"}}},
-		{Group: GroupSlides, Key: "slides_dir", Label: "Slides folder", Type: "string", Advanced: true,
-			Help: "Upload slides on the Media page. Pictures in this folder on the device are shown in name order; it must be inside /var/lib/roomnode."},
 
 		{Group: GroupIdle, Key: "idle_message", Label: "Message", Type: "string", Placeholder: "Welcome!",
 			Help: "Shown under the clock when nothing else is on screen."},
 		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
 			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
-		m.pictureField("idle_logo", "Logo", "Shown above the clock. Upload pictures on the Media page."),
+		m.pictureField("idle_logo", "Logo", "Shown above the clock."),
 		{Group: GroupIdle, Key: "idle_calendar", Label: "Calendar", Type: "string", Placeholder: "https://calendar.google.com/…/basic.ics",
 			Help: "Optional. An iCal (.ics) link, like a room's public Google, Outlook or Planning Center calendar. The next events show beside the clock."},
 		{Group: GroupIdle, Key: "idle_calendar_title", Label: "Calendar heading", Type: "string", Placeholder: "Coming up"},
@@ -246,6 +250,9 @@ func (m *Manager) Fields() []config.Field {
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
 		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "string", Placeholder: "Automatic",
 			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
+		{Group: GroupOutput, Key: "video_sink", Label: "Video playback", Type: "select", Advanced: true,
+			Choices: []config.Option{{Value: "", Label: "Standard (Wayland)"}, {Value: "gl", Label: "OpenGL"}},
+			Help:    "How AirPlay and NDI video is drawn. Try OpenGL if they show a black screen."},
 		{Group: GroupOutput, Key: "output", Label: "Video output", Type: "string", Placeholder: "All outputs", Advanced: true,
 			Help: "Only needed with more than one screen, e.g. HDMI-A-1."},
 	}

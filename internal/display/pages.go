@@ -27,6 +27,7 @@ func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /idle/{$}", page(idleHTML))
 	mux.HandleFunc("GET /slides/{$}", page(slidesHTML))
+	mux.HandleFunc("GET /test/{$}", page(testPatternHTML))
 	mux.HandleFunc("GET /idle/info", m.idleInfo)
 	mux.HandleFunc("GET /idle/qr.svg", m.idleQR)
 	mux.HandleFunc("GET /idle/logo", func(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +201,9 @@ func localIPs() []string {
 
 //go:embed idle.html
 var idleHTML string
+
+//go:embed testpattern.html
+var testPatternHTML string
 
 const slidesHTML = `<!doctype html><html><head><meta charset="utf-8"><title>roomnode slides</title>
 <style>

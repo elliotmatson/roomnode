@@ -43,3 +43,5 @@ body.rn-bare .rn-card.narrow { margin-top:0; }
 .rn-ml { margin-left:.75rem; }
 .rn-update-job small { display:block; margin-top:.35rem; color:var(--muted); }
 details summary { cursor:pointer; color:var(--accent); }
+.rn-pick-upload { display:inline-block; margin-top:.4rem; margin-right:.5rem; cursor:pointer; padding:.3rem .7rem; border:1px solid var(--line); border-radius:6px; font-size:13px; }
+.rn-tile { overflow-wrap:anywhere; min-width:0; white-space:normal; }

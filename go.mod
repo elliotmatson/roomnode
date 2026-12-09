@@ -5,7 +5,8 @@ go 1.26.0
 require (
 	github.com/apognu/gocal v0.9.1
 	github.com/ebitengine/purego v0.11.3
-	golang.org/x/sys v0.49.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )
 

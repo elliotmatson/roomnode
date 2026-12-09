@@ -57,6 +57,14 @@ type Manager struct {
 	listeners []chan Status
 }
 
+// TestPatternTarget marks the built-in test pattern, a page the display
+// serves itself (shown by the web player).
+const TestPatternTarget = "roomnode:test-pattern"
+
+// TestPattern is the built-in test pattern source: colour bars, a grid,
+// the screen resolution and a moving dot, for checking a screen.
+var TestPattern = Source{Name: "Test pattern", Kind: KindWeb, Target: TestPatternTarget}
+
 // NewManager returns a Manager with the built-in local sources.
 func NewManager(sw Switcher) *Manager {
 	m := &Manager{sw: sw, sources: map[string]Source{}}
@@ -65,6 +73,7 @@ func NewManager(sw Switcher) *Manager {
 		{Name: "AirPlay", Kind: KindAirPlay},
 		{Name: "Web", Kind: KindWeb},
 		{Name: "Slides", Kind: KindSlides},
+		TestPattern,
 	} {
 		m.sources[s.Name] = s
 	}

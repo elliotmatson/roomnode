@@ -233,3 +233,32 @@
     xhr.send(file);
   });
 })();
+
+// Upload a picture next to a picture choice, then pick it.
+(function () {
+  document.querySelectorAll('input[data-upload-area]').forEach(function (input) {
+    input.addEventListener('change', function () {
+      var file = input.files[0];
+      if (!file) return;
+      var sel = document.getElementById(input.getAttribute('data-upload-for'));
+      var note = input.parentNode.nextElementSibling;
+      var tok = document.querySelector('input[name=csrf_token]');
+      var fd = new FormData();
+      fd.append('area', input.getAttribute('data-upload-area'));
+      fd.append('files', file);
+      if (note) note.textContent = 'Uploading…';
+      fetch('/media/upload', { method: 'POST', body: fd, credentials: 'same-origin',
+        headers: { 'Accept': 'application/json', 'X-CSRF-Token': tok ? tok.value : '' } })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.d.path) throw new Error(res.d.error || 'The upload failed.');
+          var o = document.createElement('option');
+          o.value = res.d.path; o.textContent = res.d.name;
+          sel.appendChild(o); sel.value = res.d.path;
+          if (note) note.textContent = 'Uploaded. Save to use it.';
+        })
+        .catch(function (err) { if (note) note.textContent = err.message; })
+        .finally(function () { input.value = ''; });
+    });
+  });
+})();

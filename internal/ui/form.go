@@ -96,6 +96,10 @@ func view(prefix string, f config.Field, v any, errMsg string) FieldView {
 	case "select":
 		fv.Choices = f.ChoiceList()
 		fv.Value = scalar(v)
+	case "string", "":
+		// Suggestions (a <datalist>); any other value can still be typed.
+		fv.Choices = f.Choices
+		fv.Value = scalar(v)
 	case "password":
 		s, _ := v.(string)
 		fv.HasSecret = s != ""
@@ -382,12 +386,12 @@ const FormTemplates = `
 
 {{define "rn-input"}}
 {{- if eq .Type "bool"}}<label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}} aria-label="{{.Label}}"><span></span></label>
-{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if not .Required}}{{if eq $v ""}}<option value="" selected>Choose…</option>{{end}}{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+{{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if not .Required}}{{if eq $v ""}}<option value="" selected>Choose…</option>{{end}}{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{if .Upload}}<label class="rn-pick-upload secondary small">Upload…<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-upload-area="{{.Upload}}" data-upload-for="{{.ID}}" hidden></label><small class="rn-muted" data-upload-note></small>{{end}}
 {{- else if eq .Type "text"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "list"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "password"}}<input id="{{.ID}}" type="password" name="{{.Name}}" aria-label="{{.Label}}" autocomplete="new-password" placeholder="{{if .HasSecret}}Saved. Leave blank to keep it{{else if .Placeholder}}{{.Placeholder}}{{else}}Not set{{end}}">
 {{- else if eq .Type "int"}}<input id="{{.ID}}" type="number" inputmode="numeric" name="{{.Name}}" aria-label="{{.Label}}" value="{{.Value}}"{{if .MinS}} min="{{.MinS}}"{{end}}{{if .MaxS}} max="{{.MaxS}}"{{end}}{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
-{{- else}}<input id="{{.ID}}" type="text" name="{{.Name}}" aria-label="{{.Label}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>
+{{- else}}<input id="{{.ID}}" type="text" name="{{.Name}}" aria-label="{{.Label}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}{{if .Choices}} list="{{.ID}}-list"{{end}}>{{if .Choices}}<datalist id="{{.ID}}-list">{{range .Choices}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</datalist>{{end}}
 {{- end}}{{end}}
 
 {{define "rn-checks"}}<div class="rn-checks" id="{{.ID}}">{{$n := .Name}}

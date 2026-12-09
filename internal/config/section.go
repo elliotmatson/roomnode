@@ -68,6 +68,9 @@ type Field struct {
 	Columns []Field `json:"columns,omitempty"`
 	// Advanced fields are tucked away under "More settings".
 	Advanced bool `json:"advanced,omitempty"`
+	// Upload, on a "select" of pictures, adds an Upload button next to it
+	// that saves a picture to this media area and picks it.
+	Upload string `json:"upload,omitempty"`
 }
 
 // Option is one labelled choice of a "select" field.

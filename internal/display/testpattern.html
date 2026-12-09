@@ -1,0 +1,40 @@
+<!doctype html><html><head><meta charset="utf-8"><title>roomnode test pattern</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none;font-family:"Inter",system-ui,sans-serif;color:#fff}
+#bars{position:fixed;inset:0;display:grid;grid-template-rows:66% 9% 25%}
+.row{display:grid}
+.top{grid-template-columns:repeat(7,1fr)}
+.mid{grid-template-columns:repeat(7,1fr)}
+.bot{grid-template-columns:5fr 5fr 5fr 3fr 1fr 1fr 1fr 4fr}
+canvas{position:fixed;inset:0;width:100vw;height:100vh}
+#info{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.78);border:2px solid #fff;
+  border-radius:1.5vh;padding:2.5vh 3.5vw;text-align:center;min-width:28vw}
+#res{font-size:7vh;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+#sub{font-size:2.6vh;color:#d1d5db;margin-top:.8vh;font-variant-numeric:tabular-nums}
+#dot{position:fixed;top:3vh;width:3vh;height:3vh;border-radius:50%;background:#fff}
+</style></head><body>
+<div id="bars">
+  <div class="row top"><i style="background:#c0c0c0"></i><i style="background:#c0c000"></i><i style="background:#00c0c0"></i><i style="background:#00c000"></i><i style="background:#c000c0"></i><i style="background:#c00000"></i><i style="background:#0000c0"></i></div>
+  <div class="row mid"><i style="background:#0000c0"></i><i style="background:#131313"></i><i style="background:#c000c0"></i><i style="background:#131313"></i><i style="background:#00c0c0"></i><i style="background:#131313"></i><i style="background:#c0c0c0"></i></div>
+  <div class="row bot"><i style="background:#00214c"></i><i style="background:#fff"></i><i style="background:#32006a"></i><i style="background:#131313"></i><i style="background:#090909"></i><i style="background:#131313"></i><i style="background:#1d1d1d"></i><i style="background:#131313"></i></div>
+</div>
+<canvas id="grid"></canvas>
+<div id="dot"></div>
+<div id="info"><div id="res"></div><div id="sub"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+function draw(){const c=$('grid'),d=devicePixelRatio||1,w=innerWidth*d,h=innerHeight*d;c.width=w;c.height=h;
+  const x=c.getContext('2d');x.strokeStyle='rgba(255,255,255,.55)';x.lineWidth=Math.max(1,d);
+  const step=h/12;x.beginPath();
+  for(let gx=w/2%step;gx<w;gx+=step){x.moveTo(gx,0);x.lineTo(gx,h);}
+  for(let gy=h/2%step;gy<h;gy+=step){x.moveTo(0,gy);x.lineTo(w,gy);}
+  x.stroke();
+  x.lineWidth=3*d;x.strokeStyle='#fff';x.beginPath();x.arc(w/2,h/2,h*.42,0,7);x.stroke();
+  x.strokeRect(1.5*d,1.5*d,w-3*d,h-3*d); // the edge: overscan cuts it off
+  $('res').textContent=Math.round(screen.width*d)+' × '+Math.round(screen.height*d);}
+addEventListener('resize',draw);draw();
+let t0=performance.now();
+function frame(t){const p=((t-t0)/4000)%1;$('dot').style.left=(3+p*91)+'vw';
+  $('sub').textContent='roomnode test pattern · '+new Date().toLocaleTimeString();requestAnimationFrame(frame);}
+requestAnimationFrame(frame);
+</script></body></html>

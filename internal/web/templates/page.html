@@ -6,7 +6,7 @@
   {{if .CanRefresh}}
   <form method="post" action="/refresh" class="rn-mt">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="secondary small">Look for NDI sources again</button>
+    <button type="submit" class="secondary small">Scan for NDI sources</button>
     <small class="rn-muted">NDI sources on the network appear here by themselves; this checks right away.</small>
   </form>
   {{end}}
@@ -140,6 +140,15 @@
     </tbody></table>
   </details>
   {{end}}
+  <details class="rn-mt">
+    <summary>Install from a link</summary>
+    <p class="rn-muted rn-mt-s"><small>For testing a build that isn't released: a link to an update file (.raucb), starting with https://. Only files signed for roomnode install.</small></p>
+    <form method="post" action="/system/update" class="rn-upload">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <input type="url" name="url" required pattern="https://.*" placeholder="https://…/roomnode-nuc-….raucb" aria-label="Update file link">
+      <button type="submit" class="secondary" data-confirm="Install the update from this link? The device restarts into it.">Install</button>
+    </form>
+  </details>
   <details class="rn-mt">
     <summary>Install from a file</summary>
     <p class="rn-muted rn-mt-s"><small>For a device without internet: an update file (.raucb) from a roomnode release. Only files signed for roomnode install.</small></p>
