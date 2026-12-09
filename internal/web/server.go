@@ -95,6 +95,9 @@ type Options struct {
 	Device func() DeviceInfo
 	// Identify shows something on the TV so a person can find the box.
 	Identify func() error
+	// BootLog returns the system log of this start, or of the one before
+	// (to read why an update failed and rolled back); nil hides it.
+	BootLog func(ctx context.Context, previous bool) ([]byte, error)
 	// Updates lists and installs software updates; nil hides them.
 	Updates *osupdate.Manager
 	// Media is the picture library (slides, logos, backgrounds); nil hides
@@ -186,6 +189,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
 	prot.HandleFunc("POST /media/upload", s.mediaUpload)
 	prot.HandleFunc("POST /system/update", s.updateSubmit)
+	prot.HandleFunc("GET /system/log", s.bootLog)
 	prot.HandleFunc("PUT /system/update/bundle", s.updateUpload)
 	prot.HandleFunc("GET /api/update", s.apiUpdate)
 	prot.HandleFunc("POST /media/delete", s.mediaDelete)
@@ -277,6 +281,7 @@ type page struct {
 	Zones     []string
 	Media     *mediaPage
 	Update    *osupdate.Info
+	BootLog   bool
 	// NetPending: new network settings must be confirmed by this time.
 	NetPending string
 }
@@ -670,6 +675,7 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		cancel()
 		p.Update = &in
 	}
+	p.BootLog = sp.Extra == "device" && s.o.BootLog != nil
 	le := s.o.Store.LoadErrors()
 	for _, bs := range sp.Blocks {
 		sec, ok := s.o.Store.Section(bs.Section)

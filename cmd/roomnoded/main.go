@@ -319,6 +319,9 @@ func main() {
 	webOpts.Zones = sysconf.Zones()
 	webOpts.Media = lib
 	webOpts.Updates = updMgr
+	if *addonHelper != "" {
+		webOpts.BootLog = addons.HelperClient{Socket: *addonHelper}.BootLog
+	}
 	webOpts.NDIReady = func() bool {
 		st, _ := ndiRuntime.Status().(ndi.Status)
 		return st.State == ndi.StateInstalled

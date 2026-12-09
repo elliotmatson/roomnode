@@ -6,6 +6,7 @@ package addons
 // anything that wasn't signed for roomnode.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -32,6 +33,26 @@ func (h *Helper) osUpdateStatus() helperResponse {
 	}
 	b, _ := json.Marshal(st)
 	return helperResponse{Out: b}
+}
+
+// bootLog returns the system log of this start ("current") or the one
+// before ("previous"), so a boot that failed and rolled back can be read
+// from the dashboard. Fixed arguments: the client picks only which start.
+func (h *Helper) bootLog(ctx context.Context, which string) helperResponse {
+	boot := "0"
+	switch which {
+	case "current":
+	case "previous":
+		boot = "-1"
+	default:
+		return errResp(errors.New("boot-log: name must be current or previous"))
+	}
+	out, err := exec.CommandContext(ctx, "journalctl", "--no-pager", "-q", "-o", "short-monotonic",
+		"-b", boot, "-n", "1500").CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return errResp(errors.New("boot-log: " + err.Error()))
+	}
+	return helperResponse{Out: out}
 }
 
 func (h *Helper) reboot() error {

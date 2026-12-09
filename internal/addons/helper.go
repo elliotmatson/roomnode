@@ -279,6 +279,8 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 		return h.osUpdateStatus()
 	case "reboot":
 		return errResp(h.reboot())
+	case "boot-log":
+		return h.bootLog(ctx, req.Name)
 	case "install":
 		// Only the pinned releases, by name: the client can't pick a URL.
 		return errResp(h.Installer.Install(ctx, req.Name))

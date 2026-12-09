@@ -140,6 +140,9 @@
     </tbody></table>
   </details>
   {{end}}
+  {{if $.BootLog}}
+  <p class="rn-mt"><small class="rn-muted">System log: <a href="/system/log" target="_blank">this start</a> · <a href="/system/log?boot=previous" target="_blank">previous start</a> (why an update was rolled back)</small></p>
+  {{end}}
   <details class="rn-mt">
     <summary>Install from a link</summary>
     <p class="rn-muted rn-mt-s"><small>For testing a build that isn't released: a link to an update file (.raucb), starting with https://. Only files signed for roomnode install.</small></p>

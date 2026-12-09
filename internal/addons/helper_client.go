@@ -203,6 +203,23 @@ func (c HelperClient) StartUpdate(ctx context.Context, r osupdate.Request) error
 	return c.simple(ctx, helperRequest{Op: "os-update", Data: b})
 }
 
+// BootLog returns the system log of the current start, or of the one
+// before it when previous is set.
+func (c HelperClient) BootLog(ctx context.Context, previous bool) ([]byte, error) {
+	name := "current"
+	if previous {
+		name = "previous"
+	}
+	r, err := c.call(ctx, helperRequest{Op: "boot-log", Name: name})
+	if err != nil {
+		return nil, err
+	}
+	if err := r.err("boot-log", ""); err != nil {
+		return nil, err
+	}
+	return r.Out, nil
+}
+
 // UpdateStatus reports the OS update in progress.
 func (c HelperClient) UpdateStatus(ctx context.Context) (osupdate.Status, error) {
 	r, err := c.call(ctx, helperRequest{Op: "os-update-status"})

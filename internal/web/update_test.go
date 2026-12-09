@@ -63,3 +63,31 @@ func TestDevicePageSoftwareUpdate(t *testing.T) {
 		t.Fatalf("request %+v", inst.req)
 	}
 }
+
+func TestBootLog(t *testing.T) {
+	var gotPrev bool
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("[]")) }))
+	defer gh.Close()
+	mgr := &osupdate.Manager{Releases: &osupdate.Releases{API: gh.URL, Repo: "o/r", Target: "roomnode-nuc"}, Current: "1.0.0", Inst: &fakeUpdater{}}
+	e := newEnv(t, func(e *env, o *Options) {
+		if err := e.store.Register(mgr); err != nil {
+			t.Fatal(err)
+		}
+		o.Updates = mgr
+		o.BootLog = func(_ context.Context, previous bool) ([]byte, error) {
+			gotPrev = previous
+			return []byte("kernel: hello\n"), nil
+		}
+	})
+	e.setupAndLogin()
+	resp, body := e.do("GET", "/system/log?boot=previous", nil, nil)
+	if resp.StatusCode != 200 || body != "kernel: hello\n" || !gotPrev {
+		t.Fatalf("got %d %q prev=%v", resp.StatusCode, body, gotPrev)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Fatalf("content type %q", ct)
+	}
+	if _, page := e.do("GET", "/system", nil, nil); !strings.Contains(page, "/system/log?boot=previous") {
+		t.Error("device page lacks the log link")
+	}
+}

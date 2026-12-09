@@ -12,6 +12,25 @@ import (
 	"github.com/elliotmatson/roomnode/internal/osupdate"
 )
 
+// bootLog shows the system log as plain text: ?boot=previous for the
+// start before this one.
+func (s *Server) bootLog(w http.ResponseWriter, r *http.Request) {
+	if s.o.BootLog == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	out, err := s.o.BootLog(ctx, r.URL.Query().Get("boot") == "previous")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(out)
+}
+
 // updateSubmit installs the chosen version (any on the channel list, so
 // going back works too).
 func (s *Server) updateSubmit(w http.ResponseWriter, r *http.Request) {
