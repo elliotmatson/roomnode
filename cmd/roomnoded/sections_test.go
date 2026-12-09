@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/elliotmatson/roomnode/internal/config"
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 )
 
 type secretSection struct{ key string }
@@ -33,5 +35,24 @@ func TestMaskSecrets(t *testing.T) {
 	}
 	if len(m.Fields()) != 1 {
 		t.Errorf("schema not forwarded")
+	}
+}
+
+func TestUpdateNotice(t *testing.T) {
+	if n := updateNotice(osupdate.Status{State: osupdate.StateDownloading, Version: "0.2.0", Percent: 40}); n == nil ||
+		n.Title != "Updating" || n.Percent != 40 || !strings.Contains(n.Detail, "Downloading 0.2.0") {
+		t.Fatalf("downloading: %+v", n)
+	}
+	if n := updateNotice(osupdate.Status{State: osupdate.StateInstalling, Version: "roomnode-nuc-x.raucb"}); n == nil ||
+		strings.Contains(n.Detail, ".raucb") || n.Percent != -1 {
+		t.Fatalf("installing from a file: %+v", n)
+	}
+	if n := updateNotice(osupdate.Status{State: osupdate.StateInstalled}); n == nil || n.Title != "Restarting" {
+		t.Fatalf("installed: %+v", n)
+	}
+	for _, s := range []string{osupdate.StateFailed, osupdate.StateIdle} {
+		if n := updateNotice(osupdate.Status{State: s}); n != nil {
+			t.Fatalf("%s: %+v", s, n)
+		}
 	}
 }

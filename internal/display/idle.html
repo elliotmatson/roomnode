@@ -64,6 +64,14 @@ main:not(.cal)~#foot{justify-content:center}
 #i-name{font-size:15vh;font-weight:700;line-height:1.05;letter-spacing:-.02em;max-width:90vw;overflow-wrap:anywhere}
 #i-kick{color:#bfdbfe}
 #i-ips{font-size:6vh;font-variant-numeric:tabular-nums;opacity:.9}
+#n-title{font-size:9vh;font-weight:600;letter-spacing:-.02em}
+#n-detail{font-size:3.6vh;color:#d1d5db}
+#n-bar{width:40vw;height:1.2vh;border-radius:1vh;background:var(--card);border:1px solid var(--line);overflow:hidden;display:none}
+#n-fill{height:100%;width:0;background:var(--accent);transition:width .8s}
+.spin{width:7vh;height:7vh;position:relative}
+.spin i{position:absolute;left:50%;top:50%;width:1.1vh;height:1.1vh;margin:-.55vh;border-radius:50%;background:#f5f7fa;opacity:.15;
+  animation:spin 1s linear infinite}
+@keyframes spin{0%{opacity:1}100%{opacity:.15}}
 </style></head><body>
 <div id="bg"></div><div id="bgimg"></div>
 <main id="main">
@@ -90,6 +98,12 @@ main:not(.cal)~#foot{justify-content:center}
   <div class="kicker" id="i-kick">This is</div>
   <div id="i-name"></div>
   <div id="i-ips"></div>
+</div>
+<div id="notice" class="layer">
+  <div class="spin" id="n-spin"></div>
+  <div id="n-title"></div>
+  <div id="n-bar"><div id="n-fill"></div></div>
+  <div id="n-detail"></div>
 </div>
 <div id="pin" class="layer">
   <div class="kicker" id="pin-who">AirPlay code</div>
@@ -138,9 +152,12 @@ if(i.show_info){foot.append(chip('name',i.hostname,'Name'));if(ips.length)foot.a
 $('logo').style.display=i.logo?'block':'none';
 $('pin').classList.toggle('on',!!i.code);
 if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirPlay code for '+i.client):'AirPlay code';}
-$('ident').classList.toggle('on',!!i.identify&&!i.code);
+const n=i.notice;$('notice').classList.toggle('on',!!n&&!i.code);
+if(n){$('n-title').textContent=n.title||'';$('n-detail').textContent=n.detail||'';
+  const bar=n.percent>=0;$('n-bar').style.display=bar?'block':'none';if(bar)$('n-fill').style.width=Math.min(100,n.percent)+'%';}
+$('ident').classList.toggle('on',!!i.identify&&!i.code&&!n);
 if(i.identify){$('i-name').textContent=i.hostname;$('i-ips').textContent=ips.join('   ');}
-$('setup').classList.toggle('on',!!i.setup&&!i.code&&!i.identify);
+$('setup').classList.toggle('on',!!i.setup&&!i.code&&!i.identify&&!n);
 if(i.setup){$('s-host').textContent=i.hostname;
 $('s-code').textContent=i.setup_code||'';$('s-step2').style.display=i.setup_code?'':'none';
 const box=$('s-urls');box.textContent='';let us=i.urls||[];if(us.some(u=>!u.includes('[')))us=us.filter(u=>!u.includes('['));us.slice(0,3).forEach((u,n)=>{const d=document.createElement('div');d.className=n?'url alt':'url';d.textContent=n?'or '+u:u;box.appendChild(d);});
@@ -148,5 +165,9 @@ if(!(i.urls||[]).length){const d=document.createElement('div');d.className='url'
 const key=(i.urls||[])[0]||'';if(i.qr&&key!==qrFor){qrFor=key;$('qr').src='/idle/qr.svg?u='+encodeURIComponent(key);}
 $('qr').style.display=i.qr?'block':'none';}
 }catch(e){}}
+// The notice's turning dots: 12 around a circle, each fading after it
+// lights, one step apart (like the boot screen).
+(()=>{const s=$('n-spin');for(let k=0;k<12;k++){const d=document.createElement('i');const a=k/12*2*Math.PI;
+  d.style.transform=`translate(${Math.sin(a)*2.6}vh,${-Math.cos(a)*2.6}vh)`;d.style.animationDelay=(k/12-1)+'s';s.appendChild(d);}})();
 tick();info();setInterval(tick,1000);setInterval(info,2000);
 </script></body></html>

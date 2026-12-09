@@ -112,6 +112,8 @@ type IdleInfo struct {
 	CalendarTitle string      `json:"calendar_title,omitempty"`
 	Calendar      []IdleEvent `json:"calendar,omitempty"`
 	Background    bool        `json:"background,omitempty"`
+	// Notice is shown full screen (an update in progress).
+	Notice *Notice `json:"notice,omitempty"`
 }
 
 // IdleEvent is one calendar event on the idle screen.
@@ -144,6 +146,7 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 		}
 	}
 	in.Identify = m.identifying(fromPage)
+	in.Notice = m.currentNotice()
 	if m.opt.Timezone != nil {
 		in.Timezone = m.opt.Timezone()
 	}

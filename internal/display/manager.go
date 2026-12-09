@@ -114,6 +114,10 @@ type Manager struct {
 	identifyUntil time.Time
 	identifySeen  chan struct{}
 
+	// notice, when set, is shown full screen on the idle screen (a
+	// software update in progress, say).
+	notice *Notice
+
 	kick       chan struct{}
 	statusKick chan struct{}
 }
@@ -502,6 +506,11 @@ func (m *Manager) reconcile() error {
 		}
 		d = Decision{Show: "Idle", Rule: -1, Reason: "showing this device's name (Identify)", Recheck: left}
 	}
+	// A notice (an update in progress) takes the idle screen; an AirPlay
+	// code, below, still goes above it.
+	if m.notice != nil {
+		d = Decision{Show: "Idle", Rule: -1, Reason: "showing: " + m.notice.Title, Recheck: d.Recheck}
+	}
 	// A phone asking for the AirPlay code: show it on the idle screen
 	// (which displays it large) until the phone connects or gives up.
 	if ap := m.players[sources.KindAirPlay]; ap != nil {
@@ -844,6 +853,48 @@ func (m *Manager) AirPlay() AirPlayInfo {
 		in.Running, in.Connected, in.Code, in.Client = st.Running, st.Connected, st.PIN, st.Client
 	}
 	return in
+}
+
+// Notice is a message shown full screen on the idle screen, over whatever
+// was showing, until cleared: a software update in progress.
+type Notice struct {
+	Title  string `json:"title"`            // "Updating"
+	Detail string `json:"detail,omitempty"` // "Downloading 0.2.0"
+	// Percent draws a progress bar (0-100); -1 for none.
+	Percent int `json:"percent"`
+}
+
+// SetNotice shows n full screen on the idle screen, or with nil clears it
+// and goes back to what was showing. Setting the same notice again is
+// cheap.
+func (m *Manager) SetNotice(n *Notice) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	same := (n == nil && m.notice == nil) || (n != nil && m.notice != nil && *n == *m.notice)
+	if same {
+		return
+	}
+	if n != nil {
+		cp := *n
+		n = &cp
+	}
+	changesScreen := (n == nil) != (m.notice == nil)
+	m.notice = n
+	if changesScreen && m.started {
+		if err := m.reconcile(); err != nil {
+			m.log.Warn("display: showing notice", "err", err)
+		}
+	}
+}
+
+func (m *Manager) currentNotice() *Notice {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.notice == nil {
+		return nil
+	}
+	cp := *m.notice
+	return &cp
 }
 
 // Identify shows the device's name and network address full screen for

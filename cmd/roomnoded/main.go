@@ -169,6 +169,10 @@ func main() {
 		Zone:        idleZone,
 		StateFile:   filepath.Join(*stateDir, "update-tried.json"),
 	}
+	if dm != nil {
+		// The TV says it's updating, so nobody turns it off halfway.
+		updMgr.OnProgress = func(st osupdate.Status) { dm.SetNotice(updateNotice(st)) }
+	}
 	// Identify: the display shows the device's name for a while.
 	var identify func(context.Context, time.Duration) error
 	if dm != nil {
@@ -495,3 +499,27 @@ func (h helperUpdater) Install(ctx context.Context, u fleetapi.Update) error {
 }
 
 func (h helperUpdater) AfterInstall() { _ = h.inst.Reboot(context.Background()) }
+
+// updateNotice is what the screen shows for a software update's state
+// (nil: nothing, back to what was showing).
+func updateNotice(st osupdate.Status) *display.Notice {
+	v := st.Version
+	if strings.HasSuffix(v, ".raucb") {
+		v = "" // a file name (installed from a link or file): not worth showing
+	}
+	with := func(s string) string {
+		if v == "" {
+			return s
+		}
+		return s + " " + v
+	}
+	switch st.State {
+	case osupdate.StateDownloading:
+		return &display.Notice{Title: "Updating", Detail: with("Downloading") + " · don't turn off", Percent: st.Percent}
+	case osupdate.StateInstalling:
+		return &display.Notice{Title: "Updating", Detail: with("Installing") + " · don't turn off", Percent: -1}
+	case osupdate.StateInstalled:
+		return &display.Notice{Title: "Restarting", Detail: "The update is installed", Percent: -1}
+	}
+	return nil
+}

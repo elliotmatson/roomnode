@@ -103,3 +103,22 @@ func TestPagesRefuseOtherHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestNoticeShowsIdleThenReturns(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com"}`)
+	r.src.Select("Web")
+	eventually(t, func() bool { return r.showing() == "Web" })
+
+	r.m.SetNotice(&Notice{Title: "Updating", Detail: "Downloading", Percent: 10})
+	eventually(t, func() bool { return r.showing() == "Idle" })
+	if n := r.m.IdleInfo().Notice; n == nil || n.Title != "Updating" || n.Percent != 10 {
+		t.Fatalf("idle info notice %+v", n)
+	}
+	// Progress updates the notice without changing what's shown.
+	r.m.SetNotice(&Notice{Title: "Updating", Detail: "Downloading", Percent: 60})
+	if n := r.m.IdleInfo().Notice; n == nil || n.Percent != 60 || r.showing() != "Idle" {
+		t.Fatalf("notice %+v showing %s", n, r.showing())
+	}
+	r.m.SetNotice(nil)
+	eventually(t, func() bool { return r.showing() == "Web" && r.m.IdleInfo().Notice == nil })
+}

@@ -65,6 +65,10 @@ type Manager struct {
 	// version that failed or rolled back isn't tried every night.
 	StateFile string
 	Now       func() time.Time
+	// OnProgress, if set, is told the update's state at each check while
+	// it runs (every few seconds), and once more as it ends: StateFailed,
+	// or StateInstalled just before the restart. The display shows it.
+	OnProgress func(Status)
 
 	mu       sync.Mutex
 	set      Settings
@@ -310,6 +314,9 @@ func (m *Manager) watch() {
 		for i := 0; i < 2*60*60/3; i++ {
 			time.Sleep(3 * time.Second)
 			st, err := m.Inst.UpdateStatus(context.Background())
+			if err == nil && m.OnProgress != nil {
+				m.OnProgress(st)
+			}
 			if err != nil || st.Busy() {
 				continue
 			}
