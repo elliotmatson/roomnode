@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=roomnode
+Description=roomnode boot screen: the idle screen's background, a screen mark and what the device is doing.
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/roomnode
+ScriptFile=/usr/share/plymouth/themes/roomnode/roomnode.script

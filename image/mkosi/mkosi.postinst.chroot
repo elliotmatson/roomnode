@@ -67,6 +67,12 @@ if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
   # greetd provides display-manager.service; the banner stays on tty2+.
 fi
 
+# --- boot splash -------------------------------------------------------------
+# Before the initramfs is built: the theme goes into it.
+if command -v plymouth-set-default-theme >/dev/null; then
+  plymouth-set-default-theme roomnode
+fi
+
 # --- kernel + initramfs -----------------------------------------------------
 mapfile -t kvers < <(find /usr/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)
 [ "${#kvers[@]}" -gt 0 ] || { log "no kernel installed"; exit 1; }
@@ -133,7 +139,7 @@ arm64)
 
   cp /usr/lib/roomnode/config.txt "$boot/config.txt"
   # Slot A cmdline; the RAUC bundle hook rewrites this for slot B.
-  echo "console=tty1 root=/dev/disk/by-partlabel/roomnode-root-a rootfstype=erofs ro rootwait rauc.slot=A systemd.gpt_auto=0 quiet loglevel=3" \
+  echo "console=tty1 root=/dev/disk/by-partlabel/roomnode-root-a rootfstype=erofs ro rootwait rauc.slot=A systemd.gpt_auto=0 quiet loglevel=3 splash vt.global_cursor_default=0" \
     >"$boot/cmdline.txt"
   ;;
 esac

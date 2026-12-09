@@ -1,0 +1,55 @@
+# roomnode boot screen. The picture is also sway's background
+# (/usr/share/roomnode/splash.png), so the hand-over to the kiosk is seamless.
+
+sw = Window.GetWidth();
+sh = Window.GetHeight();
+
+bg = Image("splash.png");
+bg = bg.Scale(sw, sh);
+bgs = Sprite(bg);
+bgs.SetZ(-100);
+
+mode = Plymouth.GetMode();
+if (mode == "shutdown") word = "Shutting down";
+else if (mode == "reboot") word = "Restarting";
+else if (mode == "updates" || mode == "system-upgrade") word = "Updating";
+else word = "Starting";
+
+label = Sprite();
+label.SetZ(10);
+note = Sprite();
+note.SetZ(10);
+
+fontsize = Math.Int(sh / 40);
+font = "Sans " + fontsize;
+y = sh / 2 + sh * 0.13;
+
+fun draw_label(text) {
+  img = Image.Text(text, 0.82, 0.85, 0.9, 1, font);
+  label.SetImage(img);
+  label.SetX(Math.Int(sw / 2 - img.GetWidth() / 2));
+  label.SetY(Math.Int(y));
+}
+
+tick = 0;
+fun refresh() {
+  tick++;
+  dots = Math.Int(tick / 25) % 4;
+  text = word;
+  for (i = 0; i < dots; i++) text = text + ".";
+  # Pad so the word doesn't move as the dots change.
+  for (i = dots; i < 3; i++) text = text + " ";
+  draw_label(text);
+}
+Plymouth.SetRefreshFunction(refresh);
+
+# Messages from the system (a disk check, say) show under the label.
+fun message(text) {
+  img = Image.Text(text, 0.6, 0.65, 0.72, 1, "Sans " + Math.Int(fontsize * 0.7));
+  note.SetImage(img);
+  note.SetX(Math.Int(sw / 2 - img.GetWidth() / 2));
+  note.SetY(Math.Int(y + fontsize * 2.4));
+}
+Plymouth.SetDisplayMessageFunction(message);
+fun quiet() { note.SetImage(Image.Text("", 0, 0, 0, 0, font)); }
+Plymouth.SetHideMessageFunction(quiet);
