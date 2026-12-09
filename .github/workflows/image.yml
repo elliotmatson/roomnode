@@ -128,8 +128,22 @@ jobs:
 
       - name: version
         run: |
-          v="$(git describe --tags --always --dirty)"
-          echo "VERSION=${v#v}" >>"$GITHUB_ENV"
+          # Releases: the tag. Other builds: git describe ("0.1.0-beta.8-2-
+          # gabc1234") rewritten to sort just above its release and below
+          # the next: "0.1.0-beta.8.2.gabc1234", or "0.1.1-dev.2.gabc1234"
+          # after a stable release. ("8-2-gabc1234" as one label would sort
+          # above beta.9, and a device on it would never update again.)
+          v="$(git describe --tags --match 'v*' --always)"
+          v="${v#v}"
+          if [[ "$v" =~ ^(.+)-([0-9]+)-(g[0-9a-f]+)$ ]]; then
+            base="${BASH_REMATCH[1]}" n="${BASH_REMATCH[2]}" hash="${BASH_REMATCH[3]}"
+            if [[ "$base" == *-* ]]; then
+              v="$base.$n.$hash"
+            elif [[ "$base" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              v="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-dev.$n.$hash"
+            fi
+          fi
+          echo "VERSION=$v" >>"$GITHUB_ENV"
 
       - name: build disk image (mkosi)
         run: image/build.sh "${{ matrix.target }}"
