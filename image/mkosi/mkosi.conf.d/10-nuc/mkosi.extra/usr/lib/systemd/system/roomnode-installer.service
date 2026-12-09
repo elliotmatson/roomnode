@@ -11,7 +11,9 @@ ConditionKernelCommandLine=!roomnode.noinstall
 
 [Service]
 Type=oneshot
-ExecCondition=/usr/bin/roomnode-installer --check
+# The check only reads sysfs; never let it hold up the boot (it runs under
+# TimeoutStartSec=infinity, which the installer's own screen needs).
+ExecCondition=/usr/bin/timeout 30 /usr/bin/roomnode-installer --check
 ExecStart=/usr/bin/roomnode-installer
 StandardInput=tty-force
 StandardOutput=tty

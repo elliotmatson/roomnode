@@ -49,10 +49,16 @@ func main() {
 	live := installer.Live(string(cmdline))
 	boot, disks, err := discover(live)
 	if *check {
-		if err != nil || len(installer.Targets(disks, boot.Name)) == 0 {
-			os.Exit(1)
+		// Say why, in the journal: this decides whether the boot waits on
+		// the installer's screen.
+		var names []string
+		for _, d := range disks {
+			names = append(names, fmt.Sprintf("%s(usb=%v removable=%v %dMB)", d.Name, d.USB, d.Removable, d.Size>>20))
 		}
-		if !live && !installer.FromRemovable(disks, boot.Name) {
+		targets := installer.Targets(disks, boot.Name)
+		offer := err == nil && len(targets) > 0 && (live || installer.FromRemovable(disks, boot.Name))
+		log.Info("installer check", "offer", offer, "live", live, "boot", boot.Name, "disks", strings.Join(names, " "), "targets", len(targets), "err", err)
+		if !offer {
 			os.Exit(1)
 		}
 		os.Exit(0)
