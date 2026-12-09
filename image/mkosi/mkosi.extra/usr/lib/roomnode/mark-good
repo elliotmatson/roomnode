@@ -20,14 +20,34 @@ slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)
 version=$(. /usr/lib/os-release && echo "${IMAGE_VERSION:-unknown}")
 id="$slot $version"
 
+# x86-64: RAUC updates only the rootfs slots, never the EFI partition, so
+# its grub.cfg stays as installed (an older one has no "splash", say). Once
+# this slot is confirmed, its grub.cfg replaces the EFI partition's. Every
+# grub.cfg keeps the same grubenv contract, so the other slot still boots.
+ESP_CFG=/efi/EFI/BOOT/grub.cfg
+SLOT_CFG=/usr/lib/roomnode/esp/EFI/BOOT/grub.cfg
+sync_grub_cfg() {
+  [ -f "$SLOT_CFG" ] && [ -f "$ESP_CFG" ] || return 0
+  cmp -s "$SLOT_CFG" "$ESP_CFG" && return 0
+  if cp "$SLOT_CFG" "$ESP_CFG.new" && sync "$ESP_CFG.new" && mv -f "$ESP_CFG.new" "$ESP_CFG"; then
+    sync /efi
+    echo "mark-good: updated $ESP_CFG from slot $slot"
+  else
+    rm -f "$ESP_CFG.new"
+    echo "mark-good: could not update $ESP_CFG" >&2
+  fi
+}
+
 confirm() {
   rauc status mark-good booted
   mkdir -p "$(dirname "$STATE")"
   echo "$id" >"$STATE.tmp" && mv -f "$STATE.tmp" "$STATE"
+  sync_grub_cfg
 }
 
 if [ -f "$STATE" ] && [ "$(cat "$STATE")" = "$id" ]; then
   rauc status mark-good booted
+  sync_grub_cfg
   exit 0
 fi
 # Rolling back only makes sense if the other slot was confirmed before. On a
