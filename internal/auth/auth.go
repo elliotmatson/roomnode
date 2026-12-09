@@ -10,8 +10,10 @@ package auth
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -96,6 +99,10 @@ type Auth struct {
 	ForceSecureCookies bool
 	// HTTPClient is used for OIDC discovery, JWKS and token calls.
 	HTTPClient *http.Client
+	// SessionFile, if set, keeps logins across restarts (an update
+	// restarts the device). It holds hashes of the session tokens, so the
+	// file can't be used to log in. Call LoadSessions after setting it.
+	SessionFile string
 	// AllowOIDC enables single sign-on settings and login. roomnode devices
 	// leave it off (log in to the orchestrator for SSO); stored OIDC
 	// settings from older versions are then ignored and dropped.
@@ -269,6 +276,7 @@ func (a *Auth) Set(raw json.RawMessage) error {
 		if a.hash != "" {
 			// Password changed: log everyone out.
 			a.sessions = map[string]*Session{}
+			a.saveLocked()
 		}
 		a.hash = newHash
 	}
@@ -462,7 +470,8 @@ func (a *Auth) StartSession(w http.ResponseWriter, r *http.Request, user string)
 	exp := a.now().Add(time.Duration(hours) * time.Hour)
 	s := &Session{User: user, CSRF: csrf, Expires: exp}
 	a.gcLocked()
-	a.sessions[tok] = s
+	a.sessions[sessionKey(tok)] = s
+	a.saveLocked()
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
@@ -481,7 +490,8 @@ func (a *Auth) StartSession(w http.ResponseWriter, r *http.Request, user string)
 func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(cookieName); err == nil {
 		a.mu.Lock()
-		delete(a.sessions, c.Value)
+		delete(a.sessions, sessionKey(c.Value))
+		a.saveLocked()
 		a.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1,
@@ -496,16 +506,67 @@ func (a *Auth) SessionFor(r *http.Request) (*Session, bool) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s, ok := a.sessions[c.Value]
+	s, ok := a.sessions[sessionKey(c.Value)]
 	if !ok {
 		return nil, false
 	}
 	if !a.now().Before(s.Expires) {
-		delete(a.sessions, c.Value)
+		delete(a.sessions, sessionKey(c.Value))
 		return nil, false
 	}
 	cp := *s
 	return &cp, true
+}
+
+// sessionKey is how a session token is stored: its SHA-256, so neither
+// the map nor the session file holds a usable cookie.
+func sessionKey(tok string) string {
+	h := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(h[:])
+}
+
+// LoadSessions reads the logins kept in SessionFile.
+func (a *Auth) LoadSessions() {
+	if a.SessionFile == "" {
+		return
+	}
+	b, err := os.ReadFile(a.SessionFile)
+	if err != nil {
+		return
+	}
+	var m map[string]*Session
+	if err := json.Unmarshal(b, &m); err != nil {
+		a.log.Warn("session file unreadable; everyone logs in again", "err", err)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := a.now()
+	for k, s := range m {
+		if s != nil && now.Before(s.Expires) && len(k) == 64 {
+			a.sessions[k] = s
+		}
+	}
+}
+
+// saveLocked writes the sessions to SessionFile (0600, atomically).
+func (a *Auth) saveLocked() {
+	if a.SessionFile == "" {
+		return
+	}
+	a.gcLocked()
+	b, err := json.Marshal(a.sessions)
+	if err != nil {
+		return
+	}
+	tmp := a.SessionFile + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		a.log.Warn("saving logins failed", "err", err)
+		return
+	}
+	if err := os.Rename(tmp, a.SessionFile); err != nil {
+		a.log.Warn("saving logins failed", "err", err)
+	}
 }
 
 func (a *Auth) gcLocked() {

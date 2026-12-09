@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -410,5 +412,39 @@ func TestCheckCurrent(t *testing.T) {
 	}
 	if err := a.CheckCurrent(r, "wrong"); err != ErrWrongCurrent {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSessionsSurviveRestart(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sessions.json")
+	a := New(nil)
+	a.SessionFile = file
+	rec := httptest.NewRecorder()
+	if _, err := a.StartSession(rec, httptest.NewRequest("GET", "/", nil), AdminUser); err != nil {
+		t.Fatal(err)
+	}
+	cookie := rec.Result().Cookies()[0]
+	b, _ := os.ReadFile(file)
+	if strings.Contains(string(b), cookie.Value) {
+		t.Fatal("session file holds the raw token")
+	}
+	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode())
+	}
+	b2 := New(nil)
+	b2.SessionFile = file
+	b2.LoadSessions()
+	req := httptest.NewRequest("GET", "/", nil)
+	req.AddCookie(cookie)
+	if _, ok := b2.SessionFor(req); !ok {
+		t.Fatal("login lost across restart")
+	}
+	// Logging out removes it from the file too.
+	b2.Logout(httptest.NewRecorder(), req)
+	c := New(nil)
+	c.SessionFile = file
+	c.LoadSessions()
+	if _, ok := c.SessionFor(req); ok {
+		t.Fatal("logged-out session came back")
 	}
 }

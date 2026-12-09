@@ -114,6 +114,9 @@ func main() {
 	// Config store and the sections every feature exposes.
 	authn := auth.New(log)
 	authn.ForceSecureCookies = *secureCookies
+	// Logins survive restarts (updates restart the device).
+	authn.SessionFile = filepath.Join(*stateDir, "sessions.json")
+	authn.LoadSessions()
 	cfg := store.New(*configPath, log)
 
 	// One screen capturer (cached ~2 s) serves both the dashboard preview
