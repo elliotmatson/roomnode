@@ -543,3 +543,22 @@ func TestAllSectionsHaveFieldsAndUniqueNames(t *testing.T) {
 		t.Errorf("got %d sections", len(seen))
 	}
 }
+
+// The helper accepts the Satellite file roomnode writes when no Companion
+// address is set (Companion connects to the device instead), and still
+// rejects a file roomnode wouldn't write.
+func TestCheckSatelliteConfigWithoutHost(t *testing.T) {
+	old := hostname
+	hostname = func() (string, error) { return "room-101", nil }
+	defer func() { hostname = old }()
+	key := "satellite/" + satelliteConfigFile
+	if err := checkGeneratedConfig(key, satelliteConfig(SatelliteSettings{})); err != nil {
+		t.Fatalf("no-host file rejected: %v", err)
+	}
+	if err := checkGeneratedConfig(key, satelliteConfig(SatelliteSettings{Host: "10.0.0.5", Port: 16622})); err != nil {
+		t.Fatalf("file with host rejected: %v", err)
+	}
+	if err := checkGeneratedConfig(key, []byte(`{"remoteIp":"10.0.0.5","remotePort":0}`+"\n")); err == nil {
+		t.Fatal("host without a valid port accepted")
+	}
+}

@@ -63,11 +63,15 @@ func checkGeneratedConfig(key string, data []byte) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		s := SatelliteSettings{Host: c.RemoteIP, Port: c.RemotePort, DeviceName: c.InstallationName}
-		if err := validHost("host", s.Host); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		if err := validPort("port", s.Port); err != nil {
-			return fmt.Errorf("%s: %w", key, err)
+		// No address is allowed: Companion connects to the device instead
+		// (Surfaces -> Remote Satellite), and the file has no remote keys.
+		if s.Host != "" {
+			if err := validHost("host", s.Host); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			if err := validPort("port", s.Port); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
 		}
 		if err := safeText("device_name", s.DeviceName, 64); err != nil {
 			return fmt.Errorf("%s: %w", key, err)
