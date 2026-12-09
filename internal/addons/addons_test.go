@@ -562,3 +562,14 @@ func TestCheckSatelliteConfigWithoutHost(t *testing.T) {
 		t.Fatal("host without a valid port accepted")
 	}
 }
+
+// Companion and Satellite run as throwaway users with no home folder; Node
+// needs one (os.homedir), so the units give them their state directory.
+func TestDownloadedUnitsSetHome(t *testing.T) {
+	if u := satelliteUnit("/x/satellite"); !strings.Contains(u, "Environment=HOME=%S/roomnode-satellite\n") {
+		t.Errorf("satellite unit:\n%s", u)
+	}
+	if u := companionUnit(CompanionSettings{AdminPort: 8000, AdminAddress: "0.0.0.0"}, "/x/companion/current"); !strings.Contains(u, "Environment=HOME=%S/roomnode-companion\n") {
+		t.Errorf("companion unit:\n%s", u)
+	}
+}

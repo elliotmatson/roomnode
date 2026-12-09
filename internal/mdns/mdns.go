@@ -31,7 +31,7 @@ const (
 	typeSRV = 33
 )
 
-// Browse asks for service (e.g. "_companion-satellite._tcp") and collects
+// Browse asks for service (e.g. "_comp-sat-tcp._tcp") and collects
 // answers until wait has passed.
 //
 // Replies are read by hand, label by label: instance names may contain
