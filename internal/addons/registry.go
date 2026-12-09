@@ -51,7 +51,9 @@ func AdoptAll(ctx context.Context, sections []config.Section) {
 }
 
 // AutoUpdater is implemented by add-ons that can follow a Bitfocus channel.
-type AutoUpdater interface{ AutoUpdate(ctx context.Context) error }
+type AutoUpdater interface {
+	AutoUpdate(ctx context.Context) error
+}
 
 // Automatic add-on updates run in this window, local time (hours).
 const autoUpdateFrom, autoUpdateTo = 2, 5
