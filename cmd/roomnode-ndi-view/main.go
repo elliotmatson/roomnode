@@ -23,6 +23,7 @@ import (
 	"net"
 	"os/signal"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -103,11 +104,23 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 	// ("no video") after noVideoAfter, instead of looking connected.
 	lastVideo, lost := time.Now(), false
 	seen := false
+	// Until video arrives, report every few seconds whether NDI has a
+	// connection and what the receiver gets, to tell "can't reach the
+	// sender" from "connected but no frames".
+	counts := map[int32]int{}
+	lastReport := time.Now()
 	var v ndiVideoFrame
 	var a ndiAudioFrame
 	var buf []byte
 	for ctx.Err() == nil {
-		switch l.recvCapture(recv, &v, &a, 0, 500) {
+		kind := l.recvCapture(recv, &v, &a, 0, 500)
+		counts[kind]++
+		if !seen && time.Since(lastReport) >= 5*time.Second {
+			log.Printf("waiting for video: %d connection(s); %s", l.recvConns(recv), captureSummary(counts))
+			clear(counts)
+			lastReport = time.Now()
+		}
+		switch kind {
 		case frameVideo:
 			lastVideo = time.Now()
 			format, bpp, ok := videoFormat(v.fourCC)
@@ -164,6 +177,27 @@ func findSender(ctx context.Context, source string) string {
 		}
 	}
 	return ""
+}
+
+// captureSummary describes what recv_capture returned, e.g.
+// "nothing 10, status change 1".
+func captureSummary(c map[int32]int) string {
+	names := map[int32]string{frameNone: "nothing", frameVideo: "video", frameAudio: "audio",
+		3: "metadata", frameError: "error", frameStatusChng: "status change", 101: "source change"}
+	var keys []int32
+	for k := range c {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	var parts []string
+	for _, k := range keys {
+		n := names[k]
+		if n == "" {
+			n = fmt.Sprintf("type %d", k)
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", n, c[k]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // packRows copies h rows of rowBytes from src (rows stride bytes apart)

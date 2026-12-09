@@ -38,10 +38,33 @@ const (
 // libraries reject as invalid host names.
 func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance, error) {
 	svc := splitName(strings.TrimSuffix(service, ".") + ".local")
-	q := query(svc)
+	rs := newRecords()
+	if err := ask(ctx, query(svc, typePTR), wait, rs, svc); err != nil {
+		return nil, err
+	}
+	// A reply can name the host (SRV) without its address. Then ask for
+	// the host's address rather than use the replier's: an mDNS reflector
+	// on another subnet answers for hosts that aren't it.
+	var hosts [][]string
+	asked := map[string]bool{}
+	for k := range rs.ptr {
+		if s, ok := rs.srv[k]; ok && rs.addr[key(s.target)] == "" && !asked[key(s.target)] {
+			asked[key(s.target)] = true
+			hosts = append(hosts, s.target)
+		}
+	}
+	for _, h := range hosts {
+		_ = ask(ctx, query(h, typeA), wait/2, rs, svc)
+	}
+	return rs.instances(svc), nil
+}
+
+// ask sends q (twice: a packet can be lost) and reads replies into rs
+// until wait has passed.
+func ask(ctx context.Context, q []byte, wait time.Duration, rs *records, svc []string) error {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer conn.Close()
 	// Closing the socket ends a write or read that ignores the deadline
@@ -54,7 +77,7 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 	}
 	_ = conn.SetDeadline(deadline)
 	if _, err := conn.WriteToUDP(q, group); err != nil {
-		return nil, err
+		return err
 	}
 	// Ask twice: a packet can be lost.
 	go func() {
@@ -62,7 +85,6 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 		_, _ = conn.WriteToUDP(q, group)
 	}()
 
-	rs := newRecords()
 	buf := make([]byte, 9000)
 	for {
 		n, from, err := conn.ReadFromUDP(buf)
@@ -71,7 +93,7 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 		}
 		rs.add(buf[:n], svc, from.IP)
 	}
-	return rs.instances(svc), nil
+	return nil
 }
 
 // records is what the replies said, by lower-cased name key.
@@ -171,12 +193,12 @@ func (rs *records) instances(svc []string) []Instance {
 
 func splitName(s string) []string { return strings.Split(strings.Trim(s, "."), ".") }
 
-// query is a PTR question for name, from an ephemeral port (legacy
-// unicast), so answers come straight back to us.
-func query(name []string) []byte {
+// query is a question of type qtype for name, from an ephemeral port
+// (legacy unicast), so answers come straight back to us.
+func query(name []string, qtype byte) []byte {
 	b := []byte{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0}
 	b = appendName(b, name)
-	return append(b, 0, typePTR, 0, 1)
+	return append(b, 0, qtype, 0, 1)
 }
 
 func appendName(b []byte, labels []string) []byte {

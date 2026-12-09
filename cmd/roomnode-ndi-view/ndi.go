@@ -92,6 +92,7 @@ type lib struct {
 	recvFreeV   func(recv uintptr, v *ndiVideoFrame)
 	recvFreeA   func(recv uintptr, a *ndiAudioFrame)
 	recvDestroy func(recv uintptr)
+	recvConns   func(recv uintptr) int32 // NDIlib_recv_get_no_connections
 }
 
 // findLib returns the newest libndi.so.N in dir.
@@ -131,12 +132,13 @@ func loadLib(path string) (*lib, error) {
 	}
 	l := &lib{}
 	for name, fn := range map[string]any{
-		"NDIlib_initialize":         &l.initialize,
-		"NDIlib_recv_create_v3":     &l.recvCreate,
-		"NDIlib_recv_capture_v3":    &l.recvCapture,
-		"NDIlib_recv_free_video_v2": &l.recvFreeV,
-		"NDIlib_recv_free_audio_v3": &l.recvFreeA,
-		"NDIlib_recv_destroy":       &l.recvDestroy,
+		"NDIlib_initialize":              &l.initialize,
+		"NDIlib_recv_create_v3":          &l.recvCreate,
+		"NDIlib_recv_capture_v3":         &l.recvCapture,
+		"NDIlib_recv_free_video_v2":      &l.recvFreeV,
+		"NDIlib_recv_free_audio_v3":      &l.recvFreeA,
+		"NDIlib_recv_destroy":            &l.recvDestroy,
+		"NDIlib_recv_get_no_connections": &l.recvConns,
 	} {
 		if _, err := purego.Dlsym(h, name); err != nil {
 			return nil, fmt.Errorf("%s: %s missing (NDI 5 or newer needed): %w", path, name, err)
