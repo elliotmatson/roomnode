@@ -347,6 +347,18 @@ config can never cause a reboot loop.
   `roomnode-<target>-<ver>.img.xz`, `.raucb`, `.sha256`, and for the NUC
   the installer `.iso`. Tags publish them as a GitHub release. **Needs the signing secrets above for tags.**
 
+### Test builds
+
+To try a change on a device without a versioned release, run the image
+workflow by hand (`gh workflow run image.yml --ref main`). Its update
+bundles replace the ones on the `test` prerelease, at
+`https://github.com/elliotmatson/roomnode/releases/download/test/roomnode-<target>-<ver>.raucb`
+(the run's summary lists the links). Install one from the device's Device
+page, under **Install from a link**. Devices never offer the test build as
+an update. A test build's version (`git describe`, e.g.
+`0.1.0-beta.8-2-gabc1234`) sorts above the release it came from, so a
+device on it isn't auto-updated back until a newer release is out.
+
 ## Packages
 
 Base (all targets): systemd, systemd-repart, NetworkManager, avahi, OpenSSH,

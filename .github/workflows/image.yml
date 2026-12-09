@@ -3,6 +3,10 @@ name: image
 # Builds flashable disk images and signed RAUC bundles for every target.
 # Tags (v*) also publish a GitHub release; tags with a "-" (v1.2.0-beta.1)
 # are prereleases, which devices offer only on the beta update channel.
+# A manual run (workflow_dispatch) replaces the update bundles on the one
+# "test" prerelease instead: install one on a device with "Install from a
+# link". Devices never offer it as an update (its files aren't named after
+# its tag).
 #
 # Secrets (repository or "release" environment):
 #   RAUC_SIGNING_CERT  PEM certificate used to sign bundles
@@ -21,6 +25,11 @@ on:
       - "image/**"
       - ".github/workflows/image.yml"
   workflow_dispatch:
+    inputs:
+      test_release:
+        description: Put the update bundles on the "test" prerelease
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -192,3 +201,38 @@ jobs:
           # channel offer them; "latest" stays the newest stable release.
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ !contains(github.ref_name, '-') }}
+
+  test-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.test_release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: roomnode-{nuc,pi4,pi5}
+          path: dist
+          merge-multiple: true
+      - name: replace the bundles on the "test" prerelease
+        run: |
+          cd dist
+          ls -lh
+          short=$(echo "$GITHUB_SHA" | cut -c1-7)
+          notes="Test build of ${GITHUB_REF_NAME} at ${short}, not a release. Install a bundle on a device with Install from a link (Device page)."
+          if ! gh release view test >/dev/null 2>&1; then
+            gh release create test --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Test build" --notes "$notes"
+          else
+            gh release edit test --prerelease --latest=false --notes "$notes"
+          fi
+          for a in $(gh release view test --json assets -q '.assets[].name'); do
+            gh release delete-asset test "$a" -y
+          done
+          gh release upload test ./*.raucb ./*.sha256
+          for f in ./*.raucb; do
+            echo "https://github.com/${GH_REPO}/releases/download/test/${f#./}"
+          done >>"$GITHUB_STEP_SUMMARY"
