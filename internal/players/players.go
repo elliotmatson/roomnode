@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -448,9 +449,24 @@ func NewChromium(kind sources.Kind, cfg ChromiumConfig, c Common) *Chromium {
 		if url == "" {
 			return Cmd{}, fmt.Errorf("%s: no URL configured: %w", kind, ErrNotConfigured)
 		}
-		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.env()}, nil
+		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.env(),
+			Before: func() { clearProfileLock(cfg.ProfileDir) }}, nil
 	}
 	return ch
+}
+
+// clearProfileLock removes Chromium's profile lock. Each profile belongs
+// to one player, which stops its Chromium before starting another, so a
+// lock left behind is always stale. Chromium refuses a lock naming another
+// host name, as it does after a reboot that renamed the device, and would
+// otherwise never start again.
+func clearProfileLock(dir string) {
+	if dir == "" {
+		return
+	}
+	for _, f := range []string{"SingletonLock", "SingletonSocket", "SingletonCookie"} {
+		_ = os.Remove(filepath.Join(dir, f))
+	}
 }
 
 // Args returns the chromium command line for url.

@@ -3,7 +3,10 @@ package players
 import (
 	"context"
 	"errors"
+	"github.com/elliotmatson/roomnode/internal/sources"
 	"io"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -325,4 +328,21 @@ func TestNDIViewerStatusLines(t *testing.T) {
 	io.WriteString(p.out, "roomnode-ndi: video 1280x720 50/1\n")
 	eventually(t, func() bool { return n.Status().Resolution == "1280x720" && n.Status().FrameRate == "50" })
 	n.Stop()
+}
+
+func TestChromiumClearsStaleProfileLock(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "SingletonLock")
+	if err := os.Symlink("roomnode-6b06d8-838", lock); err != nil {
+		t.Fatal(err)
+	}
+	ch := NewChromium(sources.KindIdle, ChromiumConfig{ProfileDir: dir}, Common{})
+	cmd, err := ch.build("http://127.0.0.1/idle/")
+	if err != nil || cmd.Before == nil {
+		t.Fatalf("cmd %+v err %v", cmd, err)
+	}
+	cmd.Before()
+	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
+		t.Fatal("stale SingletonLock left behind")
+	}
 }

@@ -19,6 +19,8 @@ type Cmd struct {
 	Path string
 	Args []string
 	Env  []string // appended to the parent environment
+	// Before, if set, runs before each start (and restart).
+	Before func() `json:"-"`
 }
 
 func (c Cmd) String() string { return fmt.Sprint(append([]string{c.Path}, c.Args...)) }
@@ -174,6 +176,9 @@ func (s *Supervisor) loop(ctx context.Context, cmd Cmd, done chan struct{}) {
 	for {
 		began := time.Now()
 		lw := &lineWriter{fn: s.OnLine}
+		if cmd.Before != nil {
+			cmd.Before()
+		}
 		p, err := s.Start(cmd, lw)
 		if err != nil {
 			s.Log.Error("player start failed", "player", s.Name, "cmd", cmd.String(), "err", err)
