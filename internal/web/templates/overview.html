@@ -39,18 +39,6 @@
       <div class="rn-card-actions"><a class="rn-icon-btn" href="/settings/fleet" title="Orchestrator settings" aria-label="Orchestrator settings">{{template "icon-gear"}}</a></div>
     </article>
     {{end}}{{end}}
-    <article class="rn-card rn-svc">
-      <div class="rn-card-head"><h3>This device</h3></div>
-      <dl class="rn-kv">
-        {{range $o.Interfaces}}{{if .IPs}}<dt>{{.Name}}</dt><dd>{{index .IPs 0}}</dd>{{end}}{{end}}
-        {{if $o.Uptime}}<dt>Running for</dt><dd data-k="uptime">{{$o.Uptime}}</dd>{{end}}
-        {{if $o.Version}}<dt>Software</dt><dd>{{$o.Version}}</dd>{{end}}
-      </dl>
-      <div class="rn-card-actions">
-        <a class="rn-icon-btn" href="/system" title="Device settings" aria-label="Device settings">{{template "icon-gear"}}</a>
-        <a class="rn-icon-btn" href="/diagnostics" title="Diagnostics" aria-label="Diagnostics">{{template "icon-info"}}</a>
-      </div>
-    </article>
   </div>
 </section>
 {{end}}
