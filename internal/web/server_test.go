@@ -666,12 +666,12 @@ func TestDisplayGroupPages(t *testing.T) {
 	// Rotation is a select of numbers and comes back as a number.
 	_, body = e.do("GET", "/display/output", nil, nil)
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
-		"rotation": {"90"}, "resolution": {"1920x1080"}})
-	if resp.StatusCode != http.StatusSeeOther || dm.Get().(display.Settings).Rotation != 90 {
+		"rotation": {"90"}, "resolution": {"1920x1080"}, "switch_fade": {"1000"}})
+	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || g.SwitchFade != 1000 {
 		t.Fatalf("output: %d %s", resp.StatusCode, body)
 	}
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"output"},
-		"rotation": {"0"}, "resolution": {"big"}})
+		"rotation": {"0"}, "resolution": {"big"}, "switch_fade": {"600"}})
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t valid") {
 		t.Fatalf("bad resolution: %d", resp.StatusCode)
 	}

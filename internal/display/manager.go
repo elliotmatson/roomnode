@@ -99,9 +99,13 @@ type Manager struct {
 	// since waitSince.
 	waitFor   string
 	waitSince time.Time
-	outputs   []sway.Output
-	lastErr   error
-	recheck   *time.Timer
+	// winIDs are each kind's windows, as last seen; onScreen is the kind
+	// whose workspace was last put on screen.
+	winIDs   map[sources.Kind][]int64
+	onScreen sources.Kind
+	outputs  []sway.Output
+	lastErr  error
+	recheck  *time.Timer
 
 	sinkMu sync.Mutex
 	sink   Sink
@@ -566,12 +570,75 @@ func (m *Manager) reconcile() error {
 		m.recheck = time.AfterFunc(d.Recheck+10*time.Millisecond, m.nudge)
 	}
 	if swayUp {
-		if err := m.comp.Run(strings.Join(append(placeCmds, "workspace "+workspace(m.shown.Kind)), "; ")); err != nil {
-			m.log.Warn("sway layout", "err", err)
-		}
+		m.switchTo(m.shown.Kind, placeCmds)
 	}
 	m.nudgeStatus()
 	return nil
+}
+
+// fadeFrame is the time between opacity steps of a fade; sleep waits
+// between them. Tests replace sleep.
+var (
+	fadeFrame = 30 * time.Millisecond
+	sleep     = time.Sleep
+)
+
+// airPlayFade caps the fade when AirPlay takes over or hands back the
+// screen: someone is waiting at the TV with their phone.
+const airPlayFade = 300 * time.Millisecond
+
+// switchTo runs the window placement commands and puts kind k's workspace
+// on screen. When it replaces another kind's windows and a fade is set,
+// the old windows fade to black (sway draws black behind a full-screen
+// window), the workspace switches, and the new windows fade in. The fade
+// runs with m.mu held, so nothing else changes the screen meanwhile.
+// Caller holds m.mu.
+func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
+	run := func(cmds ...string) {
+		if len(cmds) == 0 {
+			return
+		}
+		if err := m.comp.Run(strings.Join(cmds, "; ")); err != nil {
+			m.log.Warn("sway layout", "err", err)
+		}
+	}
+	ws := "workspace " + workspace(k)
+	from := m.onScreen
+	d := time.Duration(m.set.SwitchFade) * time.Millisecond
+	if k == sources.KindAirPlay || from == sources.KindAirPlay {
+		d = min(d, airPlayFade)
+	}
+	if from == "" || from == k || d <= 0 || len(m.winIDs[from]) == 0 || len(m.winIDs[k]) == 0 {
+		cmds := placeCmds
+		if from != k {
+			// Undo a fade an earlier switch didn't finish.
+			cmds = append(cmds, m.opacity(k, 1)...)
+		}
+		run(append(cmds, ws)...)
+		m.onScreen = k
+		return
+	}
+	run(placeCmds...)
+	steps := max(1, int(d/2/fadeFrame))
+	for i := steps - 1; i >= 0; i-- {
+		run(m.opacity(from, float64(i)/float64(steps))...)
+		sleep(fadeFrame)
+	}
+	run(append(append(m.opacity(k, 0), ws), m.opacity(from, 1)...)...)
+	m.onScreen = k
+	for i := 1; i <= steps; i++ {
+		sleep(fadeFrame)
+		run(m.opacity(k, float64(i)/float64(steps))...)
+	}
+}
+
+// opacity returns the sway commands setting kind k's windows' opacity.
+func (m *Manager) opacity(k sources.Kind, o float64) []string {
+	var cmds []string
+	for _, id := range m.winIDs[k] {
+		cmds = append(cmds, fmt.Sprintf("[con_id=%d] opacity %s", id, strconv.FormatFloat(o, 'f', 2, 64)))
+	}
+	return cmds
 }
 
 // settleTime is how long a new window is kept off screen after it has
@@ -699,6 +766,7 @@ func (m *Manager) placeWindows(now time.Time) (map[sources.Kind]bool, []string, 
 	}
 	present := map[sources.Kind]bool{}
 	seen := map[int64]bool{}
+	m.winIDs = map[sources.Kind][]int64{}
 	var cmds []string
 	for k, p := range m.players {
 		st := p.Status()
@@ -710,6 +778,7 @@ func (m *Manager) placeWindows(now time.Time) (map[sources.Kind]bool, []string, 
 			}
 			present[k] = true
 			seen[w.ID] = true
+			m.winIDs[k] = append(m.winIDs[k], w.ID)
 			if !m.placed[w.ID] {
 				c := fmt.Sprintf("[con_id=%d]", w.ID)
 				cmds = append(cmds, c+" move container to workspace "+workspace(k), c+" fullscreen enable")

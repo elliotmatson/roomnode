@@ -58,6 +58,9 @@ picked: a clock, a logo, a message, and the device's name and address.
 between sources on the **Status** tab, from Bitfocus Companion, or from the
 orchestrator. When you switch, the screen keeps showing the old source until
 the new one has a picture, so viewers don't see a blank or half-drawn screen.
+Then the old source fades to black and the new one fades in; **Screen output**
+› **Switching between sources** sets how long that takes, or turns it into a
+cut.
 
 ## 5. AirPlay (screen mirroring from Apple devices)
 

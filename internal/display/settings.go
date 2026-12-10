@@ -22,6 +22,9 @@ type Settings struct {
 	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic,
 	// glimagesink), "gl" (glimagesink) or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
+	// SwitchFade is how long, in milliseconds, switching sources takes:
+	// the old source fades to black and the new one fades in. 0 cuts.
+	SwitchFade int `json:"switch_fade"`
 
 	WebURL string `json:"web_url"`
 
@@ -78,6 +81,7 @@ var MediaRoot = "/var/lib/roomnode"
 // DefaultSettings returns the settings used before any config is stored.
 func DefaultSettings() Settings {
 	return Settings{
+		SwitchFade:       600,
 		SlidesDir:        "/var/lib/roomnode/slides",
 		SlidesInterval:   10,
 		SlidesTransition: "fade",
@@ -111,6 +115,9 @@ func (s Settings) Validate() error {
 	}
 	if !slices.Contains([]int{0, 90, 180, 270}, s.Rotation) {
 		errs = append(errs, errors.New("rotation must be 0, 90, 180 or 270 degrees"))
+	}
+	if s.SwitchFade < 0 || s.SwitchFade > 3000 {
+		errs = append(errs, errors.New("switching fade must be between 0 and 3 seconds"))
 	}
 	if s.Output != "" && !outputRE.MatchString(s.Output) {
 		errs = append(errs, fmt.Errorf("video output %q isn't valid: use an output name like HDMI-A-1", s.Output))
@@ -304,6 +311,9 @@ func (m *Manager) Fields() []config.Field {
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
 		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "string", Placeholder: "Automatic",
 			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
+		{Group: GroupOutput, Key: "switch_fade", Label: "Switching between sources", Type: "select", Required: true,
+			Choices: []config.Option{{Value: "0", Label: "Cut"}, {Value: "300", Label: "Quick fade through black"}, {Value: "600", Label: "Fade through black"}, {Value: "1000", Label: "Slow fade through black"}},
+			Help:    "The old source fades to black, then the new one fades in. AirPlay taking over always uses the quick fade."},
 		{Group: GroupOutput, Key: "video_sink", Label: "Video playback", Type: "select", Advanced: true,
 			Choices: []config.Option{{Value: "", Label: "Automatic"}, {Value: "gl", Label: "OpenGL"}, {Value: "wayland", Label: "Wayland"}},
 			Help:    "How AirPlay and NDI video is drawn. Automatic uses OpenGL; try Wayland if video shows a black screen."},

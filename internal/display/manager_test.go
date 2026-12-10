@@ -141,6 +141,9 @@ type rig struct {
 func newRig(t *testing.T, settings string) *rig {
 	t.Helper()
 	r := &rig{comp: &fakeComp{}, p: map[sources.Kind]*fakePlayer{}}
+	oldSleep := sleep
+	sleep = func(time.Duration) {}
+	t.Cleanup(func() { sleep = oldSleep })
 	for i, k := range kinds {
 		r.p[k] = &fakePlayer{kind: k, pid: 1000 + i}
 	}
@@ -203,7 +206,7 @@ func TestStartRunsBackgroundPlayers(t *testing.T) {
 }
 
 func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com"}`)
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":0}`)
 	if err := r.src.Select("Web"); err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +243,37 @@ func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
 	r.comp.addWindow(Window{ID: 78, PID: slides.pid})
 	r.m.nudge()
 	eventually(t, func() bool { return !web.isRunning() && strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+}
+
+func TestSwitchFadesThroughBlack(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":300}`)
+	old := settleTime
+	settleTime = time.Millisecond
+	t.Cleanup(func() { settleTime = old })
+	r.src.Select("Web")
+	r.comp.addWindow(Window{ID: 77, PID: r.p[sources.KindWeb].pid})
+	r.m.nudge()
+	eventually(t, func() bool { return strings.Contains(r.comp.all(), "workspace rn-web") })
+	r.src.Select("Slides")
+	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
+	time.Sleep(5 * time.Millisecond)
+	r.m.nudge()
+	eventually(t, func() bool { return r.comp.last() == "[con_id=78] opacity 1.00" })
+	all := r.comp.all()
+	// 300 ms: 5 steps of 30 ms out, then 5 in.
+	for _, want := range []string{
+		"[con_id=77] opacity 0.80",
+		"[con_id=77] opacity 0.00",
+		"[con_id=78] opacity 0.00; workspace rn-slides; [con_id=77] opacity 1.00",
+		"[con_id=78] opacity 0.40",
+	} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("missing %q in:\n%s", want, all)
+		}
+	}
+	if i, j := strings.Index(all, "[con_id=77] opacity 0.00"), strings.Index(all, "opacity 0.00; workspace rn-slides"); i < 0 || i > j {
+		t.Fatal("web should be faded out before the switch")
+	}
 }
 
 func TestSwitchWhenShownSourceGoes(t *testing.T) {
