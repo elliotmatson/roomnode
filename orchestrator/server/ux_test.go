@@ -33,7 +33,7 @@ func TestUXPages(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("make code: %d", resp.StatusCode)
 	}
-	contains("new code", body, "System → Orchestrator", "Orchestrator address", "Joining code", `data-copy="copy-code"`, `id="copy-code"`,
+	contains("new code", body, "Device → Orchestrator", "Orchestrator address", "Joining code", `data-copy="copy-code"`, `id="copy-code"`,
 		"Note (e.g. Room 204)", `<label for="new_groups"`, "<legend>Put the room in these groups</legend>",
 		`/delete" data-confirm="Remove the joining code Room 204?`)
 
