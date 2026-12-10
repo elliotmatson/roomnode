@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -86,13 +87,22 @@ func (m *Manager) Title() string { return "Software update" }
 func (m *Manager) Fields() []config.Field {
 	return []config.Field{
 		{Key: "channel", Label: "Update channel", Type: "select", Required: true,
-			Choices: []config.Option{{Value: Stable, Label: "Stable releases"}, {Value: Beta, Label: "Beta (test versions too)"}},
-			Help:    "You can go back to a stable version at any time."},
+			Choices: []config.Option{{Value: Stable, Label: "Stable"}, {Value: Beta, Label: "Beta"}}},
 		{Key: "auto", Label: "Install updates automatically", Type: "bool",
-			Help: "Once a day, at the update hour. The device restarts and the screen is blank for a few minutes."},
-		{Key: "auto_hour", Label: "Update hour", Type: "int", Min: config.Int(0), Max: config.Int(23),
-			Help: "0 to 23, in the device's time zone. Pick a time the room is empty."},
+			Help: "Once a day. The device restarts, so the screen is blank for a few minutes."},
+		{Key: "auto_hour", Label: "Time", Type: "select", Required: true, ShowIf: "auto=on",
+			Choices: hourChoices(), Help: "In this device's time zone. Pick a time the room is empty."},
 	}
+}
+
+// hourChoices are the hours of the day as clock times, "12:00 AM" to
+// "11:00 PM", like a router's or NAS's update schedule.
+func hourChoices() []config.Option {
+	out := make([]config.Option, 24)
+	for h := range 24 {
+		out[h] = config.Option{Value: strconv.Itoa(h), Label: time.Date(2000, 1, 1, h, 0, 0, 0, time.UTC).Format("3:04 PM")}
+	}
+	return out
 }
 
 func (m *Manager) Get() any {
