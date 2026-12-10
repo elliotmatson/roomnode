@@ -3,7 +3,7 @@
 A presentation is an ordered list of slides that a room loops: pictures,
 videos, web pages and NDI sources, each shown for a set time. Admins build
 presentations in the orchestrator from its media library and assign one to a
-room or group; the device downloads what it needs and plays it from its own
+room or a profile; the device downloads what it needs and plays it from its own
 disk, so it keeps playing when the orchestrator or the internet is down.
 
 This is phase 1 of the orchestrator roadmap (library, presentations, offline
@@ -74,15 +74,17 @@ without the orchestrator the Presentation source isn't listed.
   H.264, or WebM); converting other formats needs ffmpeg in the orchestrator
   image and comes later.
 - **Presentations**: name, slides in order, each slide's time.
-- **Assignment**: the presentation a room or group plays. A room's own
-  choice wins over its groups', like settings layers.
+- **Assignment**: the presentation a room or profile plays. A room's own
+  choice wins over its profiles', like settings layers.
 
 ## Status
 
 Phase 1 is built: the device side (internal/presentation, the display's
 Presentation source and /presentation/ page) and the orchestrator side
-(orchestrator/server/presentations.go). Not built from the list above:
-thumbnails, tags and video lengths in the library.
+(orchestrator/server/presentations.go), and the library's thumbnails, video
+lengths and warnings for videos rooms can't play
+(orchestrator/server/mediainfo.go). Not built: tags in the library.
+Scheduling is designed in docs/design/scheduling.md.
 
 ## Not in phase 1
 
