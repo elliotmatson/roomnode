@@ -136,6 +136,28 @@ func view(prefix string, f config.Field, v any, errMsg string) FieldView {
 		for i, c := range f.ChoiceList() {
 			fv.Checks = append(fv.Checks, Check{Value: c.Value, Label: c.Label, ID: fmt.Sprintf("%s-%d", fv.ID, i), Checked: picked[c.Value]})
 		}
+	case "chips":
+		// The suggestions, then values typed in earlier, all as chips.
+		picked := map[string]bool{}
+		var order []string
+		if x, ok := v.([]any); ok {
+			for _, e := range x {
+				if s := scalar(e); s != "" && !picked[s] {
+					picked[s] = true
+					order = append(order, s)
+				}
+			}
+		}
+		offered := map[string]bool{}
+		for i, c := range f.ChoiceList() {
+			offered[c.Value] = true
+			fv.Checks = append(fv.Checks, Check{Value: c.Value, Label: c.Label, ID: fmt.Sprintf("%s-%d", fv.ID, i), Checked: picked[c.Value]})
+		}
+		for _, s := range order {
+			if !offered[s] {
+				fv.Checks = append(fv.Checks, Check{Value: s, Label: s, ID: fmt.Sprintf("%s-%d", fv.ID, len(fv.Checks)), Checked: true})
+			}
+		}
 	case "table":
 		rows, _ := v.([]any)
 		for i, r := range rows {
@@ -275,6 +297,23 @@ func parseField(name string, f config.Field, cur any, form url.Values) (any, boo
 			return items, true, label + ": tick at least one."
 		}
 		return items, true, ""
+	case "chips":
+		// Ticked chips, plus anything typed in the add box (several may be
+		// separated by spaces or commas). The section checks the values.
+		items := []string{}
+		seen := map[string]bool{}
+		for _, x := range form[name] {
+			for _, s := range strings.FieldsFunc(x, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
+				if !seen[s] {
+					seen[s] = true
+					items = append(items, s)
+				}
+			}
+		}
+		if f.Required && len(items) == 0 {
+			return items, true, label + ": add at least one."
+		}
+		return items, true, ""
 	case "list":
 		items := []string{}
 		for _, l := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' }) {
@@ -382,9 +421,9 @@ const FormTemplates = `
 {{define "rn-field"}}<div class="rn-field{{if .Error}} rn-invalid{{end}}"{{if .ShowIf}} data-show-if="{{.ShowIf}}"{{end}}>
 {{- if eq .Type "bool"}}
 <label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}}><span></span> {{.Label}}</label>
-{{- else if or (eq .Type "table") (eq .Type "checklist") (eq .Type "picture")}}
+{{- else if or (eq .Type "table") (eq .Type "checklist") (eq .Type "picture") (eq .Type "chips")}}
 <fieldset><legend>{{.Label}}{{if and .Required (ne .Type "picture")}} <span class="rn-muted">(required)</span>{{end}}</legend>
-{{- if eq .Type "table"}}{{template "rn-table" .}}{{else if eq .Type "picture"}}{{template "rn-input" .}}{{else}}{{template "rn-checks" .}}{{end}}
+{{- if eq .Type "table"}}{{template "rn-table" .}}{{else if eq .Type "picture"}}{{template "rn-input" .}}{{else if eq .Type "chips"}}{{template "rn-chips" .}}{{else}}{{template "rn-checks" .}}{{end}}
 {{if .Error}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
 {{if .Help}}<small>{{.Help}}</small>{{end}}
 </fieldset>
@@ -392,8 +431,8 @@ const FormTemplates = `
 <label for="{{.ID}}">{{.Label}}{{if and .Required (ne .Type "select")}} <span class="rn-muted">(required)</span>{{end}}</label>
 {{- template "rn-input" .}}
 {{- end}}
-{{if and .Error (ne .Type "table") (ne .Type "checklist") (ne .Type "picture")}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
-{{if and .Help (ne .Type "table") (ne .Type "checklist") (ne .Type "picture")}}<small>{{.Help}}</small>{{end}}
+{{if and .Error (ne .Type "table") (ne .Type "checklist") (ne .Type "picture") (ne .Type "chips")}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
+{{if and .Help (ne .Type "table") (ne .Type "checklist") (ne .Type "picture") (ne .Type "chips")}}<small>{{.Help}}</small>{{end}}
 </div>{{end}}
 
 {{define "rn-input"}}
@@ -413,6 +452,11 @@ const FormTemplates = `
 {{define "rn-checks"}}<div class="rn-checks" id="{{.ID}}">{{$n := .Name}}
 {{range .Checks}}<label class="rn-check"><input type="checkbox" id="{{.ID}}" name="{{$n}}" value="{{.Value}}"{{if .Checked}} checked{{end}}> {{.Label}}</label>
 {{else}}<p class="rn-muted">Nothing detected. Plug something in and reload this page.</p>{{end}}
+<input type="hidden" name="{{$n}}" value=""></div>{{end}}
+
+{{define "rn-chips"}}<div class="rn-chips" id="{{.ID}}">{{$n := .Name}}
+{{range .Checks}}<label class="rn-chip"><input type="checkbox" id="{{.ID}}" name="{{$n}}" value="{{.Value}}"{{if .Checked}} checked{{end}}><span>{{.Label}}</span></label>
+{{end}}<span class="rn-chip-add"><input type="text" name="{{$n}}" aria-label="Add to {{.Label}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}} data-rn-chip-input><button type="button" class="secondary small" data-rn-chip-add hidden>Add</button></span>
 <input type="hidden" name="{{$n}}" value=""></div>{{end}}
 
 {{define "rn-table"}}<div class="rn-rows" id="{{.ID}}">

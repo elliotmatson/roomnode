@@ -173,6 +173,18 @@ details.rn-more > summary { cursor:pointer; color:var(--muted); font-weight:600;
 .rn-check { display:flex; align-items:center; gap:.55rem; font-weight:400; cursor:pointer; }
 .rn-check input { width:1.05rem; height:1.05rem; accent-color:var(--accent); }
 
+/* Chips: a pill per value, ticked ones filled; an add box at the end */
+.rn-chips { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }
+.rn-chip { position:relative; display:inline-flex; cursor:pointer; font-weight:400; }
+.rn-chip input { position:absolute; opacity:0; width:0; height:0; }
+.rn-chip span { padding:.3rem .75rem; border:1px solid var(--control); border-radius:999px; font-family:var(--mono); font-size:13px; color:var(--muted); }
+.rn-chip span::before { content:"+ "; }
+.rn-chip input:checked + span { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+.rn-chip input:checked + span::before { content:"✓ "; }
+.rn-chip input:focus-visible + span { outline:2px solid var(--accent); outline-offset:2px; }
+.rn-chip-add { display:inline-flex; gap:.4rem; align-items:center; }
+.rn-chip-add input { width:12rem; }
+
 /* Log lines, by the design system's level table: debug muted, info, warn
    and error in their status colour, fatal a solid row. */
 .rn-log-debug { color:var(--muted); }

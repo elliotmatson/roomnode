@@ -23,10 +23,10 @@ type TailscaleSettings struct {
 	AcceptRoutes  bool       `json:"accept_routes"`
 	LoginServer   string     `json:"login_server,omitempty"` // e.g. a Headscale URL
 
-	// SubnetRouter lets tailnet devices reach networks through this one:
-	// "" (off), RoutesLocal (the networks its ports are on, found when
-	// applied) or RoutesCustom (Routes). ExitNode offers it as an exit node.
-	SubnetRouter string     `json:"subnet_router,omitempty"`
+	// SubnetRouter lets tailnet devices reach Routes through this one;
+	// turned on with no routes, it offers the networks its ports are on.
+	// ExitNode offers it as an exit node.
+	SubnetRouter Switch     `json:"subnet_router,omitempty"`
 	Routes       StringList `json:"routes,omitempty"`
 	ExitNode     bool       `json:"exit_node,omitempty"`
 
@@ -51,38 +51,54 @@ var shareChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: Shar
 // tailnetChoices are for apps Funnel has no port left for.
 var tailnetChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: ShareTailnet, Label: "Tailnet"}}
 
-// Subnet router choices.
-const (
-	RoutesLocal  = "local"
-	RoutesCustom = "custom"
-)
+// Switch is an on/off setting that also reads the subnet router's
+// earlier choices ("local", "custom": on).
+type Switch bool
 
-// maxRoutes bounds the custom routes.
-const maxRoutes = 32
-
-// forwarding reports whether s needs the kernel to forward packets.
-func (s TailscaleSettings) forwarding() bool { return s.SubnetRouter != "" || s.ExitNode }
-
-// advertisedRoutes is what --advertise-routes gets.
-func (s TailscaleSettings) advertisedRoutes() []string {
-	switch s.SubnetRouter {
-	case RoutesLocal:
-		return LocalNetworks()
-	case RoutesCustom:
-		return s.Routes
+// UnmarshalJSON implements json.Unmarshaler.
+func (b *Switch) UnmarshalJSON(raw []byte) error {
+	var v bool
+	if err := json.Unmarshal(raw, &v); err == nil {
+		*b = Switch(v)
+		return nil
 	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return fmt.Errorf("want true or false")
+	}
+	*b = Switch(s != "" && s != "off" && s != "false")
 	return nil
 }
 
+// maxRoutes bounds the routes.
+const maxRoutes = 32
+
+// forwarding reports whether s needs the kernel to forward packets.
+func (s TailscaleSettings) forwarding() bool { return bool(s.SubnetRouter) || s.ExitNode }
+
+// advertisedRoutes is what --advertise-routes gets.
+func (s TailscaleSettings) advertisedRoutes() []string {
+	if !s.SubnetRouter {
+		return nil
+	}
+	return s.Routes
+}
+
+// LocalNetwork is a network one of the device's ports is on.
+type LocalNetwork struct {
+	Net  string // 10.0.42.0/24
+	Port string // eno1
+}
+
 // LocalNetworks lists the IPv4 networks this device's network ports are
-// on (not loopback, Tailscale or container bridges), e.g. "10.0.42.0/24".
-// It's a variable so tests can replace it.
-var LocalNetworks = func() []string {
+// on (not loopback, Tailscale or container bridges), e.g. 10.0.42.0/24 on
+// eno1. It's a variable so tests can replace it.
+var LocalNetworks = func() []LocalNetwork {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var out []LocalNetwork
 	seen := map[string]bool{}
 	for _, in := range ifs {
 		if in.Flags&net.FlagUp == 0 || in.Flags&net.FlagLoopback != 0 || !physicalPort(in.Name) {
@@ -100,7 +116,7 @@ var LocalNetworks = func() []string {
 			n := (&net.IPNet{IP: ipn.IP.Mask(ipn.Mask), Mask: ipn.Mask}).String()
 			if !seen[n] {
 				seen[n] = true
-				out = append(out, n)
+				out = append(out, LocalNetwork{Net: n, Port: in.Name})
 			}
 		}
 	}
@@ -121,14 +137,13 @@ func physicalPort(name string) bool {
 	return true
 }
 
-// routerChoices are the subnet router's choices, naming the networks the
-// device is on now.
-func routerChoices() []config.Option {
-	local := "This device's networks"
-	if n := LocalNetworks(); len(n) > 0 {
-		local += " (" + strings.Join(n, ", ") + ")"
+// routeChoices suggest the networks the device is on now.
+func routeChoices() []config.Option {
+	var out []config.Option
+	for _, n := range LocalNetworks() {
+		out = append(out, config.Option{Value: n.Net, Label: n.Net + " · " + n.Port})
 	}
-	return []config.Option{{Value: "", Label: "Off"}, {Value: RoutesLocal, Label: local}, {Value: RoutesCustom, Label: "Custom networks"}}
+	return out
 }
 
 // TailscaleUnit is the packaged tailscaled unit.
@@ -153,13 +168,14 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		Name: "tailscale", Title: "Tailscale", Summary: "Remote access from anywhere, and the link to the orchestrator.", Unit: TailscaleUnit,
 		Defaults: TailscaleSettings{AdvertiseTags: StringList{}},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool"},
-			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Without one, save and use Log in."},
+			// Set by the page's Connect and Disconnect buttons.
+			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool", Hidden: true},
+			{Key: "auth_key", Label: "Auth key", Type: "password", Hidden: true},
 			{Key: "hostname", Label: "Name on Tailscale", Type: "string", Placeholder: "Same as the device name"},
-			{Key: "subnet_router", Label: "Subnet router", Type: "select", Choices: routerChoices(),
-				Help: "Lets devices on the tailnet reach these networks through this one. Approve the routes in the Tailscale admin console."},
-			{Key: "routes", Label: "Networks", Type: "list", Placeholder: "192.168.10.0/24", ShowIf: "subnet_router=" + RoutesCustom,
-				Help: "One per line."},
+			{Key: "subnet_router", Label: "Subnet router", Type: "bool",
+				Help: "Lets devices on the tailnet reach the networks below through this one. Approve the routes in the Tailscale admin console."},
+			{Key: "routes", Label: "Networks", Type: "chips", Choices: routeChoices(), Placeholder: "192.168.10.0/24", ShowIf: "subnet_router=on",
+				Help: "This device's networks are suggested. Add another by its address and prefix."},
 			{Key: "exit_node", Label: "Exit node", Type: "bool",
 				Help: "Lets devices on the tailnet send all their internet traffic through this one. Approve it in the admin console."},
 			{Key: "share_dashboard", Label: "Share dashboard", Type: "select", Choices: shareChoices,
@@ -175,7 +191,7 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 		},
 		// The networks the device is on can change (DHCP, a cable moved).
 		Choices: func(TailscaleSettings) map[string][]config.Option {
-			return map[string][]config.Option{"subnet_router": routerChoices()}
+			return map[string][]config.Option{"routes": routeChoices()}
 		},
 		Validate: func(s *TailscaleSettings) error {
 			if s.AuthKey != "" {
@@ -197,23 +213,31 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			if s.LoginServer != "" && !urlRe.MatchString(s.LoginServer) {
 				return fmt.Errorf("login_server must be an http(s) URL")
 			}
-			switch s.SubnetRouter {
-			case "", RoutesLocal, RoutesCustom:
-			default:
-				return fmt.Errorf("unknown subnet router choice %q", s.SubnetRouter)
-			}
-			if s.SubnetRouter == RoutesCustom && len(s.Routes) == 0 {
-				return fmt.Errorf("routes: add at least one network, like 192.168.10.0/24")
+			if s.SubnetRouter && len(s.Routes) == 0 {
+				for _, n := range LocalNetworks() {
+					s.Routes = append(s.Routes, n.Net)
+				}
+				if len(s.Routes) == 0 {
+					return fmt.Errorf("routes: add at least one network, like 192.168.10.0/24")
+				}
 			}
 			if len(s.Routes) > maxRoutes {
 				return fmt.Errorf("routes: at most %d networks", maxRoutes)
 			}
-			for i, r := range s.Routes {
+			seen := map[string]bool{}
+			clean := StringList{}
+			for _, r := range s.Routes {
 				n, err := cleanRoute(r)
 				if err != nil {
 					return fmt.Errorf("routes: %v", err)
 				}
-				s.Routes[i] = n
+				if !seen[n] {
+					seen[n] = true
+					clean = append(clean, n)
+				}
+			}
+			if len(s.Routes) > 0 {
+				s.Routes = clean
 			}
 			for k, v := range map[string]string{"share_dashboard": s.ShareDashboard, "share_companion": s.ShareCompanion, "share_beszel_hub": s.ShareBeszelHub} {
 				if err := validShare(k, v); err != nil {

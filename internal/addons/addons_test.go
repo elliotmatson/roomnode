@@ -578,11 +578,12 @@ func TestDownloadedUnitsSetHome(t *testing.T) {
 // forwarding, which goes off again when they're turned off.
 func TestTailscaleRoutesAndExitNode(t *testing.T) {
 	old := LocalNetworks
-	LocalNetworks = func() []string { return []string{"10.0.42.0/24"} }
+	LocalNetworks = func() []LocalNetwork { return []LocalNetwork{{Net: "10.0.42.0/24", Port: "eno1"}} }
 	t.Cleanup(func() { LocalNetworks = old })
 	r := newRig()
 	a := NewTailscale(r.env)
-	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"local","exit_node":true}`)
+	// On with no networks picked: this device's networks.
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":true,"exit_node":true}`)
 	if !hasCall(r.run.Calls, "sysctl -w net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1") {
 		t.Errorf("no forwarding: %v", r.run.Calls)
 	}
@@ -596,19 +597,30 @@ func TestTailscaleRoutesAndExitNode(t *testing.T) {
 		t.Errorf("up = %q", up)
 	}
 	r.run.Calls = nil
-	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"custom","routes":"192.168.10.9/24","exit_node":false}`)
-	if v := a.Get().(TailscaleSettings); len(v.Routes) != 1 || v.Routes[0] != "192.168.10.0/24" {
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":true,"routes":["192.168.10.9/24","10.0.42.0/24","192.168.10.0/24"],"exit_node":false}`)
+	if v := a.Get().(TailscaleSettings); strings.Join(v.Routes, ",") != "192.168.10.0/24,10.0.42.0/24" {
 		t.Errorf("routes = %v", v.Routes)
 	}
-	if !hasCall(r.run.Calls, "tailscale up --reset --timeout=60s --accept-routes=false --advertise-routes=192.168.10.0/24 --auth-key=file:/var/lib/roomnode/addons/tailscale/authkey") {
+	if !hasCall(r.run.Calls, "tailscale up --reset --timeout=60s --accept-routes=false --advertise-routes=192.168.10.0/24,10.0.42.0/24 --auth-key=file:/var/lib/roomnode/addons/tailscale/authkey") {
 		t.Errorf("custom: %v", r.run.Calls)
 	}
+	// Off keeps the networks for next time but stops routing.
 	r.run.Calls = nil
-	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"","routes":"","exit_node":false}`)
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":false,"exit_node":false}`)
 	if !hasCall(r.run.Calls, "sysctl -w net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0") {
 		t.Errorf("forwarding not turned off: %v", r.run.Calls)
 	}
-	for _, bad := range []string{`{"subnet_router":"custom","routes":""}`, `{"subnet_router":"custom","routes":"0.0.0.0/0"}`, `{"subnet_router":"custom","routes":"nope"}`, `{"subnet_router":"all"}`} {
+	for _, c := range r.run.Calls {
+		if strings.Contains(c, "advertise-routes") {
+			t.Errorf("still routing: %s", c)
+		}
+	}
+	// The earlier build's choices read as on.
+	set(t, a, `{"subnet_router":"custom","routes":"172.16.0.0/16"}`)
+	if v := a.Get().(TailscaleSettings); !v.SubnetRouter {
+		t.Error(`"custom" not read as on`)
+	}
+	for _, bad := range []string{`{"subnet_router":true,"routes":["0.0.0.0/0"]}`, `{"subnet_router":true,"routes":["nope"]}`, `{"subnet_router":5}`} {
 		if err := a.Set(json.RawMessage(bad)); err == nil {
 			t.Errorf("%s accepted", bad)
 		}

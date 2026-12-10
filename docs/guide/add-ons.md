@@ -164,14 +164,12 @@ page replaces anything set by hand with `tailscale serve`.
 ### Subnet router and exit node
 
 **Subnet router** lets devices on the tailnet reach a network through this
-device, such as the AV network a projector or switcher is on:
-
-- **This device's networks**: the networks its network ports are on now
-  (listed in the choice, such as `10.0.42.0/24`). A port added later, or a
-  new DHCP address, is picked up the next time the page is saved.
-- **Custom networks**: the networks you list, one per line, like
-  `192.168.10.0/24`. An address with host bits (`192.168.10.7/24`) is saved
-  as its network.
+device, such as the AV network a projector or switcher is on. Turn it on and
+pick the networks under **Networks**: the networks the device's ports are on
+are offered (such as `10.0.42.0/24 · eno1`), and another can be added by its
+address and prefix, like `192.168.10.0/24`. An address with host bits
+(`192.168.10.7/24`) is saved as its network. Turned on with no networks
+picked, it routes the networks its ports are on when it's saved.
 
 **Exit node** lets devices on the tailnet send all their internet traffic
 through this one.

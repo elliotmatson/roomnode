@@ -156,14 +156,17 @@ monitoring. They're all off until you turn them on. See [Add-ons](add-ons.md).
 Tailscale is a private network, so you can reach the device from anywhere
 without opening your firewall. It's also how devices reach the orchestrator.
 
-1. Open **Tailscale** and turn on **Connect to Tailscale**. Save.
-2. A **Log in to Tailscale** button appears. Click it, and sign in to your
-   Tailscale account in the page that opens.
-3. Back on the dashboard, Tailscale shows as connected, along with the
-   device's Tailscale name.
+1. Open **Tailscale** and click **Connect**.
+2. Click **Log in to Tailscale**, and sign in to your Tailscale account in
+   the page that opens.
+3. If your tailnet approves new devices first, the page says so: approve the
+   device in the admin console.
+4. The page updates by itself and shows the device's Tailscale name and
+   addresses.
 
-Your Tailscale administrator can give you an **Auth key** instead, so no
-login is needed. Paste it into the Tailscale page.
+With an auth key from your Tailscale administrator, no login is needed: open
+**Use an auth key instead**, paste it, and click **Connect with this key**.
+**Start over** gets a fresh login link; **Disconnect** leaves the tailnet.
 
 ## 8. Join the orchestrator (optional)
 

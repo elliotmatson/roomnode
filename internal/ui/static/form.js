@@ -34,6 +34,33 @@ document.querySelectorAll('.rn-rows').forEach(function (box) {
   };
 });
 
+// Chips: typing a value and pressing Add (or Enter) makes it a chip.
+// Without this, what's typed in the box is saved with the form.
+document.querySelectorAll('.rn-chips').forEach(function (box) {
+  var input = box.querySelector('[data-rn-chip-input]');
+  var add = box.querySelector('[data-rn-chip-add]');
+  if (!input || !add) return;
+  add.hidden = false;
+  function addChip() {
+    input.value.split(/[\s,]+/).forEach(function (v) {
+      if (!v) return;
+      var have = Array.prototype.find.call(box.querySelectorAll('.rn-chip input'), function (c) { return c.value === v; });
+      if (have) { have.checked = true; have.dispatchEvent(new Event('change', { bubbles: true })); return; }
+      var label = document.createElement('label'); label.className = 'rn-chip';
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.name = input.name; cb.value = v; cb.checked = true;
+      var span = document.createElement('span'); span.textContent = v;
+      label.appendChild(cb); label.appendChild(span);
+      box.insertBefore(label, input.parentNode);
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    input.value = '';
+  }
+  add.onclick = addChip;
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); addChip(); }
+  });
+});
+
 // Fields shown only for one value of another field (Field.ShowIf).
 document.querySelectorAll('[data-show-if]').forEach(function (field) {
   var m = /^([^=]+)=(.*)$/.exec(field.getAttribute('data-show-if'));

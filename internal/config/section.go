@@ -74,6 +74,9 @@ type Field struct {
 	// ShowIf, "key=value" or "key=v1|v2", shows the field only while
 	// another field of the same form has one of those values.
 	ShowIf string `json:"show_if,omitempty"`
+	// Hidden fields are left out of the dashboard's settings forms: a
+	// page sets them with its own controls (Tailscale's Connect button).
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // Option is one labelled choice of a "select" field.

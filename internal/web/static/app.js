@@ -410,3 +410,25 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
   });
   show(0);
 })();
+
+// Tailscale's connection card: while connecting, waiting for the login or
+// for approval, watch the add-on's state and reload when it moves on.
+(function () {
+  var card = document.querySelector('[data-ts-state]');
+  if (!card) return;
+  var shown = card.getAttribute('data-ts-state');
+  if (shown === 'off' || shown === 'connected') return;
+  function state(s) {
+    if (!s.value || !s.value.enabled) return 'off';
+    var x = (s.status && s.status.extra) || {};
+    if (x.backend_state === 'Running') return 'connected';
+    if (x.backend_state === 'NeedsMachineAuth') return 'approval';
+    if (x.login_url && x.login_url.indexOf('https://') === 0) return 'login';
+    return 'starting';
+  }
+  var timer = setInterval(function () {
+    fetch('/api/sections/tailscale', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) {
+      if (s && state(s) !== shown) { clearInterval(timer); location.reload(); }
+    }).catch(function () {});
+  }, 3000);
+})();

@@ -185,12 +185,55 @@
 </div>
 {{end}}
 
+{{with .TS}}
+<section class="rn-card" data-ts-state="{{.State}}">
+  <h2>Connection</h2>
+  {{if eq .State "off"}}
+  <p>Not connected. Connect to reach this device from anywhere on your tailnet, and to share its apps.</p>
+  <form method="post" action="/tailscale/connect">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <p class="rn-row"><button type="submit">Connect</button></p>
+    <details class="rn-more"><summary>Use an auth key instead</summary>
+      <div class="rn-field">
+        <label for="ts-key">Auth key</label>
+        <input id="ts-key" type="password" name="auth_key" autocomplete="off" placeholder="{{if .HasKey}}Saved. Leave blank to keep it{{else}}tskey-auth-…{{end}}">
+        <small>For setting up devices without logging in on each. Make one under Settings → Keys in the Tailscale admin console.</small>
+      </div>
+      <p class="rn-row"><button type="submit" class="secondary">Connect with this key</button></p>
+    </details>
+  </form>
+  {{else if eq .State "starting"}}
+  <p><span class="rn-dot warn"></span> Connecting…</p>
+  {{else if eq .State "login"}}
+  <p>Log in to Tailscale to add this device to your tailnet. This page updates once you have.</p>
+  <p class="rn-row"><a class="rn-btn" href="{{.LoginURL}}" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} Log in to Tailscale</a></p>
+  {{else if eq .State "approval"}}
+  <p>Logged in. Your tailnet approves new devices first: approve this one in the admin console. This page updates once it's approved.</p>
+  <p class="rn-row"><a class="rn-btn" href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} Admin console</a></p>
+  {{else}}
+  <dl class="rn-kv">
+    <dt>Status</dt><dd><span class="rn-dot ok"></span> Connected</dd>
+    {{if .Name}}<dt>Name</dt><dd class="rn-mono">{{.Name}}</dd>{{end}}
+    {{if .IPs}}<dt>Addresses</dt><dd class="rn-mono">{{join .IPs ", "}}</dd>{{end}}
+    {{range .Shared}}<dt>{{.Name}}</dt><dd><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a>{{if .Public}} <span class="rn-badge">Public</span>{{end}}</dd>{{end}}
+  </dl>
+  {{end}}
+  {{if ne .State "off"}}
+  <form method="post" class="rn-row rn-mt" action="/tailscale/disconnect">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    {{if ne .State "connected"}}<button type="submit" formaction="/tailscale/connect" class="secondary">Start over</button>{{else}}<a class="rn-btn secondary" href="https://login.tailscale.com/admin/machines" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} Admin console</a>{{end}}
+    <button type="submit" class="secondary" data-confirm="Disconnect from Tailscale? If you're using this dashboard through Tailscale, you'll lose it.">Disconnect</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+
 {{range .Blocks}}
-{{if $.HeadStatus}}{{with .Status}}{{if or .Rows .Error}}
+{{if $.HeadStatus}}{{with .Status}}{{if or (and .Rows (not $.TS)) .Error}}
 <section class="rn-card">
   <h2>Status</h2>
   {{if .Error}}<div class="rn-msg bad">{{.Error}}</div>{{end}}
-  {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+  {{if and .Rows (not $.TS)}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
 </section>
 {{end}}{{end}}{{end}}
 <section class="rn-card">
@@ -199,7 +242,7 @@
   {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
   {{if not $.HeadStatus}}{{template "status" .Status}}{{end}}
   {{if .NoForm}}<p class="rn-muted">Nothing to set.</p>{{else}}
-  <form method="post" action="{{$.Path}}" class="rn-form"{{if eq .Section "tailscale"}} data-confirm-off="Turn off Tailscale? If you are connected through Tailscale you will lose access to this device."{{end}}>
+  <form method="post" action="{{$.Path}}" class="rn-form">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <input type="hidden" name="section" value="{{.Section}}">
     <input type="hidden" name="group" value="{{.Group}}">

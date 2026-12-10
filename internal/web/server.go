@@ -206,6 +206,8 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /ndi/forget", s.forgetNDISubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
+	prot.HandleFunc("POST /tailscale/connect", s.tailscaleConnect)
+	prot.HandleFunc("POST /tailscale/disconnect", s.tailscaleDisconnect)
 	prot.HandleFunc("POST /media/upload", s.mediaUpload)
 	prot.HandleFunc("POST /system/update", s.updateSubmit)
 	prot.HandleFunc("GET /system/log", s.bootLog)
@@ -310,6 +312,8 @@ type page struct {
 	NDI        map[string]ndiView
 	NDIOffline bool
 	CanForget  bool
+	// TS is the Tailscale page's connection card.
+	TS *tailscaleView
 	// Feature switches.
 	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
 	PasswordErrors                                            map[string]string
@@ -379,6 +383,9 @@ func (s *Server) specs() []pageSpec {
 		if !core[sec.Name()] {
 			p := pageSpec{Path: "/settings/" + sec.Name(), Nav: "Services", Title: sec.Title(),
 				Intro: summary(sec), Blocks: []blockSpec{{Section: sec.Name()}}}
+			if sec.Name() == "tailscale" {
+				p.Extra = "tailscale"
+			}
 			// A service shared over Tailscale has its sharing settings on
 			// its own page too (the Tailscale section's fields grouped
 			// under the service's name).
@@ -823,6 +830,11 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		p.Over = s.overviewData(r.Context(), false)
 	case "airplay":
 		p.Over = s.overviewData(r.Context(), false)
+	case "tailscale":
+		p.TS = s.tailscaleState()
+		if p.HeadStatus != nil {
+			p.HeadStatus.ActionURL = "" // the card has the login button
+		}
 	}
 	return p
 }
@@ -868,6 +880,9 @@ func groupFields(sec config.Section, group string) []config.Field {
 	}
 	var out []config.Field
 	for _, f := range sch.Fields() {
+		if f.Hidden {
+			continue
+		}
 		if group == "" || f.Group == group {
 			out = append(out, f)
 		}

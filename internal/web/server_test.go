@@ -758,13 +758,19 @@ func (*ndiSection) Title() string { return "NDI" }
 
 // tsSection stands in for the Tailscale add-on: its sharing settings are
 // grouped under the service they share.
-type tsSection struct{ rawSection }
+type tsSection struct {
+	rawSection
+	status any
+}
+
+func (t *tsSection) Status() any { return t.status }
 
 func (*tsSection) Name() string  { return "tailscale" }
 func (*tsSection) Title() string { return "Tailscale" }
 func (*tsSection) Fields() []config.Field {
 	return []config.Field{
-		{Key: "enabled", Label: "Connect to Tailscale", Type: "bool"},
+		{Key: "enabled", Label: "Connect to Tailscale", Type: "bool", Hidden: true},
+		{Key: "auth_key", Label: "Auth key", Type: "password", Hidden: true},
 		{Key: "share_companion", Label: "Share Companion", Type: "select", Group: "companion",
 			Choices: []config.Option{{Value: "", Label: "Off"}, {Value: "tailnet", Label: "Tailnet"}}},
 	}
@@ -782,7 +788,7 @@ func (*companionSection) Fields() []config.Field {
 // when the other is off.
 func TestTailscaleSharingOnServicePage(t *testing.T) {
 	e := newEnv(t)
-	ts := &tsSection{rawSection{v: json.RawMessage(`{"enabled":false}`)}}
+	ts := &tsSection{rawSection: rawSection{v: json.RawMessage(`{"enabled":false}`)}}
 	comp := &companionSection{rawSection{v: json.RawMessage(`{"enabled":false}`)}}
 	for _, s := range []config.Section{ts, comp} {
 		if err := e.store.Register(s); err != nil {
@@ -808,5 +814,46 @@ func TestTailscaleSharingOnServicePage(t *testing.T) {
 	_, body = e.do("GET", "/settings/tailscale", nil, nil)
 	if strings.Contains(body, "Companion is off.") {
 		t.Error("says Companion is off while on")
+	}
+}
+
+// The Tailscale page leads with a connection card that follows the
+// add-on's state; Connect and Disconnect set "enabled" (and the key).
+func TestTailscaleConnectionCard(t *testing.T) {
+	e := newEnv(t)
+	ts := &tsSection{rawSection: rawSection{v: json.RawMessage(`{"enabled":false}`)}}
+	if err := e.store.Register(ts); err != nil {
+		t.Fatal(err)
+	}
+	csrf := e.setupAndLogin()
+	_, body := e.do("GET", "/settings/tailscale", nil, nil)
+	if !strings.Contains(body, `data-ts-state="off"`) || !strings.Contains(body, ">Connect</button>") || strings.Contains(body, `name="enabled"`) {
+		t.Fatalf("off: %s", body)
+	}
+	resp, _ := e.postForm("/tailscale/connect", url.Values{"csrf_token": {csrf}, "auth_key": {"tskey-auth-xyz"}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("connect: %d", resp.StatusCode)
+	}
+	var v map[string]any
+	json.Unmarshal(ts.v, &v)
+	if v["enabled"] != true || v["auth_key"] != "tskey-auth-xyz" {
+		t.Fatalf("after connect: %s", ts.v)
+	}
+	for state, want := range map[string]string{
+		`{"extra":{"backend_state":"NeedsLogin","login_url":"https://login.tailscale.com/a/abc"}}`:   `href="https://login.tailscale.com/a/abc"`,
+		`{"extra":{"backend_state":"NeedsMachineAuth"}}`:                                             `data-ts-state="approval"`,
+		`{"extra":{"backend_state":"Starting"}}`:                                                     "Connecting…",
+		`{"extra":{"backend_state":"Running","dns_name":"room1.tail1.ts.net.","ips":["100.1.2.3"]}}`: "room1.tail1.ts.net</dd>",
+	} {
+		json.Unmarshal([]byte(state), &ts.status)
+		_, body = e.do("GET", "/settings/tailscale", nil, nil)
+		if !strings.Contains(body, want) {
+			t.Errorf("%s: no %q", state, want)
+		}
+	}
+	resp, _ = e.postForm("/tailscale/disconnect", url.Values{"csrf_token": {csrf}})
+	json.Unmarshal(ts.v, &v)
+	if resp.StatusCode != http.StatusSeeOther || v["enabled"] != false {
+		t.Fatalf("disconnect: %d %s", resp.StatusCode, ts.v)
 	}
 }
