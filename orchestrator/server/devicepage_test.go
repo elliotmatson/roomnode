@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -148,5 +149,33 @@ func TestScreensPage(t *testing.T) {
 	h.ui("GET", "/ui/devices/"+er.DeviceID, nil, false)
 	if got := h.srv.hub.previewEvery(er.DeviceID); got != previewSeconds {
 		t.Fatalf("preview every %d s on the room's page", got)
+	}
+}
+
+func TestPresentationControlsOnRoomPage(t *testing.T) {
+	h := newHarness(t)
+	er := h.enroll(h.token(false))
+	h.do("POST", "/api/v1/device/heartbeat", er.APIKey, map[string]any{
+		"hostname": "nuc-hall", "version": "2.0", "display": "ok", "current_source": "Web",
+		"capabilities": []string{"presentation"},
+		"presentation": map[string]any{"playing": "Worship", "paused": true, "override": "Worship", "by": "orchestrator", "until": "2026-12-13T10:00:00-06:00"},
+	}, 200, nil)
+	_, body := h.ui("GET", "/ui/devices/"+er.DeviceID, nil, false)
+	for _, want := range []string{`value="resume"`, `value="next"`, `value="schedule"`, "Worship, from orchestrator, until 10:00"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("room page lacks %q", want)
+		}
+	}
+	_, body = h.ui("GET", "/ui/screens", nil, false)
+	if !strings.Contains(body, "Instead of schedule: Worship, from orchestrator, until 10:00") {
+		t.Error("Screens tile doesn't show the override")
+	}
+
+	c, err := h.srv.EnqueueCommand(context.Background(), er.DeviceID, fleetapi.CmdPresentation, fleetapi.PresentationArgs{Action: "play", ID: "w", Minutes: 60}, "admin")
+	if err != nil || cmdLabel(c) != "Play a presentation for 1 hour" {
+		t.Fatalf("%v %q", err, cmdLabel(c))
+	}
+	if _, err := h.srv.EnqueueCommand(context.Background(), er.DeviceID, fleetapi.CmdPresentation, fleetapi.PresentationArgs{Action: "dance"}, "admin"); err == nil {
+		t.Fatal("unknown action queued")
 	}
 }

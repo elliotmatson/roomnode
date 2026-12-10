@@ -108,6 +108,11 @@ its page.
 On a device's page in the orchestrator:
 
 - **Sources**: switch what the screen shows.
+- **Presentation**: **Previous**, **Pause** and **Next**; **Play** a
+  presentation the room has (or nothing) for 30 minutes, an hour, until the
+  schedule changes, or until changed; and **Back to schedule**. What a room
+  plays instead of its schedule, and who chose it, also shows on its
+  **Screens** tile.
 - **Identify**: shows the device's name and address in large text on its TV
   for a few seconds, so you can tell which screen is which.
 - **Restart** restarts roomnode on the device; **Reboot** restarts the whole

@@ -224,7 +224,11 @@ func (c commandInfo) Finished() bool {
 var commandTypes = map[string]bool{
 	fleetapi.CmdSelectSource: true, fleetapi.CmdIdentify: true, fleetapi.CmdRestart: true,
 	fleetapi.CmdReboot: true, fleetapi.CmdSetSection: true, fleetapi.CmdPreview: true,
+	fleetapi.CmdPresentation: true,
 }
+
+// presActions are the actions of a presentation command.
+var presActions = map[string]bool{"next": true, "previous": true, "pause": true, "resume": true, "play": true, "source": true, "schedule": true}
 
 var errNoDevice = errors.New("no such device")
 
@@ -275,6 +279,17 @@ func validateArgs(typ string, raw json.RawMessage) error {
 		}
 		if a.Section == "fleet" {
 			return errors.New("the fleet connection can only be changed on the device itself")
+		}
+	case fleetapi.CmdPresentation:
+		var a fleetapi.PresentationArgs
+		if json.Unmarshal(raw, &a) != nil || !presActions[a.Action] {
+			return errors.New(`presentation needs {"action": "next|previous|pause|resume|play|source|schedule"}`)
+		}
+		if a.Action == "source" && a.Source == "" {
+			return errors.New(`presentation "source" needs {"source": "<name>"}`)
+		}
+		if a.Minutes < 0 || a.Minutes > 24*60 {
+			return errors.New("minutes must be 0 (until changed) to 1440")
 		}
 	case fleetapi.CmdIdentify:
 		// Optional {"seconds": n}: 0 means the device's default (15 s); the

@@ -552,6 +552,22 @@ func TestRebootWaitsForTheWholeBatch(t *testing.T) {
 	}
 }
 
+func TestPresentationCommand(t *testing.T) {
+	var got []fleetapi.PresentationArgs
+	c := New(Options{Logger: quiet(), IPs: func() []string { return nil },
+		Control: func(a fleetapi.PresentationArgs) error { got = append(got, a); return nil }})
+	if !slices.Contains(c.capabilities(), fleetapi.CmdPresentation) {
+		t.Fatal("presentation not advertised")
+	}
+	res, _ := c.execute(context.Background(), nil, nil, fleetapi.Command{Type: fleetapi.CmdPresentation, Args: json.RawMessage(`{"action":"play","id":"w","minutes":30}`)})
+	if !res.OK || len(got) != 1 || got[0].ID != "w" || got[0].Minutes != 30 || got[0].By != "orchestrator" {
+		t.Fatalf("%+v %+v", res, got)
+	}
+	if res, _ := c.execute(context.Background(), nil, nil, fleetapi.Command{Type: fleetapi.CmdPresentation, Args: json.RawMessage(`{}`)}); res.OK {
+		t.Fatal("no action accepted")
+	}
+}
+
 func TestIdentify(t *testing.T) {
 	var got []time.Duration
 	c := New(Options{Logger: quiet(), IPs: func() []string { return nil },

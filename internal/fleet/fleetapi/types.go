@@ -83,6 +83,15 @@ type PresentationStatus struct {
 	Playing string `json:"playing,omitempty"` // presentation name; "" for nothing
 	Next    string `json:"next,omitempty"`    // what the schedule plays next ("Nothing" for none)
 	NextAt  string `json:"next_at,omitempty"` // RFC 3339, in the room's time zone
+	// Override: what plays instead of the schedule (a name, or "Nothing"),
+	// who chose it ("dashboard", "orchestrator", "link: Sam") and until
+	// when (RFC 3339; "" until changed).
+	Override string `json:"override,omitempty"`
+	By       string `json:"by,omitempty"`
+	Until    string `json:"until,omitempty"`
+	Paused   bool   `json:"paused,omitempty"`
+	// OwnPlace: Previous or Next moved this room off the shared timing.
+	OwnPlace bool `json:"own_place,omitempty"`
 }
 
 // Status.Display values.
@@ -151,6 +160,7 @@ const (
 	CmdReboot       = "reboot"        // reboot the device; acknowledged before it happens
 	CmdSetSection   = "set_section"   // SetSectionArgs
 	CmdPreview      = "preview"       // upload a fresh screen preview now
+	CmdPresentation = "presentation"  // PresentationArgs
 )
 
 // Command is one queued instruction for a device.
@@ -180,6 +190,19 @@ type IdentifyArgs struct {
 type SetSectionArgs struct {
 	Section string         `json:"section"`
 	Values  map[string]any `json:"values"`
+}
+
+// PresentationArgs are the arguments of CmdPresentation: one of the room
+// controls (docs/design/remote.md). Action is next, previous, pause,
+// resume, play (ID, for Minutes or until the schedule's next change;
+// ID "" plays nothing), source (Source) or schedule (back to schedule).
+type PresentationArgs struct {
+	Action    string `json:"action"`
+	ID        string `json:"id,omitempty"`
+	Minutes   int    `json:"minutes,omitempty"`
+	UntilNext bool   `json:"until_next,omitempty"`
+	Source    string `json:"source,omitempty"`
+	By        string `json:"by,omitempty"` // shown in the room's status; default "orchestrator"
 }
 
 // CommandPoll is the long-poll response.

@@ -157,6 +157,7 @@ func main() {
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
 	}
+	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log}
 	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
 		disc.Static = strings.Split(*ndiSources, ",")
@@ -245,12 +246,16 @@ func main() {
 		Version:        version,
 		Updater:        updater,
 		CurrentSource:  func() string { return mgr.Status().Current },
+		Control: func(a fleetapi.PresentationArgs) error {
+			return ctl.Do(remote.Action{Action: a.Action, ID: a.ID, Minutes: a.Minutes, UntilNext: a.UntilNext, Source: a.Source, By: a.By})
+		},
 		Presentation: func() *fleetapi.PresentationStatus {
 			if pres == nil || !pres.Assigned() {
 				return nil
 			}
 			st := pres.Status().(presentation.Status)
-			return &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt}
+			return &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt,
+				Override: st.Override, By: st.By, Until: st.Until, Paused: st.Paused, OwnPlace: st.OwnPlace}
 		},
 		Addons: func() map[string]string {
 			out := map[string]string{}
@@ -363,7 +368,6 @@ func main() {
 	sysSec.MarkLoaded()
 	splitPictures(cfg, picturesDir, logosDir, backgroundsDir, log)
 
-	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log}
 	webOpts := web.Options{
 		Store:   cfg,
 		Auth:    authn,

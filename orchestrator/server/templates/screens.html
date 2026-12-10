@@ -20,6 +20,7 @@
     <div class="rn-screen-text" data-live-id="screen-{{.ID}}">
       <b><span class="rn-dot {{.Dot}}"></span>{{.Name}}</b>
       <span>{{or .CurrentSource "—"}}{{if .Presentation}}{{if .Presentation.Playing}}: {{.Presentation.Playing}}{{end}}{{end}}</span>
+      {{- with .Pres}}{{if .Override}}<small>Instead of schedule: {{.Override}}</small>{{else if .Paused}}<small>Paused</small>{{else if .Back}}<small>Off schedule</small>{{end}}{{end}}
       {{- if .Next}}<small class="rn-muted">Next: {{.Next}}</small>{{end}}
     </div>
   </a>

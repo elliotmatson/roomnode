@@ -99,6 +99,8 @@ button.rn-busy { opacity:.6; cursor:progress; }
 .rn-thumb { display:block; width:64px; height:36px; object-fit:cover; border-radius:var(--radius-sm); background:var(--bg); }
 /* Presentation schedule: one bordered line per entry. */
 .rn-sched { display:grid; gap:.5rem; margin:.25rem 0 .5rem; }
+.rn-pres-play { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:.75rem; }
+.rn-pres-play label { display:flex; align-items:center; gap:.4rem; margin:0; }
 fieldset.rn-sched-row { border:1px solid var(--border); border-radius:var(--radius-sm); padding:.5rem .75rem .65rem; margin:0; display:grid; gap:.5rem; }
 fieldset.rn-sched-row > legend { font:500 11px/1.4 var(--mono); text-transform:uppercase; letter-spacing:.12em; color:var(--muted); padding:0 .25rem; margin:0; }
 fieldset.rn-sched-new { border-style:dashed; }

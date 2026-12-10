@@ -120,6 +120,8 @@ type Options struct {
 	// nil; the device then reports it can't do that and the orchestrator
 	// greys the button out.
 	SelectSource func(name string) error
+	// Control carries out a CmdPresentation (Previous, Pause, Play …).
+	Control func(fleetapi.PresentationArgs) error
 	// Identify shows the device's name on its display for d. It should
 	// return once that is showing (it goes away by itself).
 	Identify func(ctx context.Context, d time.Duration) error

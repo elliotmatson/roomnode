@@ -68,6 +68,7 @@ func (c *Client) capabilities() []string {
 	add(c.opts.Reboot != nil, fleetapi.CmdReboot)
 	add(c.opts.Sections != nil, fleetapi.CmdSetSection)
 	add(c.opts.Snapshot != nil, fleetapi.CmdPreview)
+	add(c.opts.Control != nil, fleetapi.CmdPresentation)
 	add(c.hasUpdater, fleetapi.CapOSUpdate)
 	return out
 }
@@ -239,6 +240,21 @@ func (c *Client) execute(ctx context.Context, hc *http.Client, cred *Credential,
 			return fail(err)
 		}
 		return ok("Saved")
+	case fleetapi.CmdPresentation:
+		var a fleetapi.PresentationArgs
+		if err := json.Unmarshal(cmd.Args, &a); err != nil || a.Action == "" {
+			return fail(errors.New("no action given"))
+		}
+		if c.opts.Control == nil {
+			return fail(errNotSupported)
+		}
+		if a.By == "" {
+			a.By = "orchestrator"
+		}
+		if err := c.opts.Control(a); err != nil {
+			return fail(err)
+		}
+		return ok("Done")
 	case fleetapi.CmdPreview:
 		if c.opts.Snapshot == nil {
 			return fail(errNotSupported)

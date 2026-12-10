@@ -75,6 +75,38 @@
   {{- end}}
 </div>
 
+{{- if and $d.Can.presentation (or .D.Pres .D.RoomPres)}}
+<div class="rn-card" data-live-id="presentation">
+  <h2>Presentation</h2>
+  {{- with .D.Pres}}
+  <dl class="rn-kv">
+    <dt>Playing</dt><dd>{{or .Playing "Nothing"}}{{if .Paused}}, paused{{end}}</dd>
+    {{- if .Override}}<dt>Instead of schedule</dt><dd>{{.Override}}</dd>{{end}}
+  </dl>
+  {{- end}}
+  <div class="rn-row">
+    {{- range $a := .D.PresButtons}}
+    <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="presentation"><input type="hidden" name="action" value="{{$a.Action}}">
+      <button type="submit" class="secondary">{{$a.Label}}</button></form>
+    {{- end}}
+    {{- if and .D.Pres .D.Pres.Back}}
+    <form class="inline" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
+      <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="presentation"><input type="hidden" name="action" value="schedule">
+      <button type="submit">Back to schedule</button></form>
+    {{- end}}
+  </div>
+  {{- if .D.RoomPres}}
+  <form class="rn-pres-play" method="post" action="/ui/devices/{{$d.ID}}/command" data-async>
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="type" value="presentation"><input type="hidden" name="action" value="play">
+    <label>Play <select name="id">{{range .D.RoomPres}}<option value="{{.ID}}">{{.Name}}</option>{{end}}<option value="">Nothing</option></select></label>
+    <label>for <select name="for"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="next">Until the schedule changes</option><option value="0">Until changed</option></select></label>
+    <button type="submit" class="secondary">Play</button>
+  </form>
+  {{- end}}
+</div>
+{{- end}}
+
 <div class="rn-grid two">
   <div class="rn-card">
     <h2>Actions</h2>

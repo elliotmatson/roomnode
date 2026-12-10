@@ -173,6 +173,10 @@ func cmdLabel(c commandInfo) string {
 		return "Change settings: " + a.Section
 	case fleetapi.CmdPreview:
 		return "Refresh preview"
+	case fleetapi.CmdPresentation:
+		var a fleetapi.PresentationArgs
+		json.Unmarshal(c.Args, &a)
+		return presActionLabel(a)
 	}
 	return c.Type
 }
@@ -497,12 +501,57 @@ func (s *Server) uiFleet(w http.ResponseWriter, r *http.Request, ss session) {
 	s.render(w, http.StatusOK, "fleet", p)
 }
 
+// presCard is a room's presentation as its page and Screens tile show it.
+type presCard struct {
+	Playing  string
+	Paused   bool
+	Override string // "Worship, from Sam's link, until 10:00"
+	Back     bool   // differs from the schedule: Back to schedule shows
+}
+
+func presView(p *fleetapi.PresentationStatus, source string) *presCard {
+	if p == nil {
+		return nil
+	}
+	c := &presCard{Playing: p.Playing, Paused: p.Paused, Back: p.Override != "" || p.Paused || p.OwnPlace}
+	// A source picked by hand holds the screen from the schedule.
+	if p.Playing != "" && source != "" && source != "Presentation" && source != "Idle" {
+		c.Back = true
+	}
+	if p.Override != "" {
+		c.Override = p.Override
+		if p.By != "" {
+			c.Override += ", from " + p.By
+		}
+		if t, err := time.Parse(time.RFC3339, p.Until); err == nil {
+			c.Override += ", until " + t.Format("15:04")
+		}
+	}
+	return c
+}
+
+type presButton struct{ Action, Label string }
+
+// presButtons are Previous, Pause (or Resume) and Next while a
+// presentation plays.
+func presButtons(p *fleetapi.PresentationStatus) []presButton {
+	if p == nil || p.Playing == "" {
+		return nil
+	}
+	pause := presButton{"pause", "Pause"}
+	if p.Paused {
+		pause = presButton{"resume", "Resume"}
+	}
+	return []presButton{{"previous", "Previous"}, pause, {"next", "Next"}}
+}
+
 // screenTile is one room on the Screens page.
 type screenTile struct {
 	deviceView
 	HasPreview bool
 	PictureAge string
 	Next       string // "Worship at Sun 08:00"
+	Pres       *presCard
 }
 
 // uiScreens shows every room's screen at once. While it's open (its live
@@ -523,6 +572,7 @@ func (s *Server) uiScreens(w http.ResponseWriter, r *http.Request, ss session) {
 		pv, ok := s.hub.preview(d.ID)
 		t.HasPreview = ok && !t.NoScreen
 		t.PictureAge = pictureAge(pv.at)
+		t.Pres = presView(d.Presentation, d.CurrentSource)
 		if p := d.Presentation; p != nil && p.Next != "" {
 			t.Next = p.Next
 			if at, err := time.Parse(time.RFC3339, p.NextAt); err == nil {
@@ -589,6 +639,7 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 		"Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
 		"Addons":   addonRows(d.Addons, titles), "Dashboard": dashboardLinks(d.IPs),
 		"Running": runningVersion(d, x), "IdentifySeconds": identifySeconds,
+		"RoomPres": s.roomPresentations(r.Context(), d), "Pres": presView(d.Presentation, d.CurrentSource), "PresButtons": presButtons(d.Presentation),
 	}
 	s.render(w, http.StatusOK, "device", p)
 }
@@ -638,6 +689,16 @@ func (s *Server) uiCommand(w http.ResponseWriter, r *http.Request, ss session) {
 		args = fleetapi.SelectSourceArgs{Source: r.FormValue("source")}
 	case fleetapi.CmdIdentify:
 		args = identifyArgs{Seconds: identifySeconds}
+	case fleetapi.CmdPresentation:
+		a := fleetapi.PresentationArgs{Action: r.FormValue("action"), ID: r.FormValue("id")}
+		switch f := r.FormValue("for"); f {
+		case "next":
+			a.UntilNext = true
+		case "", "0":
+		default:
+			a.Minutes, _ = strconv.Atoi(f)
+		}
+		args = a
 	}
 	c, err := s.runCommand(r, ss, id, typ, args)
 	var ok, pending bool

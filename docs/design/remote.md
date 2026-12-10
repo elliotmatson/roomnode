@@ -7,8 +7,9 @@ screen from their phone for a while (show the welcome slides now, hold on
 this slide, switch to the laptop) without an orchestrator account, and hand
 it back to the schedule afterwards.
 
-Status: agreed. Step 1 (overrides on the room) is built; the rest is
-being built in the order at the end.
+Status: agreed. Steps 1 and 2 (overrides on the room, and the
+orchestrator's controls) are built; the rest is being built in the order at
+the end.
 
 ## Who
 
