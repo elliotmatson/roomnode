@@ -77,6 +77,13 @@ without the orchestrator the Presentation source isn't listed.
 - **Assignment**: the presentation a room or group plays. A room's own
   choice wins over its groups', like settings layers.
 
+## Status
+
+Phase 1 is built: the device side (internal/presentation, the display's
+Presentation source and /presentation/ page) and the orchestrator side
+(orchestrator/server/presentations.go). Not built from the list above:
+thumbnails, tags and video lengths in the library.
+
 ## Not in phase 1
 
 Scheduling, per-slide transitions, a phone remote, pairing codes, roles,

@@ -46,6 +46,25 @@ On the *every room* and group pages, each setting has a switch. Off means
 on are sent; everything else on each device stays as it was.
 <!-- TODO: confirm after merge (switch wording) -->
 
+## Presentations
+
+A presentation is a loop of slides that rooms play on their own: pictures
+and videos from **Content**, web pages, and NDI sources.
+
+1. Upload pictures and videos in **Content**. Videos must be MP4 (H.264) or
+   WebM.
+2. In **Presentations**, make a presentation and add slides. Each slide
+   shows for its seconds; left blank, a picture, web page or NDI source
+   shows for 10 seconds and a video for its own length.
+3. Choose it under **Presentation** on the *every room*, group or room
+   settings page. The most specific choice wins, as with other settings.
+   Choose **Nothing** to stop a room playing.
+
+Rooms download the files, switch to the **Presentation** source, and keep
+playing if the orchestrator goes offline. Rooms playing the same
+presentation stay on the same slide. To show something else, pick another
+source; pick **Presentation** again to go back.
+
 ## Control a room
 
 On a device's page in the orchestrator:
