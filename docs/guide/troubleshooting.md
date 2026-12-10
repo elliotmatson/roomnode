@@ -6,10 +6,9 @@
 2. Use a different HDMI port on the device or the TV, or a different cable.
 3. Plug the TV in **before** turning the device on, then restart the device
    (unplug the power for a few seconds).
-4. If the dashboard still works, open **Screen** › **Screen output** and
-   check **Video output** and **Resolution**. Set the resolution back to
-   automatic if you changed it. The **Diagnostics** tab shows what each
-   player is doing and the system log.
+4. If the dashboard still works, open **Sources** › **Output** and check
+   **Resolution**. Set it back to **Automatic** if you changed it. The
+   **Diagnostics** tab shows what each player is doing and the system log.
 
 ## Can't find the dashboard
 
@@ -75,3 +74,11 @@ The orchestrator hasn't heard from the device for a while.
    <!-- TODO: confirm after merge -->
 5. If the device says it isn't enrolled, create a new enrollment token and
    join it again (see [the orchestrator](fleet.md#add-a-device)).
+
+## A web page doesn't update or looks the wrong size
+
+- Pages that don't update themselves (some dashboards and calendars) can be
+  reloaded on a timer: **Sources** › **Web page** › **Refresh**. The browser
+  keeps running, so the page reloads without the screen going blank.
+- Text too small or too big on the TV: change **Zoom** on the same page.
+  The test pattern always shows at 100%.

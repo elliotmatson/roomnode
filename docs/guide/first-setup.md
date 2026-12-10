@@ -33,11 +33,13 @@ explains what to do if it's lost.
 
 The dashboard has five tabs along the top:
 
-- **Status**: a live picture of the TV, the sources to pick from, and a card
-  for AirPlay, each service that's on and the device itself. **Identify**
-  shows the device's name on its screen, so you can find which TV it is.
-- **Screen**: the sources and their settings (AirPlay, Web page, Slides, NDI,
-  Idle screen, Screen output) and the pictures stored on the device.
+- **Status**: **Live** (a picture of the TV and what it's showing), the
+  **Source** to pick (built-in sources, then any NDI sources on the network)
+  and the **Services** that are on. **Identify** shows the device's name on
+  its screen, so you can find which TV it is; the button stays lit while it
+  does.
+- **Sources**: one page per source and its settings: Live, AirPlay, Web
+  page, Slides, NDI, Idle screen and Output.
 - **Services**: the add-ons in one list, those that are on first. Each has
   its own page: its state at the top, its settings below.
 - **Device**: settings you change: General (name, time zone), Network,
@@ -47,25 +49,53 @@ The dashboard has five tabs along the top:
   raw status.
 
 The bar at the bottom always shows what's on screen, AirPlay, and the
-device's addresses. The sun button switches between light and dark.
+device's addresses. The sun button switches between light and dark. On a
+phone, the rows of tabs scroll sideways; a faded edge means there are more.
+
+### Saving changes
+
+Settings pages save when you click **Save**. Until then, each changed field
+has an amber edge, **● Unsaved changes** shows next to **Save**, and
+**Revert** puts everything back. Leaving the page with unsaved changes asks
+first.
 
 ## 4. Choose what the screen shows
 
-Under **Screen**, **Screen output** sets the resolution and rotation
-(including portrait), and **Idle screen** what shows when nothing else is
-picked: a clock, a logo, a message, and the device's name and address.
+Switch between sources on **Status** or **Sources › Live**, from Bitfocus
+Companion, or from the orchestrator. When you switch, the screen keeps
+showing the old source until the new one has a picture, so viewers don't see
+a blank or half-drawn screen. Then the old source fades to black and the new
+one fades in.
 
-**Web page**, **Slides** and **NDI** set up what those sources show. Switch
-between sources on the **Status** tab, from Bitfocus Companion, or from the
-orchestrator. When you switch, the screen keeps showing the old source until
-the new one has a picture, so viewers don't see a blank or half-drawn screen.
-Then the old source fades to black and the new one fades in; **Screen output**
-› **Switching between sources** sets how long that takes, or turns it into a
-cut.
+Each source has its own page under **Sources**:
+
+- **Web page**: the **URL** to show, its **Zoom** (50–200%, for pages built
+  for a smaller or bigger screen), and **Refresh**, which reloads the page
+  every minute up to once a day (for dashboards that don't update
+  themselves). Zoom and Refresh never apply to the test pattern.
+- **Slides**: the pictures (upload them here; they're shown in name order),
+  how long each stays up, and the transition. The storage bar shows how much
+  room is left on the device.
+- **NDI**: a card for each NDI source found on the network, with the
+  computer it comes from and its address; the one on screen also shows its
+  resolution and frame rate. **Show** puts it on screen, and **Refresh**
+  looks again. NDI needs NDI's own software: accept its license on this page
+  and save, and the device downloads it (about 70 MB).
+- **Idle screen**: what shows when nothing else is picked: a clock, plus a
+  **Message** and a **Calendar** (each with a switch), a **Logo**, a
+  **Background**, and the device's name and address. Pick the logo and
+  background from thumbnails; **Upload** adds your own picture, and the ×
+  on an uploaded one deletes it. The background can also be a built-in
+  colour or pattern, including the Mesquite Labs trace pattern in several
+  colours.
+- **Output**: the **Resolution** (from the list of modes the TV reports, or
+  Automatic), **Rotation** (including portrait), **Mirror** (flips the picture
+  left to right, for rear projection), and **Switching between sources**
+  (how long the fade takes, or a cut).
 
 ## 5. AirPlay (screen mirroring from Apple devices)
 
-Under **Screen**, open **AirPlay**:
+Under **Sources**, open **AirPlay**:
 
 1. Turn on **Let phones and computers AirPlay to this screen**. Set the
    **AirPlay name** people will see in the list on their iPhone, iPad or Mac.
