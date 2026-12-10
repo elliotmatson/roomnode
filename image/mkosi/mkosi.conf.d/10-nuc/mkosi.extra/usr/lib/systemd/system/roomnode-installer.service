@@ -4,16 +4,18 @@
 # the kiosk from the stick as usual.
 [Unit]
 Description=Offer to install roomnode from the USB stick
-After=systemd-udevd.service local-fs.target roomnode-firstboot.service
+Wants=roomnode-installer-check.service
+After=systemd-udevd.service local-fs.target roomnode-firstboot.service roomnode-installer-check.service
 Before=greetd.service display-manager.service getty@tty1.service
 Conflicts=getty@tty1.service
 ConditionKernelCommandLine=!roomnode.noinstall
+# Left by roomnode-installer-check.service when there is something to do.
+ConditionPathExists=/run/roomnode-installer.offer
 
 [Service]
 Type=oneshot
-# The check only reads sysfs; never let it hold up the boot (it runs under
-# TimeoutStartSec=infinity, which the installer's own screen needs).
-ExecCondition=/usr/bin/timeout 30 /usr/bin/roomnode-installer --check
+# The installer's own screen waits for a person: no start timeout. The
+# check that decides whether to show it is a separate unit with one.
 ExecStart=/usr/bin/roomnode-installer
 StandardInput=tty-force
 StandardOutput=tty

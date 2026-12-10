@@ -1,0 +1,21 @@
+# Decides whether to offer the USB installer (roomnode-installer.service):
+# when the NUC started from a roomnode USB stick and has an internal disk,
+# it leaves /run/roomnode-installer.offer. It has no terminal and at most
+# 30 seconds, so however it fails it can't hold up the boot (once, run as
+# the installer's ExecCondition, it hung with the screen waiting on it).
+[Unit]
+Description=Check whether to offer installing roomnode from the USB stick
+After=systemd-udevd.service local-fs.target roomnode-firstboot.service
+Before=roomnode-installer.service greetd.service display-manager.service
+ConditionKernelCommandLine=!roomnode.noinstall
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'rm -f /run/roomnode-installer.offer; if /usr/bin/roomnode-installer --check; then touch /run/roomnode-installer.offer; fi'
+StandardInput=null
+StandardOutput=journal
+TimeoutStartSec=30
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
