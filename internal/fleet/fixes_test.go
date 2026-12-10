@@ -364,6 +364,31 @@ func TestPushedConfigOverlaysCurrentSettings(t *testing.T) {
 	}
 }
 
+// wholeSection is a section the orchestrator always sends in full.
+type wholeSection struct{ *fakeSection }
+
+func (wholeSection) PushedWhole() bool { return true }
+
+// A section pushed whole replaces the room's: keys the orchestrator dropped
+// (a removed schedule) don't linger.
+func TestPushedWholeSectionReplaces(t *testing.T) {
+	o := newFakeOrch(t)
+	pres := wholeSection{&fakeSection{name: "presentation", vals: map[string]any{"playing": "a", "schedule": []any{"old"}}}}
+	st := &recStore{}
+	c := New(Options{Logger: quiet(), Store: st, Sections: &fakeSections{secs: []config.Section{pres}}, IPs: func() []string { return nil }})
+	enabled(t, c, o.ts.URL, "tok")
+	o.set(func(o *fakeOrch) {
+		o.hb = fleetapi.HeartbeatResponse{ConfigVersion: "v1"}
+		o.config = fleetapi.DesiredConfig{Version: "v1", Config: json.RawMessage(`{"presentation":{"playing":"b"}}`)}
+	})
+	if _, err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(st.docs[0], `"presentation":{"playing":"b"}`) {
+		t.Fatalf("pushed = %s", st.docs[0])
+	}
+}
+
 type orderUpdater struct {
 	o   *fakeOrch
 	got []fleetapi.Update

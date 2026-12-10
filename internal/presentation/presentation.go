@@ -134,6 +134,11 @@ func New(opt Options) *Player {
 	return &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
 }
 
+// PushedWhole tells the fleet client the orchestrator sends the whole
+// section, so a pushed section replaces the room's rather than being laid
+// over it (a schedule line removed in the orchestrator must go).
+func (p *Player) PushedWhole() bool { return true }
+
 func (p *Player) Name() string  { return "presentation" }
 func (p *Player) Title() string { return "Presentation" }
 

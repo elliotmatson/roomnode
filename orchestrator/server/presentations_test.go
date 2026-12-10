@@ -176,7 +176,7 @@ func TestPresentationFlow(t *testing.T) {
 	}
 	// Removing the lines and "Not set here" clears the room's choice.
 	h.ui("POST", layer, url.Values{"presentation": {presNotSet}, "sched_rows": {"2"}, "s0.remove": {"1"}, "s1.remove": {"1"}}, true)
-	if sec := config(); sec["playing"] != id || sec["schedule"] != nil {
+	if sec := config(); sec["playing"] != id || len(sec["schedule"].([]any)) != 0 {
 		t.Fatalf("cleared: %v", sec)
 	}
 

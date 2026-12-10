@@ -150,7 +150,9 @@ func mediaKind(contentType string) string {
 // whose file is missing or can't be shown are left out.
 func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) error {
 	choice := layerChoice(doc)
-	out := map[string]any{"playing": "", "presentations": []any{}}
+	// Every key is always sent: rooms lay a pushed section over what they
+	// have, so a missing "schedule" would leave an old one in place.
+	out := map[string]any{"playing": "", "schedule": []roompres.Entry{}, "presentations": []any{}}
 	doc["presentation"] = out
 	if choice.Playing == "" && len(choice.Schedule) == 0 {
 		return nil
@@ -187,7 +189,7 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 	} else if ok {
 		out["playing"] = choice.Playing
 	}
-	var sched []roompres.Entry
+	sched := []roompres.Entry{}
 	for _, e := range choice.Schedule {
 		ok, err := send(e.Playing)
 		if err != nil {
@@ -197,9 +199,7 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 			sched = append(sched, e)
 		}
 	}
-	if len(sched) > 0 {
-		out["schedule"] = sched
-	}
+	out["schedule"] = sched
 	if pres != nil {
 		out["presentations"] = pres
 	}

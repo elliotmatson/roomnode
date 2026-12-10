@@ -560,6 +560,9 @@ func (c *Client) overlayCurrent(raw json.RawMessage) (json.RawMessage, error) {
 		if !ok {
 			continue
 		}
+		if w, ok := sec.(interface{ PushedWhole() bool }); ok && w.PushedWhole() {
+			continue // the orchestrator sends all of it
+		}
 		var vals map[string]any
 		if json.Unmarshal(pushed, &vals) != nil || vals == nil {
 			continue // not an object: hand it over as is
