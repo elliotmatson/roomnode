@@ -68,4 +68,3 @@ func TestDevToolsArgs(t *testing.T) {
 		t.Error("Reload without DevTools should fail")
 	}
 }
-
