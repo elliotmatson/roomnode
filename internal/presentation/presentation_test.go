@@ -52,19 +52,22 @@ func TestParse(t *testing.T) {
 		{Type: TypeImage, Content: "a.jpg", SHA256: sum("a")},
 		{Type: TypeWeb, URL: "https://example.org", Seconds: 30},
 		{Type: TypeNDI, Source: "PC (Output 1)"},
+		{Type: TypeImage, Content: "Easter 2026 (wide).PNG", SHA256: sum("e")},
 		{Type: "hologram"}, // newer type: dropped
 	}}}}
 	s, err := Parse(settings(t, good))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(s.Presentations[0].Slides); n != 3 {
-		t.Fatalf("slides = %d, want 3 (unknown type dropped)", n)
+	if n := len(s.Presentations[0].Slides); n != 4 {
+		t.Fatalf("slides = %d, want 4 (unknown type dropped)", n)
 	}
 	for _, bad := range []Settings{
 		{Playing: "nope", Presentations: good.Presentations},
 		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeImage, Content: "../x.jpg", SHA256: sum("x")}}}}},
 		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeImage, Content: "x.jpg", SHA256: "abc"}}}}},
+		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeImage, Content: "a/x.jpg", SHA256: sum("x")}}}}},
+		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeImage, Content: ".hidden", SHA256: sum("x")}}}}},
 		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeWeb, URL: "file:///etc/passwd"}}}}},
 		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeNDI}}}}},
 		{Presentations: []Presentation{{ID: "p", Slides: []Slide{{Type: TypeWeb, URL: "https://a.b", Seconds: -1}}}}},

@@ -846,6 +846,9 @@ func (s *Server) desiredConfig(ctx context.Context, d fleetapi.Device) ([]byte, 
 	if err != nil {
 		return nil, "", err
 	}
+	if err := s.expandPresentation(ctx, doc); err != nil {
+		return nil, "", err
+	}
 	v, b, err := ConfigVersion(doc)
 	return b, v, err
 }

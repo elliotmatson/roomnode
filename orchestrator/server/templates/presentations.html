@@ -1,0 +1,35 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Presentations</h1>
+  <p>Slides that rooms play on a loop: pictures and videos from Content, web pages and NDI sources. Rooms keep playing when the orchestrator is offline.</p>
+</div>
+<div class="rn-card">
+  {{- if .D}}
+  <div class="rn-scroll">
+  <table class="rn-table">
+    <thead><tr><th>Presentation</th><th>Slides</th><th>Playing in</th><th>Changed</th></tr></thead>
+    <tbody>
+    {{- range .D}}
+    <tr>
+      <td><a href="/ui/presentations/{{.ID}}"><b>{{.Name}}</b></a></td>
+      <td>{{len .Slides}}</td>
+      <td>{{if .Users}}{{join .Users ", "}}{{else}}<span class="rn-muted">no rooms</span>{{end}}</td>
+      <td>{{when .UpdatedAt}}</td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{- else}}
+  <p class="rn-muted">No presentations yet.</p>
+  {{- end}}
+</div>
+<div class="rn-card narrow">
+  <h2>New presentation</h2>
+  <form method="post" action="/ui/presentations">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" required maxlength="100" placeholder="e.g. Lobby announcements"></div>
+    <button type="submit">Create</button>
+  </form>
+</div>
+{{end}}

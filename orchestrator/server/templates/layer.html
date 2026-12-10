@@ -35,6 +35,27 @@
 </div>
 {{- end}}
 
+<div class="rn-card">
+  <h2>Presentation</h2>
+  {{- if .D.Pres}}
+  <form method="post" action="{{$t.Action}}" class="rn-field">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label for="presentation">Plays</label>
+    <div class="rn-row">
+      <select id="presentation" name="presentation" aria-describedby="presentation-help">
+        <option value="-"{{if not .D.PresSet}} selected{{end}}>Not set here</option>
+        <option value=""{{if and .D.PresSet (eq .D.PresID "")}} selected{{end}}>Nothing</option>
+        {{- range .D.Pres}}<option value="{{.ID}}"{{if and $.D.PresSet (eq $.D.PresID .ID)}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <button type="submit" class="secondary small">Save</button>
+    </div>
+    <small id="presentation-help">{{if eq $t.Kind "device"}}The room switches{{else}}Rooms switch{{end}} to it when it's chosen.{{if ne $t.Kind "device"}} A group's or room's own choice wins.{{end}}</small>
+  </form>
+  {{- else}}
+  <p class="rn-muted">No presentations yet. Make one in <a href="/ui/presentations">Presentations</a>.</p>
+  {{- end}}
+</div>
+
 {{- if .D.NoSchema}}
 <div class="rn-msg info">Connect a room first, then come back here to set things for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}.</div>
 {{- else}}

@@ -1,0 +1,109 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
+)
+
+// A presentation is made and edited on its page, chosen in fleet settings,
+// and sent to rooms with each file's checksum; files rooms can't show are
+// left out, and unassigning sends an empty section so rooms stop.
+func TestPresentationFlow(t *testing.T) {
+	h := newHarness(t)
+	er := h.enroll(h.token(false))
+	h.upload("hold me.png", "image/png", tinyPNG())
+	h.upload("clip.mp4", "video/mp4", []byte("not really a video"))
+	h.upload("notes.pdf", "application/pdf", []byte("%PDF"))
+
+	resp, _ := h.ui("POST", "/ui/presentations", url.Values{"name": {"Lobby"}}, true)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("create: %d", resp.StatusCode)
+	}
+	at := resp.Header.Get("Location")
+	id := strings.TrimPrefix(at, "/ui/presentations/")
+	add := func(v url.Values) {
+		t.Helper()
+		v.Set("do", "add")
+		resp, _ := h.ui("POST", at, v, true)
+		if loc := resp.Header.Get("Location"); strings.Contains(loc, "error=") {
+			t.Fatalf("add %v: %s", v, loc)
+		}
+	}
+	add(url.Values{"type": {"media"}, "content": {"hold me.png"}})
+	add(url.Values{"type": {"media"}, "content": {"clip.mp4"}})
+	add(url.Values{"type": {"web"}, "url": {"https://example.org/"}, "seconds": {"30"}})
+	add(url.Values{"type": {"ndi"}, "source": {"PC (Output 1)"}})
+	add(url.Values{"type": {"media"}, "content": {"notes.pdf"}}) // can't be shown: skipped
+	resp, _ = h.ui("POST", at, url.Values{"do": {"add"}, "type": {"web"}, "url": {"file:///etc/passwd"}}, true)
+	if !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatal("a file: URL was accepted")
+	}
+	h.ui("POST", at, url.Values{"do": {"up"}, "i": {"1"}}, true) // video first
+
+	_, body := h.ui("GET", at, nil, false)
+	for _, want := range []string{"<h1>Lobby</h1>", "Not playing anywhere", "hold me.png", "file missing or can't be shown"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+
+	config := func() map[string]any {
+		t.Helper()
+		var dc fleetapi.DesiredConfig
+		h.do("GET", "/api/v1/device/config", er.APIKey, nil, 200, &dc)
+		var doc map[string]any
+		json.Unmarshal(dc.Config, &doc)
+		sec, _ := doc["presentation"].(map[string]any)
+		return sec
+	}
+	if sec := config(); sec["playing"] != "" {
+		t.Fatalf("unassigned: %v", sec)
+	}
+
+	// Choose it for every room.
+	h.ui("POST", "/ui/config", url.Values{"presentation": {id}}, true)
+	sec := config()
+	if sec["playing"] != id {
+		t.Fatalf("assigned: %v", sec)
+	}
+	pr := sec["presentations"].([]any)[0].(map[string]any)
+	slides := pr["slides"].([]any)
+	if pr["name"] != "Lobby" || len(slides) != 4 {
+		t.Fatalf("presentation = %v", pr)
+	}
+	first, second := slides[0].(map[string]any), slides[1].(map[string]any)
+	if first["type"] != "video" || first["content"] != "clip.mp4" || len(first["sha256"].(string)) != 64 {
+		t.Fatalf("first slide = %v", first)
+	}
+	if second["type"] != "image" || second["content"] != "hold me.png" {
+		t.Fatalf("second slide = %v", second)
+	}
+	if w := slides[2].(map[string]any); w["url"] != "https://example.org/" || w["seconds"] != 30.0 {
+		t.Fatalf("web slide = %v", w)
+	}
+	_, body = h.ui("GET", "/ui/presentations", nil, false)
+	if !strings.Contains(body, "every room") {
+		t.Error("list doesn't say where it plays")
+	}
+
+	// A room's own "Nothing" wins over every room's choice.
+	h.ui("POST", "/ui/devices/"+er.DeviceID+"/layer", url.Values{"presentation": {""}}, true)
+	if sec := config(); sec["playing"] != "" {
+		t.Fatalf("room's own choice: %v", sec)
+	}
+	h.ui("POST", "/ui/devices/"+er.DeviceID+"/layer", url.Values{"presentation": {presNotSet}}, true)
+	if sec := config(); sec["playing"] != id {
+		t.Fatalf("not set here: %v", sec)
+	}
+
+	// Deleting it stops every room.
+	h.ui("POST", at, url.Values{"do": {"delete"}}, true)
+	if sec := config(); sec["playing"] != "" || len(sec["presentations"].([]any)) != 0 {
+		t.Fatalf("deleted: %v", sec)
+	}
+}

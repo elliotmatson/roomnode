@@ -108,6 +108,13 @@ var migrations = []string{
 	ALTER TABLE admin_tokens ADD COLUMN subject TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN enroll_nonce TEXT NOT NULL DEFAULT '';
 	ALTER TABLE devices ADD COLUMN enroll_token_id INTEGER NOT NULL DEFAULT 0;`,
+	// 3: presentations (slides rooms play on their own).
+	`CREATE TABLE IF NOT EXISTS presentations (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		slides_json TEXT NOT NULL DEFAULT '[]',
+		updated_at INTEGER NOT NULL
+	);`,
 }
 
 func openDB(path string) (*sql.DB, error) {

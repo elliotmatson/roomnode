@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -107,6 +108,12 @@ func main() {
 	// client (created below), and the display plays them.
 	var fc *fleet.Client
 	var pres *presentation.Player
+	// A newly chosen presentation is put on screen, like choosing a
+	// source. The one in the saved config at startup is not: the room
+	// keeps the source it had.
+	var presMu sync.Mutex
+	var presPlaying string
+	var presStarted bool
 	pres = presentation.New(presentation.Options{
 		Dir: filepath.Join(*stateDir, "presentations"),
 		Fetch: fetchFunc(func(ctx context.Context, name string, w io.Writer) error {
@@ -122,6 +129,18 @@ func main() {
 			}
 			if dm != nil {
 				dm.PresentationChanged()
+			}
+			id := pres.PlayingID()
+			presMu.Lock()
+			show := presStarted && id != "" && id != presPlaying
+			presPlaying = id
+			presMu.Unlock()
+			if show && mgr != nil {
+				go func() {
+					if err := mgr.Select(sources.Presentation.Name); err != nil {
+						log.Warn("show presentation", "err", err)
+					}
+				}()
 			}
 		},
 	})
@@ -398,6 +417,9 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	presMu.Lock()
+	presStarted = true
+	presMu.Unlock()
 	go fc.Run(ctx)
 	go pres.Run(ctx)
 	go disc.Run(ctx)

@@ -142,8 +142,11 @@ func (p *Player) Set(raw json.RawMessage) error {
 }
 
 var (
-	shaRE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	contentRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
+	shaRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// contentRE is the orchestrator's rule for content names: no path
+	// separators or control characters, no leading dot.
+	contentRE = regexp.MustCompile(`^[^./\\\x00-\x1f\x7f][^/\\\x00-\x1f\x7f]{0,199}$`)
+	extRE     = regexp.MustCompile(`^\.[a-z0-9]{1,8}$`)
 )
 
 // Parse decodes and checks settings. Slides of unknown types are dropped,
@@ -216,6 +219,16 @@ func (p *Player) Status() any {
 }
 
 // Assigned reports whether the room has a presentation to play.
+// PlayingID is the ID of the presentation this room plays, "" for none.
+func (p *Player) PlayingID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pr := p.playingLocked(); pr != nil {
+		return pr.ID
+	}
+	return ""
+}
+
 func (p *Player) Assigned() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -501,6 +514,9 @@ func (p *Player) setErr(err error) {
 // and checks it.
 func (p *Player) download(ctx context.Context, sl Slide) (string, error) {
 	ext := strings.ToLower(filepath.Ext(sl.Content))
+	if !extRE.MatchString(ext) {
+		ext = ""
+	}
 	path := filepath.Join(p.opt.Dir, sl.SHA256+ext)
 	tmp, err := os.CreateTemp(p.opt.Dir, ".download-*")
 	if err != nil {

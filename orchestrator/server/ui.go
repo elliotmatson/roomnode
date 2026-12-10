@@ -440,6 +440,10 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("GET /ui/content", s.uiContent)
 	h("POST /ui/content", s.uiContentUpload)
 	h("POST /ui/content/{name}/delete", s.uiContentDelete)
+	h("GET /ui/presentations", s.uiPresentations)
+	h("POST /ui/presentations", s.uiPresentationCreate)
+	h("GET /ui/presentations/{id}", s.uiPresentation)
+	h("POST /ui/presentations/{id}", s.uiPresentationEdit)
 	h("GET /ui/releases", s.uiReleases)
 	h("POST /ui/releases", s.uiReleaseCreate)
 	h("POST /ui/rollouts", s.uiRolloutCreate)
@@ -982,6 +986,12 @@ func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, s
 		p.Error = errMsg
 	}
 	d := map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
+	d["Pres"], _ = s.listPresentations(r.Context())
+	d["PresSet"], d["PresID"] = false, ""
+	if sec, ok := layer["presentation"]; ok {
+		d["PresSet"] = true
+		d["PresID"], _ = sec["playing"].(string)
+	}
 	if t.Kind == "group" {
 		d["DeleteQ"] = s.groupDeleteQuestion(r.Context(), r.PathValue("name"))
 	}
@@ -1007,6 +1017,20 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		json.Unmarshal(t.Raw, &doc)
 		if doc == nil {
 			doc = map[string]any{}
+		}
+		if r.PostForm.Has("presentation") {
+			switch v := r.PostForm.Get("presentation"); v {
+			case presNotSet:
+				delete(doc, "presentation")
+			case "":
+				doc["presentation"] = map[string]any{"playing": ""}
+			default:
+				if _, err := s.loadPresentation(r.Context(), v); err != nil {
+					s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "That presentation no longer exists.")
+					return
+				}
+				doc["presentation"] = map[string]any{"playing": v}
+			}
 		}
 		retry := &layerRetry{vals: map[string]map[string]any{}, on: map[string]map[string]bool{}, errs: map[string]ui.FieldErrors{}}
 		var msgs []string
@@ -1398,8 +1422,12 @@ func mimeByName(n string) string {
 		return "image/svg+xml"
 	case ".pdf":
 		return "application/pdf"
-	case ".mp4":
+	case ".mp4", ".m4v":
 		return "video/mp4"
+	case ".mov":
+		return "video/quicktime"
+	case ".webm":
+		return "video/webm"
 	case ".json":
 		return "application/json"
 	}

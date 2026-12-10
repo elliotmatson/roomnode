@@ -92,3 +92,6 @@ fieldset.rn-plainset .rn-check { margin-bottom:.3rem; }
 /* Toast for one-click actions */
 .rn-toast { position:fixed; right:1.25rem; bottom:1.25rem; max-width:24rem; margin:0; background:var(--panel); z-index:10; }
 button.rn-busy { opacity:.6; cursor:progress; }
+/* Presentation slides: a slide's seconds and its buttons stay on one line. */
+.rn-slide-row { display:flex; gap:.4rem; flex-wrap:nowrap; align-items:center; }
+.rn-slide-row .rn-short { width:5rem; }
