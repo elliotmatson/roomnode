@@ -103,6 +103,23 @@ rm -rf "$uxplay_src"
 mkdir -p "$uxplay_src"
 tar -xzf "$uxplay_tgz" -C "$uxplay_src" --strip-components=1
 
+# sway source for mkosi.build.chroot: Debian trixie's sway 1.10.1 with the
+# fix for sway#8580 (opacity on a window without borders isn't drawn until
+# the window draws again, so fades through black never showed; roomnode
+# #1). The fix is three upstream commits from sway 1.11, in
+# image/patches/sway. Drop this once the image's Debian has sway >= 1.11.
+SWAY_VERSION=1.10.1
+sway_sum=b2fbf3a2f94c8926efa18d6af59bb9f5f1eafa6d46491284b1610c57bef2d105
+echo "==> sway $SWAY_VERSION source, patched"
+sway_tgz=$(fetch "https://github.com/swaywm/sway/releases/download/$SWAY_VERSION/sway-$SWAY_VERSION.tar.gz" "$sway_sum")
+sway_src="$here/.build/src/sway-$SWAY_VERSION"
+rm -rf "$sway_src"
+mkdir -p "$sway_src"
+tar -xzf "$sway_tgz" -C "$sway_src" --strip-components=1
+for p in "$here"/patches/sway/*.patch; do
+  patch -d "$sway_src" -p1 --quiet <"$p"
+done
+
 keyring=${RAUC_KEYRING:-$here/rauc/keys/dev/ca.cert.pem}
 if [ ! -s "$keyring" ]; then
   echo "error: no RAUC keyring at $keyring" >&2
@@ -132,7 +149,7 @@ while read -r src dest mode; do
   fi
 done <"$here/deploy-map.txt"
 # ... and whole trees shipped as deploy/<component>/rootfs/.
-extra_args=(--extra-tree="$stage" --build-sources="$uxplay_src:uxplay")
+extra_args=(--extra-tree="$stage" --build-sources="$uxplay_src:uxplay" --build-sources="$sway_src:sway")
 for tree in "$repo"/deploy/*/rootfs; do
   [ -d "$tree" ] || continue
   echo "==> layering ${tree#"$repo"/}"

@@ -7,4 +7,8 @@ export XDG_CURRENT_DESKTOP=sway
 # 5th generation, and newer) and then i965 (older NUCs, e.g. Haswell), so
 # each NUC gets the driver that supports it. Set LIBVA_DRIVER_NAME in the
 # environment to override.
-exec systemd-cat --identifier=sway sway --config /etc/roomnode/sway.conf
+# The image's own sway (Debian's 1.10.1 with the opacity fix, roomnode #1)
+# is in /usr/local/bin; elsewhere Debian's.
+sway=sway
+[ -x /usr/local/bin/sway ] && sway=/usr/local/bin/sway
+exec systemd-cat --identifier=sway "$sway" --config /etc/roomnode/sway.conf
