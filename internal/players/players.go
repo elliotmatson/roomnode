@@ -22,8 +22,11 @@ import (
 
 // Status is a player's live state.
 type Status struct {
-	Running    bool   `json:"running"`
-	Connected  bool   `json:"connected"` // delivering video
+	Running   bool `json:"running"`
+	Connected bool `json:"connected"` // delivering video
+	// NoSignal: the player has said its source has no picture (NDI), so
+	// there's nothing to wait for before showing it.
+	NoSignal   bool   `json:"no_signal,omitempty"`
 	Target     string `json:"target,omitempty"`
 	Resolution string `json:"resolution,omitempty"`
 	FrameRate  string `json:"frame_rate,omitempty"`
@@ -180,9 +183,14 @@ type UxPlayConfig struct {
 	Name       string // AirPlay name shown on phones
 	Resolution string // "1920x1080", requested from the client
 	FPS        int    // max frame rate
-	// RandomPIN makes phones type a new random 4-digit code, shown on the
-	// screen, each time they connect (uxplay -pin).
-	RandomPIN bool
+	// Access is who may connect, as display.Settings.AirPlayAccess: ""
+	// anyone; "first" a random code shown on screen, once per phone (uxplay
+	// -pin); "every" a random code on screen at every connection (uxplay
+	// -pw); "fixed" PIN, once per phone (-pin nnnn); "password" Password
+	// (-pw pwd). Only the random codes are shown on screen.
+	Access   string
+	PIN      string
+	Password string
 	// KeyFile keeps uxplay's private key (-key), so the receiver keeps the
 	// same identity across restarts: a phone that paired with a code
 	// otherwise doesn't recognise it and asks again.
@@ -251,8 +259,15 @@ func (u *UxPlay) Args() []string {
 	if u.cfg.FPS > 0 {
 		a = append(a, "-fps", strconv.Itoa(u.cfg.FPS))
 	}
-	if u.cfg.RandomPIN {
+	switch u.cfg.Access {
+	case "first":
 		a = append(a, "-pin")
+	case "every":
+		a = append(a, "-pw")
+	case "fixed":
+		a = append(a, "-pin", u.cfg.PIN)
+	case "password":
+		a = append(a, "-pw", u.cfg.Password)
 	}
 	return append(a, u.cfg.ExtraArgs...)
 }
@@ -307,7 +322,8 @@ func (u *UxPlay) parseLine(line string) {
 		}
 		return
 	}
-	if pin := ParsePIN(line); pin != "" {
+	// A fixed code is logged too, but it must not go on screen.
+	if pin := ParsePIN(line); pin != "" && u.showsPIN() {
 		if u.allowPIN() {
 			u.pin, changed = pin, true
 			u.pinGen++
@@ -378,6 +394,10 @@ const (
 
 // allowPIN records a PIN prompt and reports whether to show it. Caller
 // holds smu.
+// showsPIN reports whether the code uxplay asks for is shown on screen:
+// only a random one, which proves the person can see the screen.
+func (u *UxPlay) showsPIN() bool { return u.cfg.Access == "first" || u.cfg.Access == "every" }
+
 func (u *UxPlay) allowPIN() bool {
 	now := time.Now()
 	kept := u.pinAt[:0]
@@ -562,6 +582,7 @@ func (n *NDI) Status() Status {
 	n.smu.Lock()
 	defer n.smu.Unlock()
 	s.Connected = s.Running && (!n.reported || n.video)
+	s.NoSignal = s.Running && n.reported && !n.video
 	if s.Running && n.video {
 		s.Resolution, s.FrameRate = n.res, n.fps
 	}

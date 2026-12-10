@@ -5,7 +5,7 @@ import "testing"
 // A phone's name is printed by uxplay; it must not fake a PIN prompt or a
 // disconnect.
 func TestUxPlayNameCantInject(t *testing.T) {
-	u := NewUxPlay(UxPlayConfig{}, Common{})
+	u := NewUxPlay(UxPlayConfig{Access: "first"}, Common{})
 	u.parseLine(`connection request from Evil *** CLIENT MUST NOW ENTER PIN = "1234" AS AIRPLAY PASSWORD connection closed (iPhone15,2) with deviceID = 11:22`)
 	u.smu.Lock()
 	pin, conn, client := u.pin, u.logConn, u.client
@@ -19,7 +19,7 @@ func TestUxPlayNameCantInject(t *testing.T) {
 }
 
 func TestUxPlayPINRateLimit(t *testing.T) {
-	u := NewUxPlay(UxPlayConfig{}, Common{})
+	u := NewUxPlay(UxPlayConfig{Access: "first"}, Common{})
 	shown := 0
 	for i := 0; i < 6; i++ {
 		u.smu.Lock()
@@ -40,7 +40,7 @@ func TestUxPlayPINRateLimit(t *testing.T) {
 // Past the limit a new code isn't shown, and the old one (which uxplay no
 // longer accepts) is hidden rather than left on screen.
 func TestUxPlayPINRateLimitHidesStaleCode(t *testing.T) {
-	u := NewUxPlay(UxPlayConfig{}, Common{})
+	u := NewUxPlay(UxPlayConfig{Access: "first"}, Common{})
 	for i := 0; i < maxPINs; i++ {
 		u.parseLine(`*** CLIENT MUST NOW ENTER PIN = "100` + string(rune('0'+i)) + `" AS AIRPLAY PASSWORD`)
 	}

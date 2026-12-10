@@ -93,9 +93,15 @@ type Manager struct {
 	decision   Decision
 	signals    map[string]Signal
 	placed     map[int64]bool
-	outputs    []sway.Output
-	lastErr    error
-	recheck    *time.Timer
+	// seenAt is when each kind's window was first seen (full screen).
+	seenAt map[sources.Kind]time.Time
+	// waitFor is the source the screen is to switch to once it's ready,
+	// since waitSince.
+	waitFor   string
+	waitSince time.Time
+	outputs   []sway.Output
+	lastErr   error
+	recheck   *time.Timer
 
 	sinkMu sync.Mutex
 	sink   Sink
@@ -164,6 +170,7 @@ func New(opt Options) *Manager {
 		playing:    map[sources.Kind]string{},
 		signals:    map[string]Signal{},
 		placed:     map[int64]bool{},
+		seenAt:     map[sources.Kind]time.Time{},
 		selected:   sources.Source{Name: "Idle", Kind: sources.KindIdle},
 		kick:       make(chan struct{}, 1),
 		statusKick: make(chan struct{}, 1),
@@ -335,7 +342,7 @@ func playerKey(k sources.Kind, s Settings) any {
 	case sources.KindNDI:
 		return s.VideoSink
 	case sources.KindAirPlay:
-		return [6]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayCode, s.VideoSink}
+		return [8]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayAccess, s.AirPlayPIN, s.AirPlayPassword, s.VideoSink}
 	}
 	return nil
 }
@@ -529,16 +536,27 @@ func (m *Manager) reconcile() error {
 			src, d = m.selected, Decision{Show: m.selected.Name, Rule: -1, Reason: "rule target failed: " + err.Error()}
 		}
 	}
+	present, placeCmds, swayUp := m.placeWindows(now)
+	show, wait := src, time.Duration(0)
+	if swayUp {
+		show, wait = m.pickShown(src, present, now)
+	}
+	if show.Name != src.Name {
+		d = Decision{Show: show.Name, Rule: -1, Reason: "waiting for " + src.Name + " to have a picture", Recheck: d.Recheck}
+		if d.Recheck == 0 || wait < d.Recheck {
+			d.Recheck = wait
+		}
+	}
 	for k, other := range m.players {
-		if k != src.Kind && k != m.selected.Kind && !m.alwaysOn(k) {
+		if k != src.Kind && k != show.Kind && k != m.selected.Kind && !m.alwaysOn(k) {
 			other.Stop()
 			delete(m.playing, k)
 		}
 	}
-	if src.Name != m.shown.Name || d.Reason != m.decision.Reason {
-		m.log.Info("showing", "source", src.Name, "selected", m.selected.Name, "why", d.Reason)
+	if show.Name != m.shown.Name || d.Reason != m.decision.Reason {
+		m.log.Info("showing", "source", show.Name, "selected", m.selected.Name, "why", d.Reason)
 	}
-	m.shown, m.decision, m.lastErr = src, d, nil
+	m.shown, m.decision, m.lastErr = show, d, nil
 
 	if m.recheck != nil {
 		m.recheck.Stop()
@@ -547,9 +565,67 @@ func (m *Manager) reconcile() error {
 	if d.Recheck > 0 {
 		m.recheck = time.AfterFunc(d.Recheck+10*time.Millisecond, m.nudge)
 	}
-	m.layout()
+	if swayUp {
+		if err := m.comp.Run(strings.Join(append(placeCmds, "workspace "+workspace(m.shown.Kind)), "; ")); err != nil {
+			m.log.Warn("sway layout", "err", err)
+		}
+	}
 	m.nudgeStatus()
 	return nil
+}
+
+// settleTime is how long a new window is kept off screen after it has
+// been made full screen: a video sink may draw its first frames at the
+// window's first size (in a corner) until its next frame. switchTimeout
+// is the longest the screen waits for a new source to be ready. Tests
+// shorten them.
+var (
+	settleTime    = 700 * time.Millisecond
+	switchTimeout = 10 * time.Second
+)
+
+// pickShown returns what to put on screen when the rules say src: src once
+// its player is ready (its window is up and settled, or it has said it
+// has no picture), else what is on screen now, and when to look again.
+// Waiting is skipped when nothing is on screen or what is has gone away.
+// Caller holds m.mu.
+func (m *Manager) pickShown(src sources.Source, present map[sources.Kind]bool, now time.Time) (sources.Source, time.Duration) {
+	cur := m.shown
+	if src.Kind == cur.Kind || cur.Name == "" || !present[cur.Kind] {
+		m.waitFor = ""
+		return src, 0
+	}
+	if p := m.players[cur.Kind]; p == nil || !p.Status().Running {
+		m.waitFor = ""
+		return src, 0
+	}
+	if m.waitFor != src.Name {
+		m.waitFor, m.waitSince = src.Name, now
+	}
+	left := switchTimeout - now.Sub(m.waitSince)
+	if left <= 0 {
+		m.log.Warn("source not ready in time; showing it anyway", "source", src.Name)
+		m.waitFor = ""
+		return src, 0
+	}
+	p := m.players[src.Kind]
+	if p == nil {
+		m.waitFor = ""
+		return src, 0
+	}
+	if p.Status().NoSignal {
+		m.waitFor = ""
+		return src, 0
+	}
+	if present[src.Kind] {
+		settle := settleTime - now.Sub(m.seenAt[src.Kind])
+		if settle <= 0 {
+			m.waitFor = ""
+			return src, 0
+		}
+		left = min(left, settle)
+	}
+	return cur, left
 }
 
 // procParentPID returns a process's parent from /proc, or 0.
@@ -602,15 +678,17 @@ func gstSink(v string, k sources.Kind) string {
 
 func workspace(k sources.Kind) string { return "rn-" + string(k) }
 
-// layout puts every player window full screen on its kind's workspace and
-// switches to the shown one. Errors are logged: sway may not be up yet,
-// and a later window/connect event re-runs this.
-func (m *Manager) layout() {
+// placeWindows puts every new player window full screen on its kind's
+// workspace (sway's own rule starts it on a hidden one) and reports which
+// kinds have a window, the commands to run, and whether sway answered.
+// Errors are logged: sway may not be up yet, and a later window event
+// runs this again. Caller holds m.mu.
+func (m *Manager) placeWindows(now time.Time) (map[sources.Kind]bool, []string, bool) {
 	wins, err := m.comp.Windows()
 	if err != nil {
 		m.log.Debug("sway windows", "err", err)
 		m.outputApplied = false // sway down or restarting: re-apply when back
-		return
+		return nil, nil, false
 	}
 	if outs, err := m.comp.Outputs(); err == nil {
 		m.outputs = outs
@@ -619,18 +697,18 @@ func (m *Manager) layout() {
 			m.outputApplied = true
 		}
 	}
+	present := map[sources.Kind]bool{}
 	seen := map[int64]bool{}
 	var cmds []string
 	for k, p := range m.players {
 		st := p.Status()
-		present := false
 		for _, w := range wins {
 			// A player's window may belong to a child process: the NDI
 			// viewer shows video through a gst-launch it starts.
 			if !(st.PID > 0 && (w.PID == st.PID || descends(m.opt.ParentPID, w.PID, st.PID))) && !(p.AppID() != "" && w.AppID == p.AppID()) {
 				continue
 			}
-			present = true
+			present[k] = true
 			seen[w.ID] = true
 			if !m.placed[w.ID] {
 				c := fmt.Sprintf("[con_id=%d]", w.ID)
@@ -638,8 +716,13 @@ func (m *Manager) layout() {
 				m.placed[w.ID] = true
 			}
 		}
+		if !present[k] {
+			delete(m.seenAt, k)
+		} else if m.seenAt[k].IsZero() {
+			m.seenAt[k] = now
+		}
 		if wa, ok := p.(players.WindowAware); ok {
-			wa.WindowChanged(present)
+			wa.WindowChanged(present[k])
 		}
 	}
 	for id := range m.placed {
@@ -647,10 +730,7 @@ func (m *Manager) layout() {
 			delete(m.placed, id)
 		}
 	}
-	cmds = append(cmds, "workspace "+workspace(m.shown.Kind))
-	if err := m.comp.Run(strings.Join(cmds, "; ")); err != nil {
-		m.log.Warn("sway layout", "err", err)
-	}
+	return present, cmds, true
 }
 
 // applyOutput configures the output mode and rotation.
@@ -760,7 +840,20 @@ func (m *Manager) settings() Settings {
 }
 
 // Get implements config.Section.
-func (m *Manager) Get() any { return m.settings() }
+func (m *Manager) Get() any {
+	s := m.settings()
+	if s.AirPlayPassword != "" {
+		s.AirPlayPassword = maskedSecret
+	}
+	return s
+}
+
+// maskedSecret stands for the stored AirPlay password in Get; sending it
+// back to Set keeps the password.
+const maskedSecret = "********"
+
+// Persist implements config.Persister: the store saves the real password.
+func (m *Manager) Persist() any { return m.settings() }
 
 // Set implements config.Section. Invalid input changes nothing; setting the
 // same value twice is a no-op.
@@ -771,6 +864,12 @@ func (m *Manager) Set(raw json.RawMessage) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if s.AirPlayPassword == maskedSecret {
+		s.AirPlayPassword = m.set.AirPlayPassword
+		if err := s.Validate(); err != nil {
+			return err
+		}
+	}
 	if reflect.DeepEqual(s, m.set) {
 		return nil
 	}
@@ -844,7 +943,7 @@ func (m *Manager) AirPlay() AirPlayInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	in := AirPlayInfo{Enabled: m.set.AirPlayEnabled, Name: m.set.AirPlayName, Override: m.set.AirPlayOverride,
-		RequireCode: m.set.AirPlayCode, Showing: m.shown.Kind == sources.KindAirPlay}
+		RequireCode: m.set.AirPlayAccess != AccessOpen, Showing: m.shown.Kind == sources.KindAirPlay}
 	if in.Name == "" {
 		in.Name, _ = os.Hostname()
 	}
@@ -1049,7 +1148,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 			res = res[:i]
 		}
 		stdbuf, _ := exec.LookPath("stdbuf")
-		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, RandomPIN: s.AirPlayCode, Stdbuf: stdbuf,
+		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, Access: s.AirPlayAccess, PIN: s.AirPlayPIN, Password: s.AirPlayPassword, Stdbuf: stdbuf,
 			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		return players.NewChromium(kind, chromium(string(kind)), common)

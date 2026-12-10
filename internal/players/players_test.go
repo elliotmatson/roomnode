@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -116,7 +117,7 @@ func TestSupervisorStartFailureRetries(t *testing.T) {
 
 func TestUxPlayArgsAndLogParsing(t *testing.T) {
 	l := newLauncher()
-	u := NewUxPlay(UxPlayConfig{Name: "Room 101", Resolution: "1920x1080", FPS: 30, RandomPIN: true}, Common{Start: l.start})
+	u := NewUxPlay(UxPlayConfig{Name: "Room 101", Resolution: "1920x1080", FPS: 30, Access: "first"}, Common{Start: l.start})
 	want := []string{"-n", "Room 101", "-nh", "-vs", "waylandsink", "-nohold", "-s", "1920x1080", "-fps", "30", "-pin"}
 	if !reflect.DeepEqual(u.Args(), want) {
 		t.Fatalf("args %q", u.Args())
@@ -177,7 +178,7 @@ func TestUxPlayPIN(t *testing.T) {
 	defer func() { PINTimeout = old }()
 
 	l := newLauncher()
-	u := NewUxPlay(UxPlayConfig{RandomPIN: true}, Common{Start: l.start})
+	u := NewUxPlay(UxPlayConfig{Access: "first"}, Common{Start: l.start})
 	u.Start(context.Background(), "")
 	p := l.next(t)
 	eventually(t, func() bool { return u.Status().Running })
@@ -344,5 +345,32 @@ func TestChromiumClearsStaleProfileLock(t *testing.T) {
 	cmd.Before()
 	if _, err := os.Lstat(lock); !os.IsNotExist(err) {
 		t.Fatal("stale SingletonLock left behind")
+	}
+}
+
+func TestUxPlayAccessArgs(t *testing.T) {
+	for access, want := range map[string][]string{
+		"":         nil,
+		"first":    {"-pin"},
+		"every":    {"-pw"},
+		"fixed":    {"-pin", "4321"},
+		"password": {"-pw", "secret99"},
+	} {
+		a := NewUxPlay(UxPlayConfig{Access: access, PIN: "4321", Password: "secret99"}, Common{}).Args()
+		tail := a[6:]
+		if len(want) == 0 && len(tail) != 0 || len(want) > 0 && !slices.Equal(tail, want) {
+			t.Errorf("%q: %v", access, a)
+		}
+	}
+	// A fixed code is in uxplay's log but must not go on screen.
+	u := NewUxPlay(UxPlayConfig{Access: "fixed", PIN: "4321"}, Common{})
+	u.parseLine(`*** CLIENT MUST NOW ENTER PIN = "4321" AS AIRPLAY PASSWORD`)
+	if u.pin != "" {
+		t.Error("fixed code shown")
+	}
+	u = NewUxPlay(UxPlayConfig{Access: "every"}, Common{})
+	u.parseLine(`*** CLIENT MUST NOW ENTER PIN = "0815" AS AIRPLAY PASSWORD`)
+	if u.pin != "0815" {
+		t.Errorf("random code not shown: %q", u.pin)
 	}
 }

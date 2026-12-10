@@ -641,12 +641,12 @@ func TestDisplayGroupPages(t *testing.T) {
 	}
 	csrf := formCSRF(t, body)
 	resp, _ := e.postForm("/display/airplay", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"airplay"},
-		"airplay_enabled": {"on"}, "airplay_name": {"Chapel"}, "airplay_require_code": {"on"}, "airplay_fps": {"30"}})
+		"airplay_enabled": {"on"}, "airplay_name": {"Chapel"}, "airplay_access": {"every"}, "airplay_fps": {"30"}})
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("save: %d", resp.StatusCode)
 	}
 	got := dm.Get().(display.Settings)
-	if got.AirPlayOverride || !got.AirPlayCode || got.AirPlayName != "Chapel" || got.SlidesTransition != "fade" || got.IdleShowInfo != true {
+	if got.AirPlayOverride || got.AirPlayAccess != display.AccessEvery || got.AirPlayName != "Chapel" || got.SlidesTransition != "fade" || got.IdleShowInfo != true {
 		t.Fatalf("settings = %+v", got)
 	}
 	// Rotation is a select of numbers and comes back as a number.

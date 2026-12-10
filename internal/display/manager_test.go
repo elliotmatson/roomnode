@@ -225,13 +225,44 @@ func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
 		st := r.src.Status()
 		return st.Current == "Web" && st.Connected && st.Resolution == "1920x1080" && st.FrameRate == "60"
 	})
-	// Switching away stops the web player.
+	// Switching away keeps the web page on screen until the slides
+	// window is up and settled; then the web player stops.
+	old := settleTime
+	settleTime = 50 * time.Millisecond
+	t.Cleanup(func() { settleTime = old })
 	if err := r.src.Select("Slides"); err != nil {
 		t.Fatal(err)
 	}
-	if web.isRunning() || !r.p[sources.KindSlides].isRunning() {
-		t.Fatal("web should stop, slides should run")
+	slides := r.p[sources.KindSlides]
+	if !web.isRunning() || !slides.isRunning() || !strings.HasSuffix(r.comp.last(), "workspace rn-web") {
+		t.Fatalf("web should stay up while slides starts: %s", r.comp.last())
 	}
+	r.comp.addWindow(Window{ID: 78, PID: slides.pid})
+	r.m.nudge()
+	eventually(t, func() bool { return !web.isRunning() && strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+}
+
+func TestSwitchWhenShownSourceGoes(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com"}`)
+	idle := r.p[sources.KindIdle]
+	r.comp.addWindow(Window{ID: 70, PID: idle.pid})
+	r.m.nudge()
+	eventually(t, func() bool { return strings.Contains(r.comp.all(), "[con_id=70] fullscreen enable") })
+	old := switchTimeout
+	switchTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { switchTimeout = old })
+	// The web page never opens a window: after switchTimeout it is shown anyway.
+	r.src.Select("Web")
+	if r.showing() != "Idle" {
+		t.Fatal(r.showing())
+	}
+	eventually(t, func() bool { return r.showing() == "Web" })
+	// Nothing to wait for once what's on screen is gone.
+	r.comp.mu.Lock()
+	r.comp.wins = nil
+	r.comp.mu.Unlock()
+	r.src.Select("Slides")
+	eventually(t, func() bool { return r.showing() == "Slides" })
 }
 
 func TestAirPlayOverridesWebAndReturns(t *testing.T) {
@@ -324,6 +355,8 @@ func TestSetValidation(t *testing.T) {
 	for _, bad := range []string{
 		`{"rotation":45}`, `{"resolution":"big"}`, `{"web_url":"example.com"}`,
 		`{"slides_interval":0}`, `{"unknown_key":1}`,
+		`{"airplay_access":"fixed","airplay_pin":"12a4"}`, `{"airplay_access":"password","airplay_password":"short"}`,
+		`{"airplay_access":"password","airplay_password":"-rmrf123"}`, `{"airplay_access":"sometimes"}`,
 	} {
 		if err := r.m.Set(json.RawMessage(bad)); err == nil {
 			t.Errorf("%s: want error", bad)
@@ -340,7 +373,7 @@ func TestSetValidation(t *testing.T) {
 	if err := r.m.Set(good); err != nil || r.p[sources.KindIdle].starts != starts {
 		t.Fatal("second identical Set should be a no-op")
 	}
-	if got := r.m.Get().(Settings); got.WebURL != "https://a.example" || !got.AirPlayCode || !got.AirPlayOverride {
+	if got := r.m.Get().(Settings); got.WebURL != "https://a.example" || got.AirPlayAccess != AccessEvery || !got.AirPlayOverride {
 		t.Fatalf("%+v", got)
 	}
 	if len(r.m.Fields()) == 0 {
@@ -438,22 +471,23 @@ func TestAirPlayCodeShownOnIdleScreen(t *testing.T) {
 
 func TestLegacySettingsMigrate(t *testing.T) {
 	for _, tc := range []struct {
-		raw            string
-		override, code bool
+		raw      string
+		override bool
+		access   string
 	}{
-		{`{"mode":"auto","rules":"AirPlay overrides web, slides, idle\nndi lost after 5s -> Idle","airplay_pin":""}`, true, false},
-		{`{"mode":"manual","rules":"AirPlay overrides all"}`, false, false},
-		{`{"mode":"auto","rules":"ndi lost -> Idle"}`, false, false},
-		{`{"mode":"auto","airplay_pin":"1234"}`, true, true},
-		{`{"mode":"manual","airplay_override":true}`, true, false},
-		{`{}`, true, false},
+		{`{"mode":"auto","rules":"AirPlay overrides web, slides, idle\nndi lost after 5s -> Idle","airplay_pin":""}`, true, ""},
+		{`{"mode":"manual","rules":"AirPlay overrides all"}`, false, ""},
+		{`{"mode":"auto","rules":"ndi lost -> Idle"}`, false, ""},
+		{`{"mode":"auto","airplay_pin":"1234"}`, true, AccessFixed},
+		{`{"mode":"manual","airplay_override":true}`, true, ""},
+		{`{}`, true, ""},
 	} {
 		s, err := parseSettings(json.RawMessage(tc.raw))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.raw, err)
 		}
-		if s.AirPlayOverride != tc.override || s.AirPlayCode != tc.code {
-			t.Errorf("%s: override=%v code=%v", tc.raw, s.AirPlayOverride, s.AirPlayCode)
+		if s.AirPlayOverride != tc.override || s.AirPlayAccess != tc.access {
+			t.Errorf("%s: override=%v access=%q", tc.raw, s.AirPlayOverride, s.AirPlayAccess)
 		}
 	}
 	// A whole display section from the previous version loads.
@@ -586,5 +620,37 @@ func TestGstSink(t *testing.T) {
 		if got := gstSink(c.v, c.k); got != c.want {
 			t.Errorf("gstSink(%q, %s) = %q, want %q", c.v, c.k, got, c.want)
 		}
+	}
+}
+
+func TestAirPlayAccessMigration(t *testing.T) {
+	for raw, want := range map[string]Settings{
+		`{"airplay_require_code":true}`:                               {AirPlayAccess: AccessEvery},
+		`{"airplay_require_code":false}`:                              {AirPlayAccess: AccessOpen},
+		`{"airplay_pin":"4321"}`:                                      {AirPlayAccess: AccessFixed, AirPlayPIN: "4321"},
+		`{"airplay_access":"first","airplay_require_code":true}`:      {AirPlayAccess: AccessFirst},
+		`{"airplay_access":"password","airplay_password":"secret99"}`: {AirPlayAccess: AccessPassword, AirPlayPassword: "secret99"},
+	} {
+		got, err := parseSettings(json.RawMessage(raw))
+		if err != nil {
+			t.Errorf("%s: %v", raw, err)
+			continue
+		}
+		if got.AirPlayAccess != want.AirPlayAccess || got.AirPlayPIN != want.AirPlayPIN || got.AirPlayPassword != want.AirPlayPassword {
+			t.Errorf("%s: access %q pin %q pw %q", raw, got.AirPlayAccess, got.AirPlayPIN, got.AirPlayPassword)
+		}
+	}
+}
+
+func TestAirPlayPasswordHidden(t *testing.T) {
+	r := newRig(t, `{"airplay_access":"password","airplay_password":"secret99"}`)
+	if got := r.m.Get().(Settings).AirPlayPassword; got != maskedSecret {
+		t.Fatalf("Get shows %q", got)
+	}
+	if err := r.m.Set(json.RawMessage(`{"airplay_access":"password","airplay_password":"********","airplay_name":"Chapel"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.m.Persist().(Settings); got.AirPlayPassword != "secret99" || got.AirPlayName != "Chapel" {
+		t.Fatalf("%+v", got)
 	}
 }

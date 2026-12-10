@@ -35,10 +35,14 @@ type Settings struct {
 	// the selected source comes back when it stops. Off: AirPlay is only
 	// shown while it is the selected source.
 	AirPlayOverride bool `json:"airplay_override"`
-	// AirPlayCode: phones must type a random 4-digit code shown on the
-	// screen, like an Apple TV.
-	AirPlayCode bool `json:"airplay_require_code"`
-	AirPlayFPS  int  `json:"airplay_fps"`
+	// AirPlayAccess is who may mirror: AccessOpen (anyone), AccessFirst
+	// (a code on screen the first time a phone connects), AccessEvery (a
+	// code on screen every time), AccessFixed (AirPlayPIN, typed the first
+	// time) or AccessPassword (AirPlayPassword).
+	AirPlayAccess   string `json:"airplay_access"`
+	AirPlayPIN      string `json:"airplay_pin"`      // 4 digits, for AccessFixed
+	AirPlayPassword string `json:"airplay_password"` // for AccessPassword
+	AirPlayFPS      int    `json:"airplay_fps"`
 
 	IdleLogo       string `json:"idle_logo"`       // path to an image file under MediaRoot
 	IdleBackground string `json:"idle_background"` // likewise, shown behind the clock
@@ -49,6 +53,21 @@ type Settings struct {
 	IdleCalendarTitle string `json:"idle_calendar_title"`
 	IdleShowInfo      bool   `json:"idle_show_info"` // device name and addresses at the bottom
 }
+
+// AirPlay access (Settings.AirPlayAccess).
+const (
+	AccessOpen     = ""         // anyone on the network
+	AccessFirst    = "first"    // a new code on screen, once per phone (uxplay -pin)
+	AccessEvery    = "every"    // a new code on screen at every connection (uxplay -pw)
+	AccessFixed    = "fixed"    // AirPlayPIN, once per phone (uxplay -pin nnnn)
+	AccessPassword = "password" // AirPlayPassword (uxplay -pw pwd)
+)
+
+var (
+	pinRE = regexp.MustCompile(`^[0-9]{4}$`)
+	// A password goes on uxplay's command line: printable, no leading "-".
+	passwordRE = regexp.MustCompile(`^[^-\x00-\x1f\x7f][^\x00-\x1f\x7f]{5,63}$`)
+)
 
 // MediaRoot is the only directory the slides folder and the idle logo may
 // be in. The dashboard can be reached over the network, so it must not be
@@ -130,6 +149,22 @@ func (s Settings) Validate() error {
 	if s.VideoSink != "" && s.VideoSink != "gl" && s.VideoSink != "wayland" {
 		errs = append(errs, errors.New("video playback must be standard or OpenGL"))
 	}
+	switch s.AirPlayAccess {
+	case AccessOpen, AccessFirst, AccessEvery:
+	case AccessFixed:
+		if !pinRE.MatchString(s.AirPlayPIN) {
+			errs = append(errs, errors.New("the AirPlay code must be 4 digits"))
+		}
+	case AccessPassword:
+		if !passwordRE.MatchString(s.AirPlayPassword) {
+			errs = append(errs, errors.New("the AirPlay password must be 6 to 64 characters and can't start with \"-\""))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("unknown AirPlay access %q", s.AirPlayAccess))
+	}
+	if s.AirPlayPIN != "" && !pinRE.MatchString(s.AirPlayPIN) {
+		errs = append(errs, errors.New("the AirPlay code must be 4 digits"))
+	}
 	if s.AirPlayFPS < 0 || s.AirPlayFPS > 120 {
 		errs = append(errs, errors.New("AirPlay frame rate must be between 0 and 120"))
 	}
@@ -138,9 +173,11 @@ func (s Settings) Validate() error {
 
 // legacy holds keys older versions stored, so their config files load.
 type legacy struct {
-	Mode       *string `json:"mode"`        // "auto" or "manual"
-	Rules      *string `json:"rules"`       // priority rules text
-	AirPlayPIN *string `json:"airplay_pin"` // fixed 4-digit PIN
+	Mode  *string `json:"mode"`  // "auto" or "manual"
+	Rules *string `json:"rules"` // priority rules text
+	// AirPlayCode was an on/off switch for a code on screen; it is
+	// airplay_access now.
+	AirPlayCode *bool `json:"airplay_require_code"`
 	// Program paths used to be settings; they are now Manager options
 	// (set on the command line), not settable over the network.
 	ChromiumPath *string `json:"chromium_path"`
@@ -150,7 +187,8 @@ type legacy struct {
 
 // parseSettings decodes raw over the defaults and validates. Settings from
 // older versions (priority rules, manual mode, a fixed AirPlay PIN) are
-// migrated to the airplay_override and airplay_require_code switches.
+// migrated: to the airplay_override switch, and to airplay_access (the old
+// code switch promised a new code every time; a fixed PIN stays fixed).
 func parseSettings(raw json.RawMessage) (Settings, error) {
 	s := DefaultSettings()
 	if len(raw) == 0 || string(raw) == "null" {
@@ -175,8 +213,13 @@ func parseSettings(raw json.RawMessage) (Settings, error) {
 			strings.Contains(strings.ToLower(*aux.Rules), "airplay overrides")
 		s.AirPlayOverride = !manual && overrides
 	}
-	if _, set := keys["airplay_require_code"]; !set && aux.AirPlayPIN != nil && *aux.AirPlayPIN != "" {
-		s.AirPlayCode = true
+	if _, set := keys["airplay_access"]; !set {
+		switch {
+		case aux.AirPlayCode != nil && *aux.AirPlayCode:
+			s.AirPlayAccess = AccessEvery
+		case aux.AirPlayCode == nil && s.AirPlayPIN != "":
+			s.AirPlayAccess = AccessFixed // from before the code switch
+		}
 	}
 	if err := s.Validate(); err != nil {
 		return Settings{}, err
@@ -224,8 +267,19 @@ func (m *Manager) Fields() []config.Field {
 			Help: "The name people pick on their phone. Leave blank to use the device name."},
 		{Group: GroupAirPlay, Key: "airplay_override", Label: "Allow AirPlay to override what's on screen", Type: "bool",
 			Help: "On: when someone starts mirroring, it takes over the screen, and whatever was showing comes back when they stop. Off: AirPlay only shows when AirPlay is the selected source."},
-		{Group: GroupAirPlay, Key: "airplay_require_code", Label: "Require a code to connect", Type: "bool",
-			Help: "Like an Apple TV: a new 4-digit code appears on this screen each time someone connects, and they type it on their phone."},
+		{Group: GroupAirPlay, Key: "airplay_access", Label: "Who can connect", Type: "select", Required: true,
+			Choices: []config.Option{
+				{Value: AccessOpen, Label: "Anyone on the network"},
+				{Value: AccessFirst, Label: "Code on screen, the first time a phone connects"},
+				{Value: AccessEvery, Label: "Code on screen, every time"},
+				{Value: AccessFixed, Label: "A fixed code"},
+				{Value: AccessPassword, Label: "A password"},
+			},
+			Help: "A code on screen proves the person is in the room. The first time: like an Apple TV, a phone that typed it once is remembered. Every time: a new code each time anyone connects. A fixed code or a password is the same for everyone, so it works for people outside the room too."},
+		{Group: GroupAirPlay, Key: "airplay_pin", Label: "Fixed code", Type: "string", Placeholder: "4 digits",
+			Help: "With \"A fixed code\": the 4 digits people type, the first time their phone connects."},
+		{Group: GroupAirPlay, Key: "airplay_password", Label: "Password", Type: "password",
+			Help: "With \"A password\": at least 6 characters. Phones remember it after the first time."},
 		{Group: GroupAirPlay, Key: "airplay_fps", Label: "Highest frame rate", Type: "int", Min: config.Int(0), Max: config.Int(120), Advanced: true,
 			Help: "Frames per second asked of the phone. 30 is smooth and light on the network."},
 
