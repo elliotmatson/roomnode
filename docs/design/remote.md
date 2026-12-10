@@ -1,145 +1,180 @@
-# Phone remote and pairing codes
+# Phone remote
 
 Phase 3 of the orchestrator roadmap. Phases 1 and 2 let rooms play
 presentations on a schedule (docs/design/presentations.md,
-docs/design/scheduling.md). Phase 3 lets someone standing in a room take
-over its screen from their phone for a while (show the welcome slides now,
-hold on this slide, switch to the laptop) without an orchestrator account,
-and hand it back to the schedule afterwards.
+docs/design/scheduling.md). Phase 3 lets someone in a room take over its
+screen from their phone for a while (show the welcome slides now, hold on
+this slide, switch to the laptop) without an orchestrator account, and hand
+it back to the schedule afterwards.
 
-Status: proposed, not built. Open questions are at the end.
+Status: agreed, being built in the order at the end.
 
-## Who and where
+## Who
 
-The people using it are volunteers and staff in the room: a host, a
-teacher, a tech volunteer. They aren't orchestrator admins, they have a
-phone, and they're on the building's Wi-Fi.
+Volunteers and staff running an event: a host, a teacher, a tech
+volunteer. They aren't orchestrator admins. An admin gives them access to
+one room, for a limited time.
 
-The remote is served by the room itself, not the orchestrator:
+## Two ways in
 
-- The orchestrator is reached over Tailscale; most phones in the building
-  aren't on the tailnet, but they are on the same network as the room.
-- It keeps working when the orchestrator or the internet is down, like the
-  schedule does.
-- Pairing is about being in the room, and only the room knows that.
+1. **Remote link** (main way): an admin makes a link for a room in the
+   orchestrator and sends it (text, email, chat). Whoever opens it controls
+   that room until the link runs out. It works from any network, because it
+   goes through the orchestrator's public remote address (below). Nothing
+   is shown on the TV, so nobody in the room can scan their way in.
+2. **Pairing code** (for rooms without internet): staff press **Pair a
+   phone** on the room's own dashboard; the TV shows a QR code and a
+   six-digit code for 2 minutes. This only works on a network that can
+   reach the room, and keeps working with the orchestrator or internet
+   down.
 
-Admins who are signed in to the orchestrator get the same controls on a
-room's page and on Screens tiles (see "In the orchestrator").
+Both open the same phone page and use the same small remote API (below),
+served by the orchestrator for links and by the room for pairing codes.
 
-## Pairing
+Decisions:
 
-1. Someone asks the room for a code: the **Pair a phone** button on the
-   room's dashboard, a remote already paired, or the orchestrator.
-2. The TV shows, in a corner over whatever is playing, a QR code and a
-   six-digit code for 2 minutes. The QR code opens
-   `http://<room address>/remote?code=123456`; typing the room's address
-   and the code works too.
-3. The phone is paired: it gets a cookie for that room, good for 12 hours
-   (one event). The TV says "Phone paired".
+- Access lasts until the end of the day in the room's time zone, unless the
+  admin picks a shorter time (1 hour, 4 hours) for a link.
+- Only staff start it: the orchestrator for links, the room's password
+  protected dashboard for pairing codes. Nothing on the idle screen invites
+  pairing.
+- The remote offers all of the room's sources.
+- Remote is **off** in every room until an admin turns it on (a setting, so
+  every room, a profile or one room can turn it on). Off means no links can
+  be made for the room and the room refuses pairing and remote commands.
 
-Rules:
-
-- A code works once and only while it's on screen. Wrong codes are
-  throttled like dashboard passwords.
-- "Unpair all phones" on the dashboard and in the orchestrator ends every
-  pairing at once. Pairings are kept, hashed, in the state directory, so a
-  restart doesn't unpair anyone.
-- A **Remote** setting per room: Off (default), On. When it's off, the
-  remote page and pairing don't exist.
-
-The dashboard is plain HTTP on the local network, so someone on that
-network could copy a pairing cookie. Short lifetimes and "Unpair all" limit
-the damage; a paired phone can only do what's listed below.
-
-## What a paired phone can do
+## What the remote can do
 
 One phone-sized page:
 
 - **Now playing**: the source, the presentation and slide, and the screen
-  picture (the same preview the dashboard has).
+  picture.
 - **Presentation**: Previous, Pause/Resume, Next.
-- **Play**: a list of presentations this room has (the ones its schedule
-  names) and **Nothing**, with how long: 30 minutes, 1 hour, until the
-  schedule's next change, or until stopped.
+- **Play**: the presentations this room has (the ones its schedule names)
+  and **Nothing**, for 30 minutes, 1 hour, until the schedule's next
+  change, or until stopped.
 - **Sources**: the room's other sources (Phones and Macs, Web page, NDI
   sources), each one tap.
 - **Back to schedule**: drop every override.
 
 Not on the remote: settings, restart and reboot, software updates,
-anything the dashboard password protects.
+identify, anything else the dashboard password protects.
 
 ## Overrides
 
-Today, when the schedule moves to a new presentation, the room switches
-to the Presentation source whatever is on screen, including a source
-someone picked by hand (cmd/roomnoded/main.go, OnChange). That's right for
-an idle room and wrong for a room where someone is presenting from a
-laptop. Phase 3 makes the choice explicit: a source picked by hand, on the
-remote, the dashboard or the orchestrator, is an override, and the
-schedule doesn't take the screen from it until it ends.
+Today, when the schedule moves to a new presentation, the room switches to
+the Presentation source whatever is on screen, including a source someone
+picked by hand (cmd/roomnoded/main.go, OnChange): the schedule can take the
+screen away from someone's laptop. Phase 3 makes the choice explicit:
 
-An override is what the remote (or the orchestrator) chose, and until when:
+- A source picked by hand (remote, dashboard or orchestrator), other than
+  Presentation, **holds** until someone presses **Back to schedule** or
+  picks Presentation. The schedule keeps moving underneath, so Back to
+  schedule shows what it plays now.
+- A presentation picked on the remote (or the orchestrator) plays for the
+  chosen time, then the schedule takes over again.
+
+An override is stored with what it is and until when:
 
 ```json
-{"kind": "presentation", "id": "welcome", "until": "2026-12-13T10:00:00-06:00", "by": "phone"}
-{"kind": "source", "name": "Phones and Macs", "until": "", "by": "orchestrator"}
+{"playing": "welcome", "until": "2026-12-13T10:00:00-06:00", "by": "link: Sam"}
+{"source": "Phones and Macs", "by": "dashboard"}
 ```
 
-- `until` empty means until someone changes it or presses **Back to
-  schedule**. "Until the schedule's next change" is stored as that time.
-- When an override ends, the room goes back to what its schedule plays now.
-- The override is kept in the state directory, so it survives a restart.
-- A newer settings push from the orchestrator doesn't clear it; deleting
-  the presentation it plays does.
+- No `until` means until someone changes it or presses Back to schedule.
+  "Until the schedule's next change" is stored as that time.
+- The override is kept in the state directory and survives a restart. A
+  settings push doesn't clear it; deleting the presentation it plays does.
 
 Previous, Pause and Next take the room off the shared loop timing (rooms
-playing the same presentation show the same slide at the same moment).
-The room keeps its own position until **Back to schedule** or the next
-schedule change, then rejoins the shared timing.
+playing the same presentation show the same slide at the same moment). The
+room keeps its own position until Back to schedule or a change of
+presentation, then rejoins the shared timing. Pause holds the slide on
+screen, a video included.
+
+## The remote API
+
+The phone page is static HTML and JavaScript. It talks to:
+
+- `GET  …/state`: source, sources, presentation, slide, paused, override
+  and until, the presentations it may play, and when access ends.
+- `POST …/do` with `{"action": "next" | "previous" | "pause" | "resume" |
+  "play" | "source" | "schedule", …}`.
+- `GET  …/preview`: the screen picture.
+
+On the room (pairing codes) this is `/remote/api/…`, answered directly. On
+the orchestrator (links) it is `/r/api/…`: the orchestrator checks the link,
+sends the action to the room as a `presentation` command over the command
+channel (rooms hold it open, so it arrives within a second) and answers
+from the room's latest heartbeat and preview. While a remote page is open
+the room counts as watched, so its picture refreshes every 4 s.
+
+## Public remote address and Cloudflare Zero Trust
+
+The orchestrator's admin pages will go behind a Cloudflare Access login.
+Remote links must not, since the people using them have no account. So
+the orchestrator answers on two names:
+
+| Name | Example | In front | Serves |
+|---|---|---|---|
+| Admin | `roomnode.example.org` (today the Tailscale name) | Cloudflare Access application | everything but `/r/` |
+| Remote | `remote.example.org` | Cloudflare Tunnel, no Access app (or an Access *Bypass* policy) | only `/r/` and its static files |
+
+- `ROOMNODE_REMOTE_URL` sets the remote name; links use it. Unset, links use
+  the admin address (fine on Tailscale, for testing).
+- The orchestrator routes by host: on the remote name every path except
+  `/r/…` is 404, so a mistake in the Access setup can't expose the admin
+  pages, and `/r/` on the admin name is 404 too once a remote name is set.
+- Both names reach the same orchestrator through one `cloudflared` tunnel
+  with two public hostnames. No port is opened; rooms keep talking to the
+  orchestrator as they do now (they're unaffected by Access as long as
+  their API paths are given a Bypass policy or reached over Tailscale; the
+  setup guide will say which).
+- Later (phase 4), the orchestrator can accept the Cloudflare Access login
+  itself (the `Cf-Access-Jwt-Assertion` header, checked against the team's
+  keys) instead of its own password, with the e-mail as the user, like the
+  existing OIDC sign-in.
+
+### Links
+
+- A link is `https://remote.example.org/r/<token>`, the token 128 random
+  bits, stored hashed with the room, an optional name ("Sam", "Youth
+  night"), who made it and when it ends.
+- Opening it sets a cookie for `/r/` and redirects to `/r/`, so the token
+  leaves the address bar and history and isn't sent as a Referer. The link
+  itself keeps working until it ends, so the same person can open it on a
+  second device. Anyone holding the link can use it: send it only to the
+  person running the event.
+- The room's page in the orchestrator lists its links with who they're
+  for and when they end, each with **Revoke**; **Revoke all** ends them
+  all. Making a link is **Send a remote link**: name, how long, then Copy
+  and, on phones, Share.
+- Remote API calls are rate-limited per link; every action is logged with
+  the link's name and shown in the room's command history ("Next, from
+  Sam's link").
 
 ## In the orchestrator
 
 - Rooms report an active override in their heartbeat
-  (`fleetapi.PresentationStatus` gains `override` and `until`). Screens tiles
-  and the room's page show it: "Welcome, from a phone, until 10:00".
-- A room's page gets the remote's controls (Previous, Pause, Next, Play …
-  for …, Back to schedule) through a new `presentation` command, and
-  **Pair a phone** / **Unpair all phones** buttons.
-- The Rooms list and Screens get a filter for rooms with an override.
+  (`fleetapi.PresentationStatus` gains `override`, `by` and `until`). Screens
+  tiles and the room's page show it: "Welcome, from Sam's link, until 10:00".
+- A room's page gets the remote's controls through the `presentation`
+  command, the link list, and Back to schedule.
 
 ## Order of work
 
-1. Overrides and Previous/Pause/Next in `internal/presentation` and the
-   display, with tests. Shown on the room's dashboard with Back to schedule.
-2. The `presentation` command and the orchestrator's controls; overrides in
-   the heartbeat, on Screens and on the room's page.
-3. Pairing (codes on the TV, cookies, Unpair all, the Remote setting) and
-   the phone page.
-4. Check it on the NUC with a phone on the same Wi-Fi.
-
-Steps 1–2 are useful without pairing (admins can take over a room from the
-orchestrator), so they can ship first.
-
-## Open questions
-
-1. **Network:** are phones on the same network as the rooms, or on a guest
-   Wi-Fi that can't reach them? If guests are isolated, the remote has to
-   go through the orchestrator, which then needs a public address.
-2. **Who can ask for a code:** only the dashboard and the orchestrator (an
-   admin starts it), or also a small "Pair" hint on the idle screen so anyone
-   in the room can?
-3. **Pairing length:** 12 hours, or until the end of the day in the room's
-   time zone?
-4. **Sources on the remote:** every source, or a list chosen per room
-   (for example no web page)?
-5. **A source picked by hand:** should it hold until someone hands the room
-   back (proposed), or until the schedule's next change? Today the
-   schedule's next change takes the screen back.
-6. **Default:** Remote off in every room until an admin turns it on (as
-   proposed), or on for rooms in a profile?
+1. Overrides on the room: Previous/Pause/Next, play for a time, hand-picked
+   sources holding, Back to schedule; shown on the room's dashboard.
+2. The `presentation` command, the orchestrator's controls on a room's page,
+   and overrides in heartbeats and on Screens.
+3. Remote links: the phone page, `/r/` on the orchestrator, link list,
+   host routing and `ROOMNODE_REMOTE_URL`, the Remote setting, and a setup
+   guide for the Cloudflare side.
+4. Pairing codes on the room for rooms without internet, reusing the phone
+   page.
 
 ## Not in phase 3
 
-User accounts and roles in the orchestrator (phase 4), Planning Center
-imports (phase 4), volume and input switching on the TV itself (needs
-CEC; separate), a native app.
+User accounts and roles in the orchestrator, and Cloudflare Access as its
+sign-in (phase 4); Planning Center imports (phase 4); volume and TV input
+switching (needs CEC; separate); a native app.
