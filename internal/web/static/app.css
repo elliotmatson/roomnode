@@ -167,3 +167,7 @@ details summary { cursor:pointer; color:var(--accent); }
   .rn-top-row { gap:.6rem; }
   .rn-tabs a { padding:.4rem .55rem; letter-spacing:.05em; }
 }
+.rn-subtabs { flex-wrap:wrap; row-gap:.2rem; }
+.rn-tabs, .rn-subtabs, .rn-statusbar { scrollbar-width:none; }
+.rn-tabs::-webkit-scrollbar, .rn-subtabs::-webkit-scrollbar, .rn-statusbar::-webkit-scrollbar { display:none; }
+@media (max-width: 760px) { .rn-subtabs { flex-wrap:nowrap; } }
