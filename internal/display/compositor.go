@@ -35,15 +35,9 @@ type Compositor interface {
 type Sway struct {
 	RuntimeDir string // e.g. /run/user/1000; "" = $XDG_RUNTIME_DIR
 	Log        *slog.Logger
-	// Repaint, if set, makes sway draw a new frame. It runs after every
-	// command that sets an opacity: sway 1.10 doesn't draw a borderless
-	// window's new opacity until the window draws again (issue #1).
-	Repaint func() error
 
-	mu        sync.Mutex
-	c         *sway.Client
-	repainted bool // Repaint has worked (to log its first failure once)
-	warned    bool
+	mu sync.Mutex
+	c  *sway.Client
 }
 
 func (s *Sway) client() (*sway.Client, error) {
@@ -91,25 +85,7 @@ func (s *Sway) do(f func(*sway.Client) error) error {
 
 // Run implements Compositor.
 func (s *Sway) Run(cmd string) error {
-	err := s.do(func(c *sway.Client) error { return c.Run(cmd) })
-	if s.Repaint != nil && strings.Contains(cmd, " opacity ") {
-		s.repaint()
-	}
-	return err
-}
-
-// repaint runs s.Repaint, logging a failure once per run of failures.
-func (s *Sway) repaint() {
-	err := s.Repaint()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case err == nil:
-		s.repainted, s.warned = true, false
-	case !s.warned && s.Log != nil:
-		s.warned = true
-		s.Log.Warn("can't make sway repaint; fades may not show", "err", err, "worked_before", s.repainted)
-	}
+	return s.do(func(c *sway.Client) error { return c.Run(cmd) })
 }
 
 // Windows implements Compositor.

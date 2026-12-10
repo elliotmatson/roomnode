@@ -20,7 +20,6 @@ import (
 	"github.com/elliotmatson/roomnode/internal/players"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/sway"
-	"github.com/elliotmatson/roomnode/internal/wlgamma"
 )
 
 // Sink receives status from the Manager and supplies the source list.
@@ -163,8 +162,7 @@ func New(opt Options) *Manager {
 		opt.RuntimeDir = defaultRuntimeDir()
 	}
 	if opt.Compositor == nil {
-		rp := wlgamma.New(opt.RuntimeDir, "")
-		opt.Compositor = &Sway{RuntimeDir: opt.RuntimeDir, Log: opt.Log, Repaint: rp.Repaint}
+		opt.Compositor = &Sway{RuntimeDir: opt.RuntimeDir, Log: opt.Log}
 	}
 	if opt.ChromiumPath == "" {
 		opt.ChromiumPath = "chromium"
