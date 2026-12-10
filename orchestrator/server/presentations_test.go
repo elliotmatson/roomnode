@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -132,6 +133,40 @@ func TestPresentationFlow(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("settings page lacks %q", want)
 		}
+	}
+	// Down on line 1 swaps it with line 2; Up on line 2 swaps them back.
+	lines := func() []string {
+		var out []string
+		for _, e := range config()["schedule"].([]any) {
+			m := e.(map[string]any)
+			out = append(out, fmt.Sprint(m["start"]))
+		}
+		return out
+	}
+	// form is the page's form with the weekly line at row w and the dated
+	// one at row 1-w, and a click on move.
+	form := func(w int, move string) url.Values {
+		v := url.Values{"presentation": {id}, "sched_rows": {"3"}, "move": {move}}
+		x, y := fmt.Sprintf("s%d.", w), fmt.Sprintf("s%d.", 1-w)
+		for k, val := range map[string]string{"kind": "weekly", "days": "sun", "start": "08:00", "end": "12:30", "playing": worship} {
+			v.Set(x+k, val)
+		}
+		for k, val := range map[string]string{"kind": "dates", "from": "2026-12-24", "start": "00:00", "end": "00:00", "playing": ""} {
+			v.Set(y+k, val)
+		}
+		return v
+	}
+	h.ui("POST", layer, form(0, "down:0"), true)
+	if got := fmt.Sprint(lines()); got != "[00:00 08:00]" {
+		t.Fatalf("after Down: %s", got)
+	}
+	h.ui("POST", layer, form(1, "up:1"), true)
+	if got := fmt.Sprint(lines()); got != "[08:00 00:00]" {
+		t.Fatalf("after Up: %s", got)
+	}
+	_, body = h.ui("GET", layer, nil, false)
+	if !strings.Contains(body, `value="down:0"`) || strings.Contains(body, `value="up:0"`) || strings.Contains(body, `value="down:1"`) {
+		t.Error("Up/Down shown on the wrong lines")
 	}
 	// A bad line saves nothing.
 	resp, body = h.ui("POST", layer, url.Values{"presentation": {id}, "sched_rows": {"1"},

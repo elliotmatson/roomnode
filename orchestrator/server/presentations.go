@@ -280,6 +280,7 @@ func (s *Server) presentationForm(r *http.Request) (map[string]any, string) {
 	}
 	rows, _ := strconv.Atoi(f.Get("sched_rows"))
 	sched := []roompres.Entry{}
+	moveDown := -1 // index in sched of a line moving down, until the next line
 	for i := 0; i < rows && i <= 200; i++ {
 		k := func(name string) string { return fmt.Sprintf("s%d.%s", i, name) }
 		if f.Get(k("remove")) != "" {
@@ -299,6 +300,19 @@ func (s *Server) presentationForm(r *http.Request) (map[string]any, string) {
 		}
 		if err := e.Check(known); err != nil {
 			return nil, fmt.Sprintf("Nothing was saved. Schedule line %d %v.", len(sched)+1, err)
+		}
+		if f.Get("move") == fmt.Sprintf("up:%d", i) && len(sched) > 0 {
+			sched = append(sched[:len(sched)-1], e, sched[len(sched)-1])
+			continue
+		}
+		if moveDown >= 0 && moveDown == len(sched)-1 {
+			// The line before this one asked to go down: swap them.
+			sched = append(sched[:moveDown], e, sched[moveDown])
+			moveDown = -1
+			continue
+		}
+		if f.Get("move") == fmt.Sprintf("down:%d", i) {
+			moveDown = len(sched)
 		}
 		sched = append(sched, e)
 	}

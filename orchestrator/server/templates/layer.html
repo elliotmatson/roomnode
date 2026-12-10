@@ -47,6 +47,7 @@
   <form method="post" action="{{$t.Action}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
     <input type="hidden" name="sched_rows" value="{{len .D.Sched}}">
+    <button type="submit" class="rn-offscreen" tabindex="-1" aria-hidden="true">Save</button>{{/* Enter saves, not the first Up/Down */}}
     <div class="rn-field">
       <label for="presentation">{{if gt (len .D.Sched) 1}}Any other time{{else}}Plays{{end}}</label>
       <select id="presentation" name="presentation" aria-describedby="presentation-help">
@@ -86,7 +87,11 @@
             {{- $p := .Playing}}
             {{- range $.D.Pres}}<option value="{{.ID}}"{{if eq $p .ID}} selected{{end}}>{{.Name}}</option>{{end}}
           </select>
-          {{- if not .Blank}}<label class="rn-check"><input type="checkbox" name="{{$n}}remove" value="1"> Remove</label>{{end}}
+          {{- if not .Blank}}
+          <label class="rn-check"><input type="checkbox" name="{{$n}}remove" value="1"> Remove</label>
+          {{- if gt .N 0}}<button type="submit" name="move" value="up:{{.N}}" class="secondary small" aria-label="Move line {{add .N 1}} up">Up</button>{{end}}
+          {{- if lt (add .N 2) (len $.D.Sched)}}<button type="submit" name="move" value="down:{{.N}}" class="secondary small" aria-label="Move line {{add .N 1}} down">Down</button>{{end}}
+          {{- end}}
         </div>
       </fieldset>
       {{- end}}
