@@ -250,10 +250,23 @@ func ndiStatus(v *statusView, m map[string]any) {
 func presentationStatus(v *statusView, m map[string]any) {
 	num := func(k string) int { n, _ := strconv.Atoi(str(m[k])); return n }
 	switch playing := str(m["playing"]); {
+	case playing != "" && m["paused"] == true:
+		v.Dot, v.Text = "warn", playing+", paused"
 	case playing != "":
 		v.Dot, v.Text = "ok", playing
 	default:
 		v.Text = "Nothing playing"
+	}
+	if o := str(m["override"]); o != "" {
+		// What someone picked instead of the schedule, by whom, until when.
+		val := o
+		if by := str(m["by"]); by != "" {
+			val += ", from " + by
+		}
+		if t, err := time.Parse(time.RFC3339, str(m["until"])); err == nil {
+			val += ", until " + t.Format("15:04")
+		}
+		v.Rows = append(v.Rows, InfoRow{"Instead of schedule", val})
 	}
 	if next := str(m["next"]); next != "" {
 		when := str(m["next_at"])

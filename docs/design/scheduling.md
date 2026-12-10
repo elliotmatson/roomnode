@@ -57,7 +57,8 @@ playing it. `"playing": ""` in an entry means Nothing for that time.
 `internal/presentation` works out the current presentation from the
 schedule and the local clock, and checks again at each entry's start and end
 (and when the clock or time zone changes). The display's Presentation source
-follows it; switching between presentations uses the same path as changing
+follows it, and the schedule switches to that source only from Idle (a
+source picked by hand holds, docs/design/remote.md); switching between presentations uses the same path as changing
 slides. The dashboard's Presentation page shows what's playing now and what
 plays next, and when.
 

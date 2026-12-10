@@ -86,6 +86,16 @@ settings), and rooms follow their schedule with the orchestrator offline.
 A new room needs the internet once to set its clock before it follows a
 schedule; until then it plays **Any other time**.
 
+The schedule only takes the screen from **Idle**. A source someone picked
+by hand, such as a laptop on Phones and Macs, stays on screen until someone
+picks **Presentation** again or presses **Back to schedule**.
+
+On the room's own dashboard, the **Presentation** card has **Previous**,
+**Pause** and **Next** while a presentation plays, and **Back to
+schedule** when the room has moved away from it. Previous and Next move
+only that room; Back to schedule puts it back in step with other rooms
+playing the same presentation.
+
 ## Screens
 
 **Screens** shows what every room is showing: a picture of each screen,

@@ -102,6 +102,9 @@ type Options struct {
 	// ClockOK says whether the clock can be trusted (internal/clock). While
 	// it can't, the schedule is ignored and "playing" plays. nil: always.
 	ClockOK func() bool
+	// StatePath keeps the override (override.go) across restarts; "" keeps
+	// it in memory only.
+	StatePath string
 }
 
 // Player is the "presentation" config section.
@@ -118,6 +121,7 @@ type Player struct {
 	syncing  bool
 	syncErr  string
 	lastSync time.Time
+	ov       Override
 }
 
 // New returns a Player. Call Run to start downloading.
@@ -131,7 +135,9 @@ func New(opt Options) *Player {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	return &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
+	p := &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
+	p.loadOverride()
+	return p
 }
 
 // PushedWhole tells the fleet client the orchestrator sends the whole
@@ -158,6 +164,7 @@ func (p *Player) Set(raw json.RawMessage) error {
 	}
 	p.mu.Lock()
 	p.set = s
+	p.expireLocked(p.localNow())
 	p.mu.Unlock()
 	p.poke()
 	p.changed()
@@ -234,10 +241,17 @@ func Parse(raw json.RawMessage) (Settings, error) {
 
 // Status is what the dashboard and orchestrator show.
 type Status struct {
-	Playing    string `json:"playing,omitempty"` // presentation name
-	Next       string `json:"next,omitempty"`    // what the schedule plays next ("Nothing" for none)
-	NextAt     string `json:"next_at,omitempty"` // when, RFC 3339 in the room's time zone
-	Slides     int    `json:"slides"`            // slides that can play now
+	Playing string `json:"playing,omitempty"` // presentation name
+	Next    string `json:"next,omitempty"`    // what the schedule plays next ("Nothing" for none)
+	NextAt  string `json:"next_at,omitempty"` // when, RFC 3339 in the room's time zone
+	Slides  int    `json:"slides"`            // slides that can play now
+	// Override: what the room plays instead of the schedule (a name, or
+	// "Nothing"), who chose it and until when (RFC 3339; "" until changed).
+	Override   string `json:"override,omitempty"`
+	By         string `json:"by,omitempty"`
+	Until      string `json:"until,omitempty"`
+	Paused     bool   `json:"paused,omitempty"`
+	OwnPlace   bool   `json:"own_place,omitempty"` // moved off the shared timing by Previous/Next
 	Downloaded int    `json:"downloaded"`
 	ToDownload int    `json:"to_download"`
 	Error      string `json:"error,omitempty"`
@@ -257,7 +271,18 @@ func (p *Player) Status() any {
 	if len(p.set.Schedule) > 0 && !p.clockOK() && st.Error == "" {
 		st.Error = "The schedule starts once the room's clock is set (it needs the internet once)."
 	}
+	if p.ov.active(now) {
+		st.Override, st.By = "Nothing", p.ov.By
+		if pr := p.byIDLocked(*p.ov.Playing); pr != nil {
+			st.Override = pr.Name
+		}
+		if !p.ov.Until.IsZero() {
+			st.Until = p.ov.Until.In(now.Location()).Format(time.RFC3339)
+		}
+	}
 	if pr := p.playingLocked(now); pr != nil {
+		st.Paused = p.ov.PosID == pr.ID && p.ov.Paused
+		st.OwnPlace = p.ov.PosID == pr.ID && !p.ov.Paused && p.ov.Shift != 0
 		st.Playing = pr.Name
 		st.Slides = len(p.readyLocked(pr))
 		if n := p.noLengthLocked(pr); n > 0 && st.Error == "" {
@@ -326,9 +351,10 @@ func inZone(t time.Time, zone func() string) time.Time {
 	return t.UTC()
 }
 
-// playingLocked is the presentation the schedule plays at t, if any.
+// playingLocked is the presentation playing at t, if any: the override's
+// or the schedule's.
 func (p *Player) playingLocked(t time.Time) *Presentation {
-	return p.byIDLocked(p.schedLocked().scheduled(t))
+	return p.byIDLocked(p.currentIDLocked(t))
 }
 
 func (p *Player) byIDLocked(id string) *Presentation {
@@ -397,7 +423,9 @@ type Now struct {
 	Next    *Item         // the slide after, for preloading; nil with one slide
 	// Key changes each time a slide starts, even when a one-slide
 	// presentation shows the same slide again.
-	Key string
+	Key    string
+	Index  int  // of the slide in the loop
+	Paused bool // held by Pause: a video holds its frame
 }
 
 // At returns the slide on screen at t, or false when nothing can play.
@@ -408,7 +436,9 @@ func (p *Player) At(t time.Time) (Now, bool) {
 	if pr == nil {
 		return Now{}, false
 	}
-	return at(pr.ID, p.readyLocked(pr), t)
+	n, ok := at(pr.ID, p.readyLocked(pr), p.loopTimeLocked(pr.ID, t))
+	n.Paused = ok && p.ov.PosID == pr.ID && p.ov.Paused
+	return n, ok
 }
 
 func at(id string, items []Item, t time.Time) (Now, bool) {
@@ -428,7 +458,7 @@ func at(id string, items []Item, t time.Time) (Now, bool) {
 	}
 	for i, it := range items {
 		if pos < it.Duration {
-			n := Now{Item: it, Elapsed: pos, Left: it.Duration - pos, Key: fmt.Sprintf("%s/%d/%d", id, loop, i)}
+			n := Now{Item: it, Elapsed: pos, Left: it.Duration - pos, Key: fmt.Sprintf("%s/%d/%d", id, loop, i), Index: i}
 			if len(items) > 1 {
 				next := items[(i+1)%len(items)]
 				n.Next = &next
@@ -493,7 +523,7 @@ func (p *Player) Run(ctx context.Context) {
 // noticed.
 func (p *Player) follow(ctx context.Context) {
 	p.mu.Lock()
-	last := p.schedLocked().scheduled(p.localNow())
+	last := p.currentIDLocked(p.localNow())
 	p.mu.Unlock()
 	for {
 		wait := 30 * time.Second
@@ -502,6 +532,9 @@ func (p *Player) follow(ctx context.Context) {
 		if at, _, ok := p.schedLocked().nextChange(now); ok && at.Sub(now) < wait {
 			wait = at.Sub(now) + 50*time.Millisecond
 		}
+		if u := p.ov.Until; p.ov.Playing != nil && !u.IsZero() && u.Sub(now) < wait {
+			wait = max(u.Sub(now), 0) + 50*time.Millisecond
+		}
 		p.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -509,11 +542,13 @@ func (p *Player) follow(ctx context.Context) {
 		case <-time.After(wait):
 		}
 		p.mu.Lock()
-		cur := p.schedLocked().scheduled(p.localNow())
+		now = p.localNow()
+		expired := p.expireLocked(now)
+		cur := p.currentIDLocked(now)
 		p.mu.Unlock()
-		if cur != last {
+		if cur != last || expired {
 			last = cur
-			p.opt.Log.Info("schedule", "playing", cur)
+			p.opt.Log.Info("presentation", "playing", cur)
 			p.changed()
 		}
 	}

@@ -12,6 +12,18 @@
   <div class="rn-card-head"><h3>{{.Title}}</h3><span class="rn-pill {{.Dot}}" data-dot="svc.{{.Name}}"><span data-k="svc.{{.Name}}">{{.Text}}</span></span></div>
   {{with $v}}{{if .Error}}<p class="rn-svc-err">{{.Error}}</p>{{end}}
   {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}{{end}}
+  {{with .Controls}}{{if or .Playing .Back}}
+  <form method="post" action="/presentation" class="rn-pres-controls">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    {{if .Playing}}
+    <button type="submit" class="secondary small" name="action" value="previous">Previous</button>
+    {{if .Paused}}<button type="submit" class="secondary small rn-on" name="action" value="resume">Resume</button>
+    {{else}}<button type="submit" class="secondary small" name="action" value="pause">Pause</button>{{end}}
+    <button type="submit" class="secondary small" name="action" value="next">Next</button>
+    {{end}}
+    {{if .Back}}<button type="submit" class="small" name="action" value="schedule">Back to schedule</button>{{end}}
+  </form>
+  {{end}}{{end}}
   <div class="rn-card-actions">
     <a class="rn-icon-btn" href="{{.Href}}" title="{{.Title}} settings" aria-label="{{.Title}} settings">{{template "icon-gear"}}</a>
     {{with $v}}{{if .ActionURL}}<a class="rn-btn secondary small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} {{.ActionLabel}}</a>{{end}}{{end}}

@@ -59,6 +59,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/osupdate"
+	"github.com/elliotmatson/roomnode/internal/remote"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -132,6 +133,9 @@ type Options struct {
 	// (and until when); ConfirmNetwork keeps them. nil: not offered.
 	NetworkPending func() (time.Time, bool)
 	ConfirmNetwork func() bool
+	// Remote carries out the presentation controls (Previous, Pause, Next,
+	// Back to schedule); nil hides them.
+	Remote func(remote.Action) error
 	// Zones lists the time zones setup offers; empty hides the choice.
 	Zones []string
 	// AllowedHosts are extra host names the dashboard answers to (besides
@@ -203,6 +207,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
+	prot.HandleFunc("POST /presentation", s.presentationSubmit)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /ndi/forget", s.forgetNDISubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
@@ -1021,6 +1026,8 @@ func errorText(code string) string {
 		return "Couldn't switch to that source. Check that it is set up, then try again."
 	case "identify":
 		return "Couldn't show the name on the screen. Check that a screen is connected."
+	case "presentation":
+		return "Couldn't do that: no presentation is playing."
 	case "identify-off":
 		return "Identify isn't available on this device."
 	case "restart":
@@ -1077,6 +1084,9 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	p.Over = s.overviewData(r.Context(), true)
 	for _, sv := range p.Over.Services {
 		sv.View.onThisDevice(r)
+		if sv.Controls != nil {
+			sv.Controls.CSRF = p.CSRF
+		}
 	}
 	p.Sources = s.o.Sources.List()
 	sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
@@ -1102,6 +1112,18 @@ type serviceJSON struct {
 	Text    string `json:"text"`
 	// View is the full status, for the service cards (not sent).
 	View *statusView `json:"-"`
+	// Controls: the presentation's buttons (not sent).
+	Controls *presControls `json:"-"`
+}
+
+// presControls is what the Presentation card's buttons need.
+type presControls struct {
+	CSRF    string
+	Playing bool // a presentation is on: Previous, Pause, Next
+	Paused  bool
+	// Back: something differs from the schedule (an override, a moved or
+	// paused loop, or a source picked by hand), so Back to schedule shows.
+	Back bool
 }
 
 type overviewJSON struct {
@@ -1178,8 +1200,18 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 		wg.Add(1)
 		go func(sec config.Section) {
 			defer wg.Done()
-			v := friendlyStatus(sec.Status())
+			st := sec.Status()
+			v := friendlyStatus(st)
+			var pc *presControls
+			if sec.Name() == "presentation" && s.o.Remote != nil {
+				m := toMap(st)
+				cur := s.o.Sources.Status().Current
+				pc = &presControls{Playing: str(m["playing"]) != "", Paused: m["paused"] == true}
+				pc.Back = str(m["override"]) != "" || pc.Paused || m["own_place"] == true ||
+					(pc.Playing && cur != sources.Presentation.Name && cur != "Idle")
+			}
 			mu.Lock()
+			o.Services[i].Controls = pc
 			defer mu.Unlock()
 			if v != nil {
 				o.Services[i].Dot, o.Services[i].Text, o.Services[i].View = v.Dot, v.Text, v
@@ -1275,6 +1307,27 @@ func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// presentationSubmit carries out a Presentation card button.
+func (s *Server) presentationSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.o.Remote == nil {
+		http.NotFound(w, r)
+		return
+	}
+	a := r.PostFormValue("action")
+	switch a {
+	case "next", "previous", "pause", "resume", "schedule":
+	default:
+		http.Error(w, "unknown action", http.StatusBadRequest)
+		return
+	}
+	if err := s.o.Remote(remote.Action{Action: a, By: "dashboard"}); err != nil {
+		s.log.Warn("presentation control failed", "action", a, "err", err)
+		http.Redirect(w, r, "/?error=presentation", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {

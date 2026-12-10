@@ -42,7 +42,7 @@ function show(now) {
   };
   if (now.type === 'video') {
     el.currentTime = now.elapsed_ms / 1000;
-    el.play().catch(() => {});
+    if (!now.paused) el.play().catch(() => {});
     if (el.readyState >= 2) reveal(); else el.addEventListener('loadeddata', reveal, {once: true});
   } else if (el.complete && el.naturalWidth) {
     reveal();
@@ -68,7 +68,14 @@ async function tick() {
       preload.clear();
       preload.set(now.next.media, make(now.next));
     }
-    if (now.key === key) return;
+    if (now.key === key) {
+      // Pause holds a video on its frame; Resume carries on from there.
+      if (front && front.tagName === 'VIDEO') {
+        if (now.paused && !front.paused) front.pause();
+        else if (!now.paused && front.paused) { front.currentTime = now.elapsed_ms / 1000; front.play().catch(() => {}); }
+      }
+      return;
+    }
     key = now.key;
     if (now.media) show(now);
     else if (front && front.tagName === 'VIDEO') front.pause(); // a web or NDI slide is on screen

@@ -57,6 +57,7 @@ body.rn.rn-tabbed { display:block; padding-bottom:3rem; }
 .rn-card-actions .rn-btn { height:2.25rem; }
 .rn-svc .rn-kv { gap:.3rem 1rem; }
 .rn-svc-err { color:var(--bad); font-size:13px; margin:.2rem 0 .5rem; }
+.rn-pres-controls { display:flex; flex-wrap:wrap; gap:.4rem; margin:.4rem 0 .6rem; }
 .rn-tabbed .rn-pill .rn-dot { display:none; }
 
 /* Status page: what's on screen */

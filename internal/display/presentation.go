@@ -39,6 +39,9 @@ func (m *Manager) resolve(src sources.Source, now time.Time) (sources.Source, ti
 	case presentation.TypeNDI:
 		out.Kind, out.Target = sources.KindNDI, n.Source
 	}
+	if n.Paused {
+		return out, 0 // held: Resume or Next nudges the display
+	}
 	return out, n.Left
 }
 
@@ -91,6 +94,7 @@ func (m *Manager) presentationNow(w http.ResponseWriter, r *http.Request) {
 		"media":      mediaURL(n.Item),
 		"elapsed_ms": n.Elapsed.Milliseconds(),
 		"left_ms":    n.Left.Milliseconds(),
+		"paused":     n.Paused,
 	}
 	if n.Next != nil {
 		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next)}

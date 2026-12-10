@@ -38,6 +38,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/osupdate"
 	"github.com/elliotmatson/roomnode/internal/presentation"
+	"github.com/elliotmatson/roomnode/internal/remote"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -116,7 +117,8 @@ func main() {
 	var presPlaying string
 	var presStarted bool
 	pres = presentation.New(presentation.Options{
-		Dir: filepath.Join(*stateDir, "presentations"),
+		Dir:       filepath.Join(*stateDir, "presentations"),
+		StatePath: filepath.Join(*stateDir, "presentation-override.json"),
 		Fetch: fetchFunc(func(ctx context.Context, name string, w io.Writer) error {
 			if fc == nil {
 				return fleet.ErrNotEnrolled
@@ -138,9 +140,9 @@ func main() {
 			show := presStarted && id != "" && id != presPlaying
 			presPlaying = id
 			presMu.Unlock()
-			// A schedule moving from one presentation to the next keeps
-			// the source; only switch when something else is on screen.
-			if show && mgr != nil && mgr.Status().Current != sources.Presentation.Name {
+			// The schedule only takes the screen from Idle: a source
+			// picked by hand holds until someone goes back to schedule.
+			if show && mgr != nil && remote.ScheduleMayShow(mgr.Status().Current) {
 				go func() {
 					if err := mgr.Select(sources.Presentation.Name); err != nil {
 						log.Warn("show presentation", "err", err)
@@ -361,10 +363,12 @@ func main() {
 	sysSec.MarkLoaded()
 	splitPictures(cfg, picturesDir, logosDir, backgroundsDir, log)
 
+	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log}
 	webOpts := web.Options{
 		Store:   cfg,
 		Auth:    authn,
 		Sources: mgr,
+		Remote:  ctl.Do,
 		Device: func() web.DeviceInfo {
 			h, _ := os.Hostname()
 			return web.DeviceInfo{Hostname: h, Version: version, System: web.ReadSystem("/", runtime.NumCPU())}
