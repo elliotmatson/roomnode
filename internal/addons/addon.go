@@ -70,6 +70,9 @@ type ApplyArgs[T Settings] struct {
 // Spec describes one add-on. Addon[T] turns it into a config.Section.
 type Spec[T Settings] struct {
 	Name, Title string
+	// Summary is one short line saying what the add-on does, for the
+	// dashboard's list of services.
+	Summary string
 	// Unit is the systemd unit that runs the add-on.
 	Unit string
 	// GeneratedUnit means roomnode writes Unit itself (into UnitDir) and
@@ -208,6 +211,9 @@ func New[T Settings](spec Spec[T], env Env) *Addon[T] {
 
 func (a *Addon[T]) Name() string  { return a.spec.Name }
 func (a *Addon[T]) Title() string { return a.spec.Title }
+
+// Summary says in one line what the add-on does.
+func (a *Addon[T]) Summary() string { return a.spec.Summary }
 func (a *Addon[T]) Fields() []config.Field {
 	if a.spec.Choices == nil {
 		return a.spec.Fields

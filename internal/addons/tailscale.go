@@ -32,11 +32,11 @@ var (
 // NewTailscale returns the "tailscale" section.
 func NewTailscale(env Env) *Addon[TailscaleSettings] {
 	return New(Spec[TailscaleSettings]{
-		Name: "tailscale", Title: "Tailscale", Unit: TailscaleUnit,
+		Name: "tailscale", Title: "Tailscale", Summary: "Remote access from anywhere, and the link to the orchestrator.", Unit: TailscaleUnit,
 		Defaults: TailscaleSettings{AdvertiseTags: StringList{}},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool", Help: "Lets you reach this device securely from anywhere, and lets it reach the orchestrator."},
-			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Leave it empty to log in with a link instead: save, then use the Log in button above."},
+			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool"},
+			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Without one, save and use Log in."},
 			{Key: "hostname", Label: "Name on Tailscale", Type: "string", Placeholder: "Same as the device name"},
 			{Key: "advertise_tags", Label: "Tags", Type: "list", Placeholder: "tag:roomnode", Advanced: true, Help: "One per line, like tag:roomnode."},
 			{Key: "accept_routes", Label: "Use routes shared by other devices", Type: "bool", Advanced: true},

@@ -49,13 +49,13 @@ func (s *Server) updateSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.log.Warn("software update not started", "version", v, "err", err)
-		p := s.buildPage(r, mustSpec(s, "/system"), nil)
+		p := s.buildPage(r, mustSpec(s, "/system/updates"), nil)
 		p.Error = "The update didn't start: " + sentence(err.Error())
 		s.render(w, http.StatusBadRequest, "page", p)
 		return
 	}
 	s.log.Info("software update requested on dashboard", "version", v, "ip", auth.ClientIP(r))
-	http.Redirect(w, r, "/system?msg=updating#update", http.StatusSeeOther)
+	http.Redirect(w, r, "/system/updates?msg=updating", http.StatusSeeOther)
 }
 
 // updateUpload saves an uploaded bundle (sent as the request body by
@@ -96,7 +96,7 @@ func (s *Server) updateUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("software update uploaded on dashboard", "ip", auth.ClientIP(r))
-	writeJSON(w, http.StatusOK, map[string]string{"next": "/system?msg=updating#update"})
+	writeJSON(w, http.StatusOK, map[string]string{"next": "/system/updates?msg=updating"})
 }
 
 // apiUpdate reports the update in progress (the Device page polls it).

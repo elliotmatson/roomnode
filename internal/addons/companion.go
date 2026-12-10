@@ -58,7 +58,7 @@ const (
 // NewCompanion returns the "companion" section.
 func NewCompanion(env Env) *Addon[CompanionSettings] {
 	return New(Spec[CompanionSettings]{
-		Name: "companion", Title: "Bitfocus Companion", Unit: CompanionUnit, GeneratedUnit: true,
+		Name: "companion", Title: "Bitfocus Companion", Summary: "Stream Deck control, run on this device.", Unit: CompanionUnit, GeneratedUnit: true,
 		Release:  "companion",
 		Want:     func(s CompanionSettings) ReleaseChoice { return s.ReleaseChoice },
 		Choice:   func(s *CompanionSettings) *ReleaseChoice { return &s.ReleaseChoice },
@@ -66,7 +66,7 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 		Defaults: CompanionSettings{ReleaseChoice: ReleaseChoice{Channel: ChannelStable}, AdminPort: 8000, AdminAddress: "0.0.0.0"},
 		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion on this device", Type: "bool",
-				Help: companionWhat + " It is downloaded from Bitfocus when you turn it on. To use Companion on another computer instead, turn this off and use Companion Satellite."},
+				Help: "Downloaded from Bitfocus when turned on. For Companion on another computer, use Companion Satellite instead."},
 			{Key: "admin_port", Label: "Web page port", Type: "int", Placeholder: "8000", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "admin_address", Label: "Web page address", Type: "string", Placeholder: "0.0.0.0", Advanced: true,
 				Help: "0.0.0.0 to reach Companion's page from other computers; 127.0.0.1 for this device only."},

@@ -30,10 +30,10 @@ const BeszelUnit = "beszel-agent.service"
 // beszel-agent.service: call Adopt before loading stored settings.
 func NewBeszel(env Env) *Addon[BeszelSettings] {
 	return New(Spec[BeszelSettings]{
-		Name: "beszel", Title: "System monitoring (Beszel)", Unit: BeszelUnit,
+		Name: "beszel", Title: "Beszel agent", Summary: "Sends CPU, memory and temperature to a Beszel hub.", Unit: BeszelUnit,
 		Defaults: BeszelSettings{ManageConfig: true, Port: 45876},
 		Fields: []config.Field{
-			{Key: "enabled", Label: "Send system stats to Beszel", Type: "bool", Help: "Beszel is a small monitoring dashboard for CPU, memory and temperature."},
+			{Key: "enabled", Label: "Send stats to Beszel", Type: "bool"},
 			{Key: "key", Label: "Hub public key", Type: "string", Placeholder: "ssh-ed25519 …", Help: "Copy it from the Beszel hub's Add System window."},
 			{Key: "port", Label: "Port", Type: "int", Placeholder: "45876", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "hub_url", Label: "Hub address", Type: "string", Placeholder: "https://beszel.example.com", Advanced: true, Help: "Optional: lets the agent connect to the hub itself."},

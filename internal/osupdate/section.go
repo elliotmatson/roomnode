@@ -87,11 +87,11 @@ func (m *Manager) Fields() []config.Field {
 	return []config.Field{
 		{Key: "channel", Label: "Update channel", Type: "select", Required: true,
 			Choices: []config.Option{{Value: Stable, Label: "Stable releases"}, {Value: Beta, Label: "Beta (test versions too)"}},
-			Help:    "Beta also offers test versions before they are released. You can go back to a stable version below at any time."},
+			Help:    "You can go back to a stable version at any time."},
 		{Key: "auto", Label: "Install updates automatically", Type: "bool",
-			Help: "Once a day, at the hour below, the newest version on the channel is installed and the device restarts (the screen goes blank for a few minutes)."},
+			Help: "Once a day, at the update hour. The device restarts and the screen is blank for a few minutes."},
 		{Key: "auto_hour", Label: "Update hour", Type: "int", Min: config.Int(0), Max: config.Int(23),
-			Help: "0 to 23 in the device's time zone; 3 is 3 AM. Pick a time the room is empty."},
+			Help: "0 to 23, in the device's time zone. Pick a time the room is empty."},
 	}
 }
 

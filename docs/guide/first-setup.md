@@ -38,12 +38,13 @@ The dashboard has five tabs along the top:
   shows the device's name on its screen, so you can find which TV it is.
 - **Screen**: the sources and their settings (AirPlay, Web page, Slides, NDI,
   Idle screen, Screen output) and the pictures stored on the device.
-- **Services**: the add-ons, on or off, with their settings.
-- **Device**: name, time zone, network, software updates, orchestrator,
-  password and restart.
-- **Diagnostics**: the details for troubleshooting: what each player is
-  doing and its output, every service's raw status, network hardware, and
-  the system log.
+- **Services**: the add-ons in one list, those that are on first. Each has
+  its own page: its state at the top, its settings below.
+- **Device**: settings you change: General (name, time zone), Network,
+  Updates, Orchestrator, Password and Restart.
+- **Diagnostics**: read-only health for troubleshooting: what each player is
+  doing and its output, system load, the system log, and every section's
+  raw status.
 
 The bar at the bottom always shows what's on screen, AirPlay, and the
 device's addresses. The sun button switches between light and dark.

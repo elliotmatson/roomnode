@@ -153,3 +153,31 @@ details summary { cursor:pointer; color:var(--accent-text); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme=light]) .rn-ico-sun { display:block; } :root:not([data-theme=light]) .rn-ico-moon { display:none; }
 }
+
+/* Services: one list, a row per add-on. */
+.rn-list { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
+.rn-list-row { display:flex; align-items:center; gap:.75rem; padding:.8rem 1rem .8rem 1.25rem; border-top:1px solid var(--line); }
+.rn-list-row:first-child { border-top:0; }
+.rn-list-row:hover { background:var(--surface); }
+.rn-list-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:.1rem; color:var(--fg); text-decoration:none; }
+.rn-list-main b { font-size:1.02rem; }
+.rn-list-main small { color:var(--muted); font-size:13px; }
+.rn-list-main small.rn-svc-err { color:var(--bad); margin:0; }
+.rn-list-state { display:flex; align-items:center; gap:.6rem; flex:none; }
+.rn-list-go { display:flex; color:var(--muted); padding:.25rem; margin-right:-.25rem; }
+.rn-list-go:hover { color:var(--fg); }
+.rn-back { display:inline-flex; align-items:center; gap:.2rem; margin:-.5rem 0 .4rem -.3rem; font-family:var(--mono); font-size:12px;
+  letter-spacing:.08em; text-transform:uppercase; color:var(--muted); text-decoration:none; }
+.rn-back:hover { color:var(--fg); }
+.rn-head-state { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.rn-raw details.rn-more { margin:0; padding:.6rem 0; border-top:1px solid var(--line); }
+.rn-raw details.rn-more:first-child { border-top:0; }
+.rn-raw details.rn-more > summary { margin:0; }
+.rn-raw details[open] > summary { margin-bottom:.6rem; }
+@media (max-width: 760px) {
+  .rn-list-row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:.5rem .5rem; padding:.75rem .9rem; }
+  .rn-list-main { grid-column:1; grid-row:1; }
+  .rn-list-state { grid-column:1; grid-row:2; flex-wrap:wrap; }
+  .rn-list-go { grid-column:2; grid-row:1 / span 2; align-self:center; }
+}
+.rn-raw { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:.1rem 1.1rem; }

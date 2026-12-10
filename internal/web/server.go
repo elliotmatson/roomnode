@@ -11,9 +11,12 @@
 //	              for AirPlay, running services, orchestrator and device
 //	Screen        Sources, AirPlay, Web page, Slides, NDI, Idle screen,
 //	              Screen output, Media (pageSpec.Nav "Display")
-//	Services      all add-ons as cards, then one page per add-on
-//	Device        Device (network, update), Orchestrator, Password, Restart
-//	Diagnostics   players, raw section status, network hardware, logs
+//	Services      one list of add-ons (on, then off), then a page per
+//	              add-on: its state in the page head, settings below
+//	Device        General (name, time zone), Network, Updates,
+//	              Orchestrator, Password, Restart: settings you change
+//	Diagnostics   read-only health: screen, players, system load, logs,
+//	              each section's raw status
 //
 // Every settings page is a form built by ui.Views from the section's
 // config.Field list and read back with ui.Parse.
@@ -183,7 +186,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("GET /{$}", s.overview)
 	prot.HandleFunc("GET /services", s.servicesPage)
 	prot.HandleFunc("GET /diagnostics", s.diagnosticsPage)
-	for _, p := range []string{"/display/{group}", "/settings/{name}", "/system", "/system/password", "/system/restart"} {
+	for _, p := range []string{"/display/{group}", "/settings/{name}", "/system", "/system/network", "/system/updates", "/system/password", "/system/restart"} {
 		prot.HandleFunc("GET "+p, s.specPage)
 		prot.HandleFunc("POST "+p, s.specSubmit)
 	}
@@ -275,6 +278,11 @@ type page struct {
 	Title, Intro, Path string
 	Tabs               []tab
 	Sub                []navItem
+	// Back links a service's page to the list of services.
+	Back *navItem
+	// HeadStatus is a one-section page's state (a service, the
+	// orchestrator), shown beside the page title.
+	HeadStatus *statusView
 	// Bar is the live state in the bottom status bar.
 	Bar           *overviewJSON
 	Device        DeviceInfo
@@ -300,8 +308,10 @@ type page struct {
 	Zones     []string
 	Media     *mediaPage
 	Diag      *diagView
-	Update    *osupdate.Info
-	BootLog   bool
+	// SvcOn and SvcOff are the Services list, split by state.
+	SvcOn, SvcOff []serviceJSON
+	Update        *osupdate.Info
+	BootLog       bool
 	// NetPending: new network settings must be confirmed by this time.
 	NetPending string
 }
@@ -356,33 +366,46 @@ func (s *Server) specs() []pageSpec {
 	for _, sec := range s.o.Store.Sections() {
 		if !core[sec.Name()] {
 			out = append(out, pageSpec{Path: "/settings/" + sec.Name(), Nav: "Services", Title: sec.Title(),
-				Blocks: []blockSpec{{Section: sec.Name()}}})
+				Intro: summary(sec), Blocks: []blockSpec{{Section: sec.Name()}}})
 		}
 	}
-	dev := pageSpec{Path: "/system", Nav: "System", Title: "Device", Extra: "device",
-		Intro: "This device's name, network and software."}
-	if _, ok := s.o.Store.Section("system"); ok {
-		dev.Blocks = []blockSpec{
-			{Section: "system", Group: "identity", Title: "Name and time zone"},
-			{Section: "updates", Title: "Update settings"},
-			{Section: "system", Group: "network", Title: "Network settings",
-				Intro: "Most rooms use automatic (DHCP). If you set a fixed address, open the dashboard at the new address within 3 minutes and confirm it, or the old settings come back."},
-		}
+	_, hasSystem := s.o.Store.Section("system")
+	gen := pageSpec{Path: "/system", Nav: "System", Title: "General", Extra: "device"}
+	if hasSystem {
+		gen.Blocks = []blockSpec{{Section: "system", Group: "identity", Title: "Name and time zone"}}
 	}
-	out = append(out, dev)
+	net := pageSpec{Path: "/system/network", Nav: "System", Title: "Network", Extra: "network"}
+	if hasSystem {
+		net.Blocks = []blockSpec{{Section: "system", Group: "network", Title: "Settings",
+			Intro: "After switching to a fixed address, open the dashboard at the new address within 3 minutes and keep the settings, or the old ones come back."}}
+	}
+	out = append(out, gen, net)
+	if _, ok := s.o.Store.Section("updates"); ok || s.o.Updates != nil {
+		upd := pageSpec{Path: "/system/updates", Nav: "System", Title: "Updates", Extra: "updates"}
+		if ok {
+			upd.Blocks = []blockSpec{{Section: "updates", Title: "Settings"}}
+		}
+		out = append(out, upd)
+	}
 	if _, ok := s.o.Store.Section("fleet"); ok {
 		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
-			Intro:  "The orchestrator lets you see and manage all your roomnode devices in one place.",
+			Intro:  "Manages all your roomnode devices in one place.",
 			Blocks: []blockSpec{{Section: "fleet"}}})
 	}
 	out = append(out,
 		pageSpec{Path: "/system/password", Nav: "System", Title: "Password", Extra: "password",
-			Intro:  "The admin password protects this dashboard.",
 			Blocks: []blockSpec{{Section: "auth", Title: "Logins"}}},
-		pageSpec{Path: "/system/restart", Nav: "System", Title: "Restart", Extra: "restart",
-			Intro: "Fix a stuck screen, or restart the whole device."},
+		pageSpec{Path: "/system/restart", Nav: "System", Title: "Restart", Extra: "restart"},
 	)
 	return out
+}
+
+// summary is a section's one-line description, if it has one.
+func summary(sec config.Section) string {
+	if d, ok := sec.(interface{ Summary() string }); ok {
+		return d.Summary()
+	}
+	return ""
 }
 
 // spec finds the page for path. Any registered section has a page at
@@ -406,7 +429,9 @@ func (s *Server) spec(path string) (pageSpec, bool) {
 // System under Device.
 func (s *Server) tabs(path string) []tab {
 	screen := tab{Label: "Sources"}
-	services := tab{Href: "/services", Label: "Services", Sub: []navItem{{Href: "/services", Label: "All services"}}}
+	// Services' pages are reached from its list, not a second row of tabs
+	// (newPage drops Sub for it); Sub only marks the tab open.
+	services := tab{Href: "/services", Label: "Services"}
 	device := tab{Href: "/system", Label: "Device"}
 	for _, p := range s.specs() {
 		it := navItem{Href: p.Path, Label: p.Title}
@@ -457,7 +482,13 @@ func (s *Server) newPage(r *http.Request, title string) *page {
 		p.Session, p.CSRF = sess, sess.CSRF
 		p.Tabs = s.tabs(r.URL.Path)
 		for _, t := range p.Tabs {
-			if t.Active && len(t.Sub) > 1 {
+			switch {
+			case !t.Active:
+			case t.Label == "Services":
+				if r.URL.Path != t.Href {
+					p.Back = &navItem{Href: t.Href, Label: t.Label}
+				}
+			case len(t.Sub) > 1:
 				p.Sub = t.Sub
 			}
 		}
@@ -477,11 +508,11 @@ func (s *Server) newPage(r *http.Request, title string) *page {
 // confirmNetworkSubmit keeps new network settings, so they are not undone.
 func (s *Server) confirmNetworkSubmit(w http.ResponseWriter, r *http.Request) {
 	if s.o.ConfirmNetwork == nil || !s.o.ConfirmNetwork() {
-		http.Redirect(w, r, "/system", http.StatusSeeOther)
+		http.Redirect(w, r, "/system/network", http.StatusSeeOther)
 		return
 	}
 	s.log.Info("network settings confirmed on dashboard", "ip", auth.ClientIP(r))
-	http.Redirect(w, r, "/system?msg=net-kept", http.StatusSeeOther)
+	http.Redirect(w, r, "/system/network?msg=net-kept", http.StatusSeeOther)
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, p *page) {
@@ -694,6 +725,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Deleted."
 	case "ndi-setup":
 		p.Notice = "NDI video needs NDI's software. Accept the license below and save."
+	case "identify":
+		p.Identifying = true // the Identify button is highlighted instead
 	}
 	p.Error = errorText(r.URL.Query().Get("error"))
 	s.render(w, http.StatusOK, "page", p)
@@ -713,13 +746,13 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	if sp.Extra == "slides" && s.o.Media != nil {
 		p.Media = s.mediaView()
 	}
-	if sp.Extra == "device" && s.o.Updates != nil {
+	if sp.Extra == "updates" && s.o.Updates != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		in := s.o.Updates.Info(ctx, r.URL.Query().Get("check") == "1")
 		cancel()
 		p.Update = &in
 	}
-	p.BootLog = sp.Extra == "device" && s.o.BootLog != nil
+	p.BootLog = sp.Extra == "updates" && s.o.BootLog != nil
 	le := s.o.Store.LoadErrors()
 	for _, bs := range sp.Blocks {
 		sec, ok := s.o.Store.Section(bs.Section)
@@ -742,6 +775,11 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 			b.Status = friendlyStatus(sec.Status())
 			b.Status.onThisDevice(r)
 		}
+		// A page of one untitled section with a state (a service, the
+		// orchestrator) shows that state beside its title.
+		if b.Status != nil && len(sp.Blocks) == 1 && bs.Title == "" {
+			p.HeadStatus = b.Status
+		}
 		if e := le[bs.Section]; e != nil && b.Error == "" {
 			b.Error = "The saved settings for this page could not be used, so defaults are in effect: " + sentence(e.Error())
 		}
@@ -755,8 +793,8 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		p.Sources = s.o.Sources.List()
 		sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 		p.Over = s.overviewData(r.Context(), false)
-	case "airplay", "device":
-		p.Over = s.overviewData(r.Context(), sp.Extra == "device")
+	case "airplay":
+		p.Over = s.overviewData(r.Context(), false)
 	}
 	return p
 }
@@ -982,9 +1020,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 type serviceJSON struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
-	Href  string `json:"href"`
-	Dot   string `json:"dot"`
-	Text  string `json:"text"`
+	// Summary says what the add-on does (not sent).
+	Summary string `json:"-"`
+	Href    string `json:"href"`
+	Dot     string `json:"dot"`
+	Text    string `json:"text"`
 	// View is the full status, for the service cards (not sent).
 	View *statusView `json:"-"`
 }
@@ -1059,7 +1099,7 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 			continue
 		}
 		i := len(o.Services)
-		o.Services = append(o.Services, serviceJSON{Name: sec.Name(), Title: sec.Title(), Href: "/settings/" + sec.Name()})
+		o.Services = append(o.Services, serviceJSON{Name: sec.Name(), Title: sec.Title(), Summary: summary(sec), Href: "/settings/" + sec.Name()})
 		wg.Add(1)
 		go func(sec config.Section) {
 			defer wg.Done()
@@ -1167,12 +1207,16 @@ func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/?error=identify-off", http.StatusSeeOther)
 		return
 	}
+	back := "/"
+	if r.PostFormValue("back") == "system" {
+		back = "/system"
+	}
 	if err := s.o.Identify(); err != nil {
 		s.log.Warn("identify failed", "err", err)
-		http.Redirect(w, r, "/?error=identify", http.StatusSeeOther)
+		http.Redirect(w, r, back+"?error=identify", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/?msg=identify", http.StatusSeeOther)
+	http.Redirect(w, r, back+"?msg=identify", http.StatusSeeOther)
 }
 
 func (s *Server) refreshSubmit(w http.ResponseWriter, r *http.Request) {

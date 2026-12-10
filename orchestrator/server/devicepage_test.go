@@ -34,7 +34,7 @@ func TestDevicePageIdentifyAndNoScreen(t *testing.T) {
 	}
 	for _, want := range []string{
 		"No screen connected", "Identify</button>", "for 15 seconds",
-		"Phones and Macs", "NDI video", "Stopped with an error", "Technical details", "System monitoring (Beszel)",
+		"Phones and Macs", "NDI video", "Stopped with an error", "Technical details", "Beszel agent",
 		`href="http://192.168.1.20/"`, "100.70.1.2 (Tailscale)", ">7.1 <", "roomnode 2.0",
 		"The room couldn't use its latest settings.", "rotation must be 0/90/180/270",
 	} {

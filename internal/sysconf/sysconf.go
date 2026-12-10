@@ -134,7 +134,7 @@ func (s *Section) Fields() []config.Field {
 	}
 	return []config.Field{
 		{Group: GroupIdentity, Key: "name", Label: "Device name", Type: "string", Placeholder: hostname(),
-			Help: "How this device appears on the network and in the AirPlay list, e.g. room-101. Letters, numbers and dashes; spaces become dashes. Leave blank for the automatic name."},
+			Help: "Shown on the network and in AirPlay, e.g. room-101. Letters, numbers and dashes. Blank for the automatic name."},
 		{Group: GroupIdentity, Key: "timezone", Label: "Time zone", Type: "select", Choices: zones,
 			Help: "For the clock on the idle screen and schedules."},
 		{Group: GroupNetwork, Key: "ipv4", Label: "IP address", Type: "select", Required: true,

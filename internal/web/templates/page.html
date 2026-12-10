@@ -41,62 +41,52 @@
 
 {{else if eq .Extra "slides"}}{{with .Media}}{{template "media-storage" .}}{{template "media-area" (mediaArea . "slides" $.CSRF)}}{{end}}
 
-{{else if eq .Extra "device"}}{{$o := .Over}}
-<div class="rn-grid two">
+{{else if eq .Extra "device"}}{{if .Device.Rows}}
 <section class="rn-card">
-  <h2>About this device</h2>
-  <dl class="rn-kv">
-    <dt>Device name</dt><dd>{{.Device.Hostname}}</dd>
-    {{if .Device.Version}}<dt>Software</dt><dd>roomnode {{.Device.Version}}</dd>{{end}}
-    {{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}
-    {{with .Device.System}}
-    {{if .UptimeText}}<dt>Running for</dt><dd>{{.UptimeText}}</dd>{{end}}
-    {{if .Load}}<dt>Load</dt><dd>{{.Load}}{{if .CPUs}} <span class="rn-muted">({{.CPUs}} processors)</span>{{end}}</dd>{{end}}
-    {{if .Memory}}<dt>Memory</dt><dd>{{.Memory}}</dd>{{end}}
-    {{end}}
-  </dl>
-  {{if .CanIdentify}}
-  <form method="post" action="/identify" class="rn-mt-s">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">Identify</button>
-      <small class="rn-muted">Shows this device's name on its screen for 15 seconds, so you can find it.</small>
-  </form>
-  {{end}}
+  <h2>About</h2>
+  <dl class="rn-kv">{{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
 </section>
+{{end}}
+
+{{else if eq .Extra "network"}}
 <section class="rn-card">
-  <h2>Remote access</h2>
-  <dl class="rn-kv">
-    {{with $o.Tailscale}}<dt>Tailscale</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}</dd>{{range .Rows}}{{if or (eq .Label "Name") (eq .Label "Addresses")}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}{{end}}{{else}}<dt>Tailscale</dt><dd>Not set up</dd>{{end}}
-    {{with $o.Fleet}}<dt>Orchestrator</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}</dd>{{end}}
-  </dl>
+  <h2>Connections</h2>
+  {{if .Device.System.Interfaces}}
+  <div class="rn-scroll"><table class="rn-table rn-mono">
+    <thead><tr><th>Name</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
+    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{join .IPs ", "}}</td><td>{{if .Speed}}{{.Speed}}{{else}}—{{end}}</td><td>{{.MAC}}</td></tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="rn-muted">None found.</p>{{end}}
 </section>
-</div>
+
+{{else if eq .Extra "updates"}}
 {{with .Update}}{{$cur := .Current}}
-<section class="rn-card" id="update">
-  <h2>Software update</h2>
+<section class="rn-card">
+  <h2>Software</h2>
   <dl class="rn-kv">
     <dt>Installed</dt><dd>roomnode {{if $cur}}{{$cur}}{{else}}(unknown){{end}}</dd>
-    {{if .CanUpdate}}<dt>Automatic updates</dt><dd>{{if .Auto}}On, around {{.AutoAt}} ({{.Channel}} channel){{else}}Off{{end}}</dd>{{end}}
     {{with .Latest}}<dt>Latest {{if .Prerelease}}beta{{else}}release{{end}}</dt><dd>{{.Version}}{{if $.Update.Newer}} <span class="rn-badge">New</span>{{end}}</dd>{{end}}
   </dl>
   <div class="rn-update-job rn-mt-s" data-update-job data-state="{{.Job.State}}" data-current="{{$cur}}"{{if not .Job.Busy}}{{if ne .Job.State "installed"}} hidden{{end}}{{end}}>
     <div class="rn-meter"><span class="rn-meter-{{.Job.Percent}}" data-update-bar></span></div>
     <small data-update-text>{{if eq .Job.State "downloading"}}Downloading {{.Job.Version}}… {{.Job.Percent}}%{{else if eq .Job.State "installing"}}Installing {{.Job.Version}}…{{else if eq .Job.State "installed"}}Installed. Restarting…{{end}}</small>
   </div>
-  {{if eq .Job.State "failed"}}<div class="rn-msg bad rn-mt-s" role="alert">The last update didn't install: {{.Job.Error}}</div>{{end}}
+  {{if eq .Job.State "failed"}}<div class="rn-msg bad rn-mt-s" role="alert">The last update didn't install: {{.Job.Error}}{{if $.BootLog}} <a href="/system/log?boot=previous" target="_blank">Previous start's log</a>{{end}}</div>{{end}}
   {{if not .CanUpdate}}
-  <p class="rn-muted">This device wasn't installed from a roomnode image, so it can't update itself.</p>
+  <p class="rn-muted rn-mt-s">This device wasn't installed from a roomnode image, so it can't update itself.</p>
   {{else}}
   {{if .Error}}<div class="rn-msg warn rn-mt-s" role="status">Couldn't check for updates: {{.Error}}</div>{{end}}
+  <div class="rn-row rn-mt">
   {{if and .Newer (not .Job.Busy)}}{{with .Latest}}
-  <form method="post" action="/system/update" class="rn-mt">
+  <form method="post" action="/system/update" class="inline">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <input type="hidden" name="version" value="{{.Version}}">
     <button type="submit" data-confirm="Install roomnode {{.Version}}? The screen goes blank for a few minutes while the device restarts.">Update to {{.Version}}</button>
-    {{if .Page}}<a class="rn-ml" href="{{.Page}}" target="_blank" rel="noopener">What's new</a>{{end}}
   </form>
-  {{end}}{{else if not .Job.Busy}}<p class="rn-muted rn-mt-s">This device is up to date.</p>{{end}}
-  <p class="rn-mt-s"><small><a href="/system?check=1#update">Check again</a></small></p>
+  {{if .Page}}<a href="{{.Page}}" target="_blank" rel="noopener">What's new</a>{{end}}
+  {{end}}{{else if not .Job.Busy}}<span class="rn-pill ok">Up to date</span>{{end}}
+  <a class="rn-btn secondary small" href="/system/updates?check=1">Check now</a>
+  </div>
   {{if .Releases}}
   <details class="rn-mt">
     <summary>All versions</summary>
@@ -114,12 +104,9 @@
     </tbody></table>
   </details>
   {{end}}
-  {{if $.BootLog}}
-  <p class="rn-mt"><small class="rn-muted">System log: <a href="/system/log" target="_blank">this start</a> · <a href="/system/log?boot=previous" target="_blank">previous start</a> (why an update was rolled back)</small></p>
-  {{end}}
   <details class="rn-mt">
     <summary>Install from a link</summary>
-    <p class="rn-muted rn-mt-s"><small>For testing a build that isn't released: a link to an update file (.raucb), starting with https://. Only files signed for roomnode install.</small></p>
+    <p class="rn-muted rn-mt-s"><small>An update file (.raucb) at an https:// link, such as a test build. Only files signed for roomnode install.</small></p>
     <form method="post" action="/system/update" class="rn-upload">
       <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
       <input type="url" name="url" required pattern="https://.*" placeholder="https://…/roomnode-nuc-….raucb" aria-label="Update file link">
@@ -128,7 +115,7 @@
   </details>
   <details class="rn-mt">
     <summary>Install from a file</summary>
-    <p class="rn-muted rn-mt-s"><small>For a device without internet: an update file (.raucb) from a roomnode release. Only files signed for roomnode install.</small></p>
+    <p class="rn-muted rn-mt-s"><small>An update file (.raucb), for a device without internet. Only files signed for roomnode install.</small></p>
     <form class="rn-upload" data-update-upload data-csrf="{{$.CSRF}}">
       <input type="file" accept=".raucb" required>
       <button type="submit" class="secondary">Install file</button>
@@ -138,14 +125,6 @@
   {{end}}
 </section>
 {{end}}
-<section class="rn-card">
-  <h2>Network</h2>
-  {{if .Device.System.Interfaces}}
-  <dl class="rn-kv">{{range .Device.System.Interfaces}}<dt>{{.Name}}</dt><dd>{{join .IPs ", "}}</dd>{{end}}</dl>
-  <p class="rn-muted"><small>Speeds and hardware addresses are on the <a href="/diagnostics">Diagnostics</a> tab.</small></p>
-  {{else}}<p class="rn-muted">No network connections found.</p>{{end}}
-  <p class="rn-muted"><small>The dashboard is at http://&lt;address&gt;/ from any computer on the same network.</small></p>
-</section>
 
 {{else if eq .Extra "password"}}
 <section class="rn-card">
@@ -200,12 +179,19 @@
 {{end}}
 
 {{range .Blocks}}
+{{if $.HeadStatus}}{{with .Status}}{{if or .Rows .Error}}
 <section class="rn-card">
-  {{if .Title}}<h2>{{.Title}}</h2>{{end}}
+  <h2>Status</h2>
+  {{if .Error}}<div class="rn-msg bad">{{.Error}}</div>{{end}}
+  {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+</section>
+{{end}}{{end}}{{end}}
+<section class="rn-card">
+  {{if .Title}}<h2>{{.Title}}</h2>{{else if $.HeadStatus}}<h2>Settings</h2>{{end}}
   {{if .Intro}}<p class="rn-muted">{{.Intro}}</p>{{end}}
   {{if .Error}}<div class="rn-msg bad" role="alert">{{.Error}}</div>{{end}}
-  {{template "status" .Status}}
-  {{if .NoForm}}<p class="rn-muted">There is nothing to set here.</p>{{else}}
+  {{if not $.HeadStatus}}{{template "status" .Status}}{{end}}
+  {{if .NoForm}}<p class="rn-muted">Nothing to set.</p>{{else}}
   <form method="post" action="{{$.Path}}" class="rn-form"{{if eq .Section "tailscale"}} data-confirm-off="Turn off Tailscale? If you are connected through Tailscale you will lose access to this device."{{end}}>
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
     <input type="hidden" name="section" value="{{.Section}}">
@@ -217,3 +203,16 @@
 </section>
 {{end}}
 {{end}}
+
+{{define "head-actions"}}{{if and (eq .Extra "device") .CanIdentify}}
+<form method="post" action="/identify" class="inline">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="system">
+  <button type="submit" class="secondary{{if .Identifying}} rn-on{{end}}"{{if .Identifying}} data-identifying="15"{{end}} title="Shows this device's name and address on its screen for 15 seconds.">{{template "icon-bulb"}} Identify</button>
+</form>
+{{end}}{{with .HeadStatus}}
+<div class="rn-head-state">
+  {{if .ActionURL}}<a class="rn-btn secondary" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} {{.ActionLabel}}</a>{{end}}
+  <span class="rn-pill {{.Dot}}">{{.Text}}</span>
+</div>
+{{end}}{{end}}

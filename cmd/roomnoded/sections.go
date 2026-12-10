@@ -29,6 +29,14 @@ func (m masked) Fields() []config.Field {
 	return nil
 }
 
+// Summary passes on the add-on's one-line description.
+func (m masked) Summary() string {
+	if s, ok := m.Section.(interface{ Summary() string }); ok {
+		return s.Summary()
+	}
+	return ""
+}
+
 // maskSecrets wraps every section that has a Public view.
 func maskSecrets(secs []config.Section) []config.Section {
 	out := make([]config.Section, len(secs))

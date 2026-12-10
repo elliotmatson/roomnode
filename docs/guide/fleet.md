@@ -61,11 +61,11 @@ On a device's page in the orchestrator:
 
 ## Software updates
 
-Each device can update itself: open **System → Device** on its dashboard.
-The **Software update** card shows the installed version and the newest
+Each device can update itself: open **Device › Updates** on its dashboard.
+The **Software** card shows the installed version and the newest
 release, with an **Update to …** button. Under **All versions** you can
-install any release, including going back to an older one. **Update
-settings** choose between stable releases and betas (test versions), and
+install any release, including going back to an older one. **Settings**
+choose between stable releases and betas (test versions), and
 whether updates install automatically: by default each device installs the
 newest version on its channel by itself around 3 AM (its own time zone). A
 version that fails to install or start isn't tried again for a week. For a

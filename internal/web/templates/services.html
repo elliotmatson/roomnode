@@ -1,6 +1,32 @@
 {{define "content"}}
-<div class="rn-cards" data-poll="/api/overview">
-  {{range .Over.Services}}{{template "svc-card" .}}{{end}}
+<div data-poll="/api/overview">
+{{if .SvcOn}}
+<section class="rn-section">
+  <h2 class="rn-section-title">On</h2>
+  <div class="rn-list">{{range .SvcOn}}{{template "svc-row" .}}{{end}}</div>
+</section>
+{{end}}
+{{if .SvcOff}}
+<section class="rn-section">
+  <h2 class="rn-section-title">Off</h2>
+  <div class="rn-list">{{range .SvcOff}}{{template "svc-row" .}}{{end}}</div>
+</section>
+{{end}}
 </div>
-{{if not .Over.Services}}<p class="rn-muted">No services are available on this device.</p>{{end}}
+{{if not .Over.Services}}<p class="rn-muted">No services on this device.</p>{{end}}
+{{end}}
+
+{{define "svc-row"}}
+<div class="rn-list-row">
+  <a class="rn-list-main" href="{{.Href}}">
+    <b>{{.Title}}</b>
+    {{with .View}}{{if .Error}}<small class="rn-svc-err">{{.Error}}</small>{{end}}{{end}}
+    {{if .Summary}}<small>{{.Summary}}</small>{{end}}
+  </a>
+  {{if and .Text (ne .Text "Off")}}<span class="rn-list-state">
+    {{with .View}}{{if .ActionURL}}<a class="rn-btn secondary small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} {{.ActionLabel}}</a>{{end}}{{end}}
+    <span class="rn-pill {{.Dot}}" data-dot="svc.{{.Name}}"><span data-k="svc.{{.Name}}">{{.Text}}</span></span>
+  </span>{{end}}
+  <a class="rn-list-go" href="{{.Href}}" aria-label="{{.Title}}">{{template "icon-chevron"}}</a>
+</div>
 {{end}}

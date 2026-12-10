@@ -203,12 +203,12 @@
       })
       .then(function (d) {
         if (!d) return;
-        if (wentAway || d.current !== current) { location.href = '/system#update'; return; }
+        if (wentAway || d.current !== current) { location.href = '/system/updates'; return; }
         var j = d.job || {};
         if (j.state === 'downloading') show(j.percent, 'Downloading ' + (j.version || 'the update') + '… ' + (j.percent || 0) + '%');
         else if (j.state === 'installing') show(100, 'Installing ' + (j.version || 'the update') + '… this takes a few minutes.');
         else if (j.state === 'installed') show(100, 'Installed. Restarting…');
-        else if (j.state === 'failed') location.href = '/system#update';
+        else if (j.state === 'failed') location.href = '/system/updates';
       })
       .catch(function () { wentAway = true; show(100, 'Restarting… this page comes back by itself.'); });
   }, 2000);

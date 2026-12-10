@@ -418,7 +418,7 @@ func TestSettingsForm(t *testing.T) {
 	}
 	// A section without fields shows its status, no editor.
 	_, body = e.do("GET", "/settings/nut", nil, nil)
-	if !strings.Contains(body, "nothing to set") || strings.Contains(body, "<textarea") {
+	if !strings.Contains(body, "Nothing to set") || strings.Contains(body, "<textarea") {
 		t.Fatalf("raw section: %s", body)
 	}
 }
@@ -437,12 +437,14 @@ func TestNavigationGroups(t *testing.T) {
 			t.Errorf("overview missing %q", want)
 		}
 	}
-	// Each tab's pages are a second row of tabs on its pages.
+	// Each tab's pages are a second row of tabs on its pages; Services
+	// is a list instead, and each service's page links back to it.
 	for page, wants := range map[string][]string{
 		"/display/sources": {`href="/settings/display"`},
-		"/system":          {`href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`},
-		"/services":        {`href="/settings/nut">NUT</a>`, `NUT`},
-		"/diagnostics":     {`Services and settings`, `frames a second`},
+		"/system":          {`href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`, `href="/system/network">Network</a>`},
+		"/services":        {`class="rn-list-main" href="/settings/nut"`, `<b>NUT</b>`},
+		"/settings/nut":    {`class="rn-back" href="/services"`},
+		"/diagnostics":     {`Raw status`, `Frame rate`},
 	} {
 		_, b := e.do("GET", page, nil, nil)
 		for _, want := range wants {
@@ -450,6 +452,9 @@ func TestNavigationGroups(t *testing.T) {
 				t.Errorf("%s missing %q", page, want)
 			}
 		}
+	}
+	if _, b := e.do("GET", "/services", nil, nil); strings.Contains(b, `class="rn-subtabs"`) {
+		t.Error("services should not have a second row of tabs")
 	}
 	if strings.Contains(body, "oidc") || strings.Contains(body, "single sign-on") {
 		t.Error("SSO still offered")

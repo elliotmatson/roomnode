@@ -4,7 +4,6 @@
   {{if .ActionURL}}<a class="rn-btn small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{.ActionLabel}}</a>{{end}}</p>
   {{if .Error}}<div class="rn-msg bad">{{.Error}}</div>{{end}}
   {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
-  {{if .Raw}}<p class="rn-muted"><small>More detail is on the <a href="/diagnostics">Diagnostics</a> tab.</small></p>{{end}}
 </div>
 {{end}}{{end}}
 

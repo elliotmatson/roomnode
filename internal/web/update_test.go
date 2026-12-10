@@ -47,10 +47,10 @@ func TestDevicePageSoftwareUpdate(t *testing.T) {
 		o.Updates = mgr
 	})
 	csrf := e.setupAndLogin()
-	_, body := e.do("GET", "/system", nil, nil)
-	for _, want := range []string{"Software update", "Update to 1.1.0", "All versions", "Install from a file"} {
+	_, body := e.do("GET", "/system/updates", nil, nil)
+	for _, want := range []string{"Software", "Update to 1.1.0", "All versions", "Install from a file"} {
 		if !strings.Contains(body, want) {
-			t.Errorf("device page lacks %q", want)
+			t.Errorf("updates page lacks %q", want)
 		}
 	}
 	resp, _ := e.postForm("/system/update", map[string][]string{"csrf_token": {csrf}, "version": {"1.1.0"}})
@@ -87,7 +87,7 @@ func TestBootLog(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
 		t.Fatalf("content type %q", ct)
 	}
-	if _, page := e.do("GET", "/system", nil, nil); !strings.Contains(page, "/system/log?boot=previous") {
-		t.Error("device page lacks the log link")
+	if _, page := e.do("GET", "/diagnostics", nil, nil); !strings.Contains(page, "/system/log?boot=previous") {
+		t.Error("diagnostics lacks the log link")
 	}
 }

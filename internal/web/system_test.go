@@ -53,13 +53,18 @@ func TestDevicePageHasSystemSettings(t *testing.T) {
 	var sec *sysconf.Section
 	e := newEnv(t, withSystem(&sec))
 	e.setupAndLogin()
-	_, body := e.do("GET", "/system", nil, nil)
-	for _, want := range []string{"Name and time zone", "Network settings", `name="address"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("device page lacks %q", want)
+	for page, wants := range map[string][]string{
+		"/system":         {"Name and time zone", `name="timezone"`},
+		"/system/network": {"Connections", `name="address"`},
+	} {
+		_, body := e.do("GET", page, nil, nil)
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q", page, want)
+			}
 		}
 	}
-	_, body = e.do("GET", "/", nil, nil)
+	_, body := e.do("GET", "/", nil, nil)
 	if strings.Contains(body, `/settings/system`) {
 		t.Error("system should not be listed as a service")
 	}

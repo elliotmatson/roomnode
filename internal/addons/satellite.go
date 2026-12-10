@@ -52,7 +52,7 @@ const satelliteConfigFile = "satellite-config.json"
 // NewSatellite returns the "satellite" section.
 func NewSatellite(env Env) *Addon[SatelliteSettings] {
 	return New(Spec[SatelliteSettings]{
-		Name: "satellite", Title: "Companion Satellite", Unit: SatelliteUnit, GeneratedUnit: true,
+		Name: "satellite", Title: "Companion Satellite", Summary: "Stream Decks on this device, for a Companion elsewhere.", Unit: SatelliteUnit, GeneratedUnit: true,
 		Release:  "satellite",
 		Want:     func(s SatelliteSettings) ReleaseChoice { return s.ReleaseChoice },
 		Choice:   func(s *SatelliteSettings) *ReleaseChoice { return &s.ReleaseChoice },
@@ -60,7 +60,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 		Defaults: SatelliteSettings{ReleaseChoice: ReleaseChoice{Channel: ChannelStable}, Port: 16622},
 		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion Satellite", Type: "bool",
-				Help: satelliteWhat + " It is downloaded from Bitfocus when you turn it on. To run Companion on this device instead, turn this off and use Bitfocus Companion."},
+				Help: "Downloaded from Bitfocus when turned on. To run Companion on this device, use Bitfocus Companion instead."},
 			{Key: "host", Label: "Companion computer", Type: "string", Placeholder: "Set from Companion",
 				Help: "Optional. Leave blank to connect this device from Companion (Surfaces → Remote Satellite), or type or pick the address of the computer running Companion. Companion computers found on the network are suggested."},
 			{Key: "port", Label: "Companion port", Type: "int", Placeholder: "16622", Min: config.Int(1), Max: config.Int(65535), Advanced: true},

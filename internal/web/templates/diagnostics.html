@@ -2,12 +2,12 @@
 <section class="rn-section">
   <h2 class="rn-section-title">Screen</h2>
   <div class="rn-stats">
-    <div class="rn-stat-tile"><b>{{if $d.Showing}}{{$d.Showing}}{{else}}—{{end}}</b><span>on screen</span></div>
-    <div class="rn-stat-tile"><b>{{if $d.Selected}}{{$d.Selected}}{{else}}—{{end}}</b><span>chosen</span></div>
-    <div class="rn-stat-tile"><b>{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</b><span>picture</span></div>
-    <div class="rn-stat-tile"><b>{{if $o.FrameRate}}{{$o.FrameRate}}{{else}}—{{end}}</b><span>frames a second</span></div>
+    <div class="rn-stat-tile"><b>{{if $d.Showing}}{{$d.Showing}}{{else}}—{{end}}</b><span>Live</span></div>
+    {{if ne $d.Selected $d.Showing}}<div class="rn-stat-tile"><b>{{if $d.Selected}}{{$d.Selected}}{{else}}—{{end}}</b><span>Chosen</span></div>{{end}}
+    <div class="rn-stat-tile"><b>{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</b><span>Picture</span></div>
+    <div class="rn-stat-tile"><b>{{if $o.FrameRate}}{{$o.FrameRate}}{{else}}—{{end}}</b><span>Frame rate (fps)</span></div>
   </div>
-  {{if $d.Reason}}<p class="rn-muted rn-mt-s">Why: {{$d.Reason}}</p>{{end}}
+  {{if $d.Reason}}<p class="rn-muted rn-mt-s">{{$d.Reason}}</p>{{end}}
   {{if $d.Error}}<div class="rn-msg bad rn-mt-s">{{$d.Error}}</div>{{end}}
 </section>
 
@@ -32,43 +32,30 @@
 </section>
 {{end}}
 
-<section class="rn-section">
-  <h2 class="rn-section-title">Services and settings</h2>
-  <div class="rn-cards">
-  {{range $d.Sections}}{{$v := .View}}
-    <article class="rn-card rn-svc">
-      <div class="rn-card-head"><h3><a href="{{.Href}}">{{.Title}}</a></h3>{{if $v.Text}}<span class="rn-pill {{$v.Dot}}">{{$v.Text}}</span>{{end}}</div>
-      {{if $v.Error}}<p class="rn-svc-err">{{$v.Error}}</p>{{end}}
-      {{if $v.Rows}}<dl class="rn-kv">{{range $v.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
-      {{if $v.Raw}}<details class="rn-more"><summary>Raw status</summary><pre>{{$v.Raw}}</pre></details>{{end}}
-    </article>
-  {{end}}
-  </div>
-</section>
-
+{{with .Device.System}}{{if or .UptimeText .Load .Memory}}
 <section class="rn-section">
   <h2 class="rn-section-title">System</h2>
   <div class="rn-stats">
-    {{with .Device.System}}
-    {{if .UptimeText}}<div class="rn-stat-tile"><b>{{.UptimeText}}</b><span>running for</span></div>{{end}}
-    {{if .Load}}<div class="rn-stat-tile"><b>{{.Load}}</b><span>load{{if .CPUs}} ({{.CPUs}} processors){{end}}</span></div>{{end}}
-    {{if .Memory}}<div class="rn-stat-tile"><b>{{.Memory}}</b><span>memory</span></div>{{end}}
-    {{end}}
+    {{if .UptimeText}}<div class="rn-stat-tile"><b>{{.UptimeText}}</b><span>Uptime</span></div>{{end}}
+    {{if .Load}}<div class="rn-stat-tile"><b>{{.Load}}</b><span>Load{{if .CPUs}} ({{.CPUs}} cores){{end}}</span></div>{{end}}
+    {{if .Memory}}<div class="rn-stat-tile"><b>{{.Memory}}</b><span>Memory</span></div>{{end}}
   </div>
-  {{if .Device.System.Interfaces}}
-  <div class="rn-scroll rn-mt"><table class="rn-table rn-mono">
-    <thead><tr><th>Connection</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
-    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{join .IPs ", "}}</td><td>{{if .Speed}}{{.Speed}}{{else}}—{{end}}</td><td>{{.MAC}}</td></tr>{{end}}</tbody>
-  </table></div>
-  {{end}}
-  {{if .Device.Rows}}<dl class="rn-kv rn-mt">{{range .Device.Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
 </section>
+{{end}}{{end}}
 
 {{if $d.BootLog}}
 <section class="rn-section">
   <h2 class="rn-section-title">Log</h2>
   <p class="rn-row"><a class="rn-btn secondary" href="/system/log" target="_blank">This start</a><a class="rn-btn secondary" href="/system/log?boot=previous" target="_blank">Previous start</a></p>
-  <p class="rn-muted"><small>The previous start's log shows why an update was rolled back, or what happened before a crash.</small></p>
+</section>
+{{end}}
+
+{{if $d.Sections}}
+<section class="rn-section">
+  <h2 class="rn-section-title">Raw status</h2>
+  <div class="rn-raw">
+  {{range $d.Sections}}<details class="rn-more"><summary>{{.Title}}</summary><pre>{{.Raw}}</pre></details>{{end}}
+  </div>
 </section>
 {{end}}
 {{end}}
