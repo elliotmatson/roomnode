@@ -640,6 +640,10 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 	from := m.onScreen
 	d := m.fadeTime(from, k)
 	if from == "" || from == k || d <= 0 || len(m.winIDs[from]) == 0 || len(m.winIDs[k]) == 0 {
+		if from != "" && from != k {
+			m.log.Info("switching without a fade", "from", from, "to", k, "fade_ms", d.Milliseconds(),
+				"old_windows", len(m.winIDs[from]), "new_windows", len(m.winIDs[k]))
+		}
 		cmds := placeCmds
 		if from != k {
 			// Undo a fade an earlier switch didn't finish.
@@ -651,6 +655,11 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 	}
 	run(placeCmds...)
 	steps := max(1, int(d/2/fadeFrame))
+	began := time.Now()
+	defer func() {
+		m.log.Info("faded", "from", from, "to", k, "fade_ms", d.Milliseconds(), "steps", steps,
+			"old_windows", m.winIDs[from], "new_windows", m.winIDs[k], "took_ms", time.Since(began).Milliseconds())
+	}()
 	// A window can close while it fades (the source that is going away
 	// often is): then stop fading it and switch.
 	for i := steps - 1; i >= 0; i-- {
