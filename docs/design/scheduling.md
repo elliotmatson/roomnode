@@ -87,6 +87,27 @@ rate (one preview every 15 s, against 4 s on a room's page) and stops when
 the page is closed, so a fleet that nobody is looking at sends nothing.
 Tiles refresh in place without reloading the page.
 
+## Status
+
+Built:
+
+- Schedules on rooms (`internal/presentation/schedule.go`). Rooms work out
+  what plays from their own clock and time zone. They wake at each change,
+  and every 30 s to notice a clock or time zone change. The room's dashboard
+  shows what plays now and next.
+- The schedule editor on the every-room, profile and room settings pages,
+  and sending schedules to rooms (`orchestrator/server/presentations.go`).
+  A level that sets a presentation always sends a schedule, even an empty
+  one, so the most specific level wins as a whole. Lines are kept in the
+  order they were added: there is no Up/Down yet, so to move a line,
+  remove it and add it again.
+- The Screens page (`/ui/screens`). Rooms report their presentation's now
+  and next in their heartbeat (`fleetapi.PresentationStatus`).
+
+Not built: the room ignoring the schedule until its clock has synced (it
+uses whatever clock it has), and the slide number on Screens tiles (the
+picture shows the slide).
+
 ## Not in phase 2
 
 Per-slide schedules, a calendar view, schedules from Planning Center (phase

@@ -68,6 +68,28 @@ playing if the orchestrator goes offline. Rooms playing the same
 presentation stay on the same slide. To show something else, pick another
 source; pick **Presentation** again to go back.
 
+### Schedules
+
+Under **Schedule** on the same card, add lines that play another
+presentation, or nothing, at set times:
+
+- **Weekly** lines play on the days you tick, between two times.
+- **Dates** lines play between two times on each day from one date to
+  another, for holidays and events.
+
+What's chosen above the schedule, **Any other time**, plays outside every
+line. Dated lines win over weekly ones, and higher lines over lower ones.
+An end time before the start runs past midnight; 00:00 to 00:00 is the
+whole day. Times are in each room's own **Time zone** (one of its
+settings), and rooms follow their schedule with the orchestrator offline.
+
+## Screens
+
+**Screens** shows what every room is showing: a picture of each screen,
+its source and presentation, and what its schedule plays next. Pictures
+refresh every 15 seconds while the page is open. Choose a room to open
+its page.
+
 ## Control a room
 
 On a device's page in the orchestrator:

@@ -86,7 +86,7 @@ Presentation source and /presentation/ page) and the orchestrator side
 (orchestrator/server/presentations.go), and the library's thumbnails, video
 lengths and warnings for videos rooms can't play
 (orchestrator/server/mediainfo.go). Not built: tags in the library.
-Scheduling is designed in docs/design/scheduling.md.
+Schedules and the Screens page are built; see docs/design/scheduling.md.
 
 ## Not in phase 1
 
