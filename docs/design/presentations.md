@@ -86,7 +86,7 @@ Presentation source and /presentation/ page) and the orchestrator side
 (orchestrator/server/presentations.go), and the library's thumbnails, video
 lengths and warnings for videos rooms can't play
 (orchestrator/server/mediainfo.go). Not built: tags in the library.
-Schedules and the Screens page are built; see docs/design/scheduling.md.
+Schedules and the Screens page are built; see docs/design/scheduling.md. The phone remote is proposed in docs/design/remote.md.
 
 ## Not in phase 1
 
