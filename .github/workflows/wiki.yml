@@ -1,0 +1,35 @@
+name: wiki
+
+# Copies docs/guide to the GitHub wiki (scripts/wiki.sh), so the wiki always
+# matches the guides in the repository.
+
+on:
+  push:
+    branches: [main]
+    paths: [docs/guide/**, scripts/wiki.sh, .github/workflows/wiki.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the wiki
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" wiki
+          scripts/wiki.sh wiki
+          cd wiki
+          git add -A
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Update from docs/guide at ${GITHUB_SHA::7}"
+          git push -q

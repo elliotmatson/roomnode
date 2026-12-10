@@ -12,7 +12,9 @@ orchestrator manages a whole fleet.
 
 Setting up or looking after roomnode devices? Start with the
 [guides](docs/guide/README.md): installing on a NUC, first
-setup, add-ons, managing many rooms, and troubleshooting.
+setup, add-ons, managing many rooms, and troubleshooting. They're also on
+the [wiki](https://github.com/elliotmatson/roomnode/wiki), copied from
+`docs/guide` by `scripts/wiki.sh` on every change.
 
 ## Goals
 
