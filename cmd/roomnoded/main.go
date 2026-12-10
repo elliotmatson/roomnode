@@ -417,6 +417,38 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// Come back to the source the room had before a restart. A room that
+	// never chose one but has a presentation plays it. The source may not
+	// be listed yet (the presentation loads, NDI is found), so keep trying
+	// for a while.
+	restore := mgr.Remember(filepath.Join(*stateDir, "source"))
+	if restore == "" && pres.PlayingID() != "" {
+		restore = sources.Presentation.Name
+	}
+	if restore != "" && restore != "Idle" {
+		go func() {
+			for range 60 {
+				if cur := mgr.Status().Current; cur != "Idle" {
+					return // someone chose a source meanwhile
+				}
+				err := mgr.Select(restore)
+				if err == nil {
+					log.Info("restored source", "source", restore)
+					return
+				}
+				if !errors.Is(err, sources.ErrUnknownSource) {
+					log.Warn("restore source", "source", restore, "err", err)
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+			}
+			log.Warn("restore source: not available", "source", restore)
+		}()
+	}
 	presMu.Lock()
 	presStarted = true
 	presMu.Unlock()

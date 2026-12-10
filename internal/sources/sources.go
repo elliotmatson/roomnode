@@ -3,6 +3,8 @@ package sources
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -62,6 +64,7 @@ type Manager struct {
 	sources   map[string]Source
 	status    Status
 	listeners []chan Status
+	savePath  string // where the chosen source is kept across restarts
 }
 
 // TestPatternTarget marks the built-in test pattern, a page the display
@@ -182,10 +185,41 @@ func (m *Manager) Select(name string) error {
 	}
 	m.mu.Lock()
 	m.status = Status{Current: name}
-	st := m.status
+	st, path := m.status, m.savePath
 	m.mu.Unlock()
 	m.notify(st)
+	if path != "" {
+		saveName(path, name)
+	}
 	return nil
+}
+
+// Remember keeps the chosen source in path, so a restart (or a power cut)
+// comes back to it. It returns the source chosen before the restart, or "".
+func (m *Manager) Remember(path string) string {
+	m.mu.Lock()
+	m.savePath = path
+	m.mu.Unlock()
+	b, err := os.ReadFile(path)
+	if err != nil || len(b) > MaxNameLen {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// saveName writes name to path atomically; failures only cost the restore.
+func saveName(path, name string) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".source-*")
+	if err != nil {
+		return
+	}
+	_, err = tmp.WriteString(name + "\n")
+	if cerr := tmp.Close(); err == nil && cerr == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+	}
 }
 
 // Restart restarts the display stack.
