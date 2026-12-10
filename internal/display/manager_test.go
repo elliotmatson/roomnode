@@ -270,7 +270,7 @@ func TestSwitchFadesThroughBlack(t *testing.T) {
 	for _, want := range []string{
 		"[con_id=77] opacity 0.80",
 		"[con_id=77] opacity 0.00",
-		"[con_id=78] opacity 0.00; workspace rn-slides",
+		"[con_id=78] opacity 0.00; [con_id=78] fullscreen enable; workspace rn-slides",
 		"[con_id=77] opacity 1.00",
 		"[con_id=78] opacity 0.40",
 	} {
@@ -278,7 +278,7 @@ func TestSwitchFadesThroughBlack(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, all)
 		}
 	}
-	if i, j := strings.Index(all, "[con_id=77] opacity 0.00"), strings.Index(all, "opacity 0.00; workspace rn-slides"); i < 0 || i > j {
+	if i, j := strings.Index(all, "[con_id=77] opacity 0.00"), strings.Index(all, "fullscreen enable; workspace rn-slides"); i < 0 || i > j {
 		t.Fatal("web should be faded out before the switch")
 	}
 }
@@ -301,7 +301,7 @@ func TestFadeStopsWhenOldWindowCloses(t *testing.T) {
 	r.m.nudge()
 	eventually(t, func() bool { return r.comp.last() == "[con_id=78] opacity 1.00" })
 	all := r.comp.all()
-	if !strings.Contains(all, "[con_id=78] opacity 0.00; workspace rn-slides") {
+	if !strings.Contains(all, "[con_id=78] opacity 0.00; [con_id=78] fullscreen enable; workspace rn-slides") {
 		t.Fatalf("no switch:\n%s", all)
 	}
 	if n := strings.Count(all, "[con_id=77] opacity 0."); n != 1 {

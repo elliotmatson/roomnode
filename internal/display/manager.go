@@ -551,12 +551,6 @@ func (m *Manager) reconcile() error {
 			d.Recheck = wait
 		}
 	}
-	for k, other := range m.players {
-		if k != src.Kind && k != show.Kind && k != m.selected.Kind && !m.alwaysOn(k) {
-			other.Stop()
-			delete(m.playing, k)
-		}
-	}
 	if show.Name != m.shown.Name || d.Reason != m.decision.Reason {
 		m.log.Info("showing", "source", show.Name, "selected", m.selected.Name, "why", d.Reason)
 	}
@@ -571,6 +565,14 @@ func (m *Manager) reconcile() error {
 	}
 	if swayUp {
 		m.switchTo(m.shown.Kind, placeCmds)
+	}
+	// Players no longer needed stop after the switch, so the window going
+	// away can fade out first.
+	for k, other := range m.players {
+		if k != src.Kind && k != show.Kind && k != m.selected.Kind && !m.alwaysOn(k) {
+			other.Stop()
+			delete(m.playing, k)
+		}
 	}
 	m.nudgeStatus()
 	return nil
@@ -604,7 +606,10 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 		}
 		return err
 	}
-	ws := "workspace " + workspace(k)
+	// Full screen again on every switch: a kiosk browser that has left
+	// full screen shows its tabs and address bar. sway ignores it for a
+	// window already full screen.
+	ws := strings.Join(append(m.fullscreen(k), "workspace "+workspace(k)), "; ")
 	from := m.onScreen
 	d := time.Duration(m.set.SwitchFade) * time.Millisecond
 	if k == sources.KindAirPlay || from == sources.KindAirPlay {
@@ -643,6 +648,15 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 			break
 		}
 	}
+}
+
+// fullscreen returns the sway commands making kind k's windows full screen.
+func (m *Manager) fullscreen(k sources.Kind) []string {
+	var cmds []string
+	for _, id := range m.winIDs[k] {
+		cmds = append(cmds, fmt.Sprintf("[con_id=%d] fullscreen enable", id))
+	}
+	return cmds
 }
 
 // opacity returns the sway commands setting kind k's windows' opacity.
