@@ -1,11 +1,13 @@
 package web
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/elliotmatson/roomnode/internal/addons"
+	"github.com/elliotmatson/roomnode/internal/presentation"
 )
 
 func TestAddonStatusShowsDownloadAndBlocked(t *testing.T) {
@@ -65,5 +67,18 @@ func TestPortLinkOnThisDevice(t *testing.T) {
 	v.onThisDevice(&http.Request{Host: "x"})
 	if v.ActionURL != "https://login.tailscale.com/a/b" {
 		t.Errorf("https link changed: %q", v.ActionURL)
+	}
+}
+
+func TestPresentationStatusView(t *testing.T) {
+	v := friendlyStatus(presentation.Status{Playing: "Lobby", Next: "Worship", NextAt: "2026-12-13T08:00:00-06:00", Slides: 4, Downloaded: 2, ToDownload: 3})
+	got := fmt.Sprint(v.Rows)
+	for _, want := range []string{"Next Worship, Sun 13 Dec 08:00", "Slides 4", "Downloaded 2 of 3 files"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rows %s lack %q", got, want)
+		}
+	}
+	if v.Text != "Lobby" || v.Dot != "warn" {
+		t.Errorf("state = %q %q", v.Dot, v.Text)
 	}
 }
