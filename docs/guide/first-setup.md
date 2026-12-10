@@ -59,6 +59,31 @@ has an amber edge, **● Unsaved changes** shows next to **Save**, and
 **Revert** puts everything back. Leaving the page with unsaved changes asks
 first.
 
+### Network
+
+**Device → Network** lists every network port with its link (**Connected**,
+**No cable**), address, speed and hardware address. Each port has its own
+settings below that:
+
+- **IP address**: **Automatic (DHCP)**, **Fixed address** (address with its
+  prefix, like `192.168.1.50/24`, gateway and DNS servers) or **Off**.
+- **Main port** (on devices with more than one port): when several are
+  connected, internet traffic goes out this one. **Automatic** prefers wired
+  ports over Wi-Fi.
+- **Wi-Fi** (on devices with a Wi-Fi adapter): pick a **Network** from the
+  list of networks nearby, or **Other network…** for one that doesn't show
+  its name, and type its **Password** (blank for an open network). WPA2 and
+  WPA3 networks work; networks that need a username (802.1X) don't yet. Set
+  **Country** so the adapter uses the channels allowed where you are. The
+  list of nearby networks refreshes when you reload the page.
+
+Use a cable where you can. Wi-Fi is fine for AirPlay, web pages and slides,
+but NDI video needs a wired connection to play smoothly.
+
+After any network change, open the dashboard at the device's new address
+within 3 minutes and click **Keep these settings**; if you don't, the old
+settings come back. So a typo can't leave the device unreachable.
+
 ## 4. Choose what the screen shows
 
 Switch between sources on **Status** or **Sources › Live**, from Bitfocus

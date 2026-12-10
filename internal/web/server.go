@@ -394,9 +394,14 @@ func (s *Server) specs() []pageSpec {
 		gen.Blocks = []blockSpec{{Section: "system", Group: "identity", Title: "Name and time zone"}}
 	}
 	net := pageSpec{Path: "/system/network", Nav: "System", Title: "Network", Extra: "network"}
-	if hasSystem {
-		net.Blocks = []blockSpec{{Section: "system", Group: "network", Title: "Settings",
-			Intro: "After switching to a fixed address, open the dashboard at the new address within 3 minutes and keep the settings, or the old ones come back."}}
+	if sys, ok := s.o.Store.Section("system"); ok {
+		net.Intro = "After a change, open the dashboard at the device's new address within 3 minutes and keep the settings, or the old ones come back."
+		if len(groupFields(sys, sysconf.GroupNetwork)) > 0 {
+			net.Blocks = append(net.Blocks, blockSpec{Section: "system", Group: sysconf.GroupNetwork, Title: "Settings"})
+		}
+		for _, p := range sysconf.PortList() {
+			net.Blocks = append(net.Blocks, blockSpec{Section: "system", Group: sysconf.PortGroup(p.Name), Title: p.Label})
+		}
 	}
 	out = append(out, gen, net)
 	if _, ok := s.o.Store.Section("updates"); ok || s.o.Updates != nil {

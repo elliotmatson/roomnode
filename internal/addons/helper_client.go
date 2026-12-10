@@ -189,13 +189,32 @@ func (c HelperClient) ApplyIdentity(ctx context.Context) error {
 	return c.simple(ctx, helperRequest{Op: "apply-identity"})
 }
 
-// SetIPv4 implements sysconf.Applier.
-func (c HelperClient) SetIPv4(ctx context.Context, cfg sysconf.IPv4Config) error {
+// SetPort implements sysconf.Applier.
+func (c HelperClient) SetPort(ctx context.Context, cfg sysconf.PortConfig) error {
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
-	return c.simple(ctx, helperRequest{Op: "set-ipv4", Data: b})
+	return c.simple(ctx, helperRequest{Op: "set-port", Data: b})
+}
+
+// ScanWiFi implements sysconf.Applier.
+func (c HelperClient) ScanWiFi(ctx context.Context, device string) ([]sysconf.WiFiNetwork, error) {
+	r, err := c.call(ctx, helperRequest{Op: "wifi-scan", Name: device})
+	if err != nil {
+		return nil, err
+	}
+	if err := r.err("wifi-scan", ""); err != nil {
+		return nil, err
+	}
+	var nets []sysconf.WiFiNetwork
+	err = json.Unmarshal(r.Out, &nets)
+	return nets, err
+}
+
+// SetWiFiCountry implements sysconf.Applier.
+func (c HelperClient) SetWiFiCountry(ctx context.Context, code string) error {
+	return c.simple(ctx, helperRequest{Op: "wifi-country", Name: code})
 }
 
 // StartUpdate starts an OS update (osupdate.Installer).

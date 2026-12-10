@@ -2,16 +2,20 @@ package addons
 
 // System operations of the root helper, for the "system" section
 // (internal/sysconf): the device name and time zone, and the wired
-// connection's IPv4 settings. Like the rest of the helper these are fixed
+// network ports' settings. Like the rest of the helper these are fixed
 // operations with checked inputs, not commands chosen by the client.
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/sysconf"
@@ -63,48 +67,266 @@ func checkIPv4(c sysconf.IPv4Config) error {
 	return nil
 }
 
-// wiredConnection finds the NetworkManager connection to change: the
-// active wired one, else any wired one.
-func (h *Helper) wiredConnection(ctx context.Context) (string, error) {
-	for _, args := range [][]string{
-		{"-t", "-f", "UUID,TYPE", "connection", "show", "--active"},
-		{"-t", "-f", "UUID,TYPE", "connection", "show"},
-	} {
-		out, err := h.Run.Run(ctx, "nmcli", args...)
-		if err != nil {
-			return "", err
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			uuid, typ, ok := strings.Cut(strings.TrimSpace(line), ":")
-			if ok && typ == "802-3-ethernet" && uuidRe.MatchString(uuid) {
-				return uuid, nil
-			}
-		}
+// NMDir is where NetworkManager keeps connections (the image's keyfile
+// path, on the data partition).
+var NMDir = "/var/lib/NetworkManager/system-connections"
+
+// SysNet is where the kernel lists network interfaces.
+var SysNet = "/sys/class/net"
+
+func checkPort(c sysconf.PortConfig) error {
+	if !sysconf.ValidPortName(c.Device) {
+		return fmt.Errorf("bad port name %q", c.Device)
 	}
-	return "", errors.New("no wired network connection found")
+	if _, err := os.Stat(filepath.Join(SysNet, c.Device, "device")); err != nil {
+		return fmt.Errorf("no network port %q", c.Device)
+	}
+	if c.IPv4.Method != "disabled" {
+		if err := checkIPv4(c.IPv4); err != nil {
+			return err
+		}
+	} else if c.IPv4.Address != "" || c.IPv4.Gateway != "" || len(c.IPv4.DNS) > 0 {
+		return errors.New("a port that's off takes no address")
+	}
+	if c.Metric < 0 || c.Metric > 10000 {
+		return fmt.Errorf("bad route metric %d", c.Metric)
+	}
+	if !c.WiFi {
+		if c.SSID != "" || c.Password != "" || c.Hidden || c.KeyMgmt != "" {
+			return errors.New("Wi-Fi settings on a wired port")
+		}
+		return nil
+	}
+	if err := sysconf.CheckSSID(c.SSID); err != nil {
+		return err
+	}
+	if err := sysconf.CheckWiFiPassword(c.Password); err != nil {
+		return err
+	}
+	switch {
+	case c.SSID == "" && (c.Password != "" || c.KeyMgmt != ""):
+		return errors.New("a Wi-Fi password without a network")
+	case c.SSID == "":
+	case c.KeyMgmt == "none" && c.Password == "", (c.KeyMgmt == "wpa-psk" || c.KeyMgmt == "sae") && c.Password != "":
+	default:
+		return fmt.Errorf("bad Wi-Fi security %q", c.KeyMgmt)
+	}
+	return nil
 }
 
-func (h *Helper) setIPv4(ctx context.Context, data []byte) error {
-	var c sysconf.IPv4Config
+// setPort applies one port's settings: wired ports through nmcli on their
+// connection, Wi-Fi as a keyfile (so the password never appears on a
+// command line).
+func (h *Helper) setPort(ctx context.Context, data []byte) error {
+	var c sysconf.PortConfig
 	if err := json.Unmarshal(data, &c); err != nil {
 		return err
 	}
-	if err := checkIPv4(c); err != nil {
+	if err := checkPort(c); err != nil {
 		return err
 	}
-	uuid, err := h.wiredConnection(ctx)
+	if c.WiFi {
+		return h.setWiFi(ctx, c)
+	}
+	uuid, err := h.portConnection(ctx, c.Device)
 	if err != nil {
 		return err
 	}
-	args := []string{"connection", "modify", uuid, "ipv4.method", c.Method,
-		"ipv4.addresses", c.Address, "ipv4.gateway", c.Gateway,
-		"ipv4.dns", strings.Join(c.DNS, " "), "ipv4.ignore-auto-dns", "no"}
-	if c.Method == "manual" && len(c.DNS) > 0 {
-		args[len(args)-1] = "yes"
+	if c.IPv4.Method == "disabled" {
+		if _, err := h.Run.Run(ctx, "nmcli", "connection", "modify", uuid, "connection.autoconnect", "no"); err != nil {
+			return err
+		}
+		h.Run.Run(ctx, "nmcli", "connection", "down", uuid) // not up: nothing to do
+		return nil
 	}
+	metric := "-1"
+	if c.Metric > 0 {
+		metric = strconv.Itoa(c.Metric)
+	}
+	ignoreDNS := "no"
+	if c.IPv4.Method == "manual" && len(c.IPv4.DNS) > 0 {
+		ignoreDNS = "yes"
+	}
+	args := []string{"connection", "modify", uuid, "connection.autoconnect", "yes", "ipv4.method", c.IPv4.Method,
+		"ipv4.addresses", c.IPv4.Address, "ipv4.gateway", c.IPv4.Gateway,
+		"ipv4.dns", strings.Join(c.IPv4.DNS, " "), "ipv4.ignore-auto-dns", ignoreDNS, "ipv4.route-metric", metric}
 	if _, err := h.Run.Run(ctx, "nmcli", args...); err != nil {
 		return err
 	}
+	if !hasCarrier(c.Device) {
+		return nil // no cable: NetworkManager brings it up when one is plugged in
+	}
 	_, err = h.Run.Run(ctx, "nmcli", "--wait", "20", "connection", "up", uuid)
+	return err
+}
+
+func hasCarrier(dev string) bool {
+	b, err := os.ReadFile(filepath.Join(SysNet, dev, "carrier"))
+	return err == nil && strings.TrimSpace(string(b)) == "1"
+}
+
+// portConnection finds the wired connection of a port: the one active on
+// it, else roomnode's own for it, else a new one.
+func (h *Helper) portConnection(ctx context.Context, dev string) (string, error) {
+	out, err := h.Run.Run(ctx, "nmcli", "-t", "-f", "UUID,TYPE,DEVICE", "connection", "show", "--active")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Split(strings.TrimSpace(line), ":")
+		if len(f) == 3 && f[1] == "802-3-ethernet" && f[2] == dev && uuidRe.MatchString(f[0]) {
+			return f[0], nil
+		}
+	}
+	name := "roomnode-" + dev
+	out, err = h.Run.Run(ctx, "nmcli", "-t", "-f", "UUID,NAME", "connection", "show")
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if uuid, n, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && n == name && uuidRe.MatchString(uuid) {
+			return uuid, nil
+		}
+	}
+	uuid := portUUID(dev)
+	_, err = h.Run.Run(ctx, "nmcli", "connection", "add", "type", "ethernet", "ifname", dev, "con-name", name, "connection.uuid", uuid)
+	return uuid, err
+}
+
+// portUUID is a fixed UUID for roomnode's connection on a port.
+func portUUID(dev string) string {
+	sum := sha256.Sum256([]byte("roomnode-port:" + dev))
+	b := sum[:16]
+	b[6] = b[6]&0x0f | 0x50
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// keyfileValue escapes a value for a NetworkManager keyfile (GLib key
+// file syntax).
+func keyfileValue(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == ' ' && i == 0:
+			b.WriteString(`\s`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// setWiFi writes the port's Wi-Fi connection as a keyfile, loads it and
+// connects (or disconnects).
+func (h *Helper) setWiFi(ctx context.Context, c sysconf.PortConfig) error {
+	name := "roomnode-wifi-" + c.Device
+	uuid := portUUID("wifi:" + c.Device)
+	on := c.SSID != "" && c.IPv4.Method != "disabled"
+	var b strings.Builder
+	fmt.Fprintf(&b, "[connection]\nid=%s\nuuid=%s\ntype=wifi\ninterface-name=%s\nautoconnect=%t\n\n", name, uuid, c.Device, on)
+	fmt.Fprintf(&b, "[wifi]\nmode=infrastructure\nssid=%s\nhidden=%t\n\n", keyfileValue(c.SSID), c.Hidden)
+	if c.SSID != "" && c.KeyMgmt != "none" {
+		fmt.Fprintf(&b, "[wifi-security]\nkey-mgmt=%s\npsk=%s\n\n", c.KeyMgmt, keyfileValue(c.Password))
+	}
+	method := c.IPv4.Method
+	if method == "" || method == "disabled" {
+		method = "auto"
+	}
+	fmt.Fprintf(&b, "[ipv4]\nmethod=%s\n", method)
+	if c.IPv4.Address != "" {
+		a := c.IPv4.Address
+		if c.IPv4.Gateway != "" {
+			a += "," + c.IPv4.Gateway
+		}
+		fmt.Fprintf(&b, "address1=%s\n", a)
+	}
+	if len(c.IPv4.DNS) > 0 {
+		fmt.Fprintf(&b, "dns=%s;\nignore-auto-dns=%t\n", strings.Join(c.IPv4.DNS, ";"), method == "manual")
+	}
+	if c.Metric > 0 {
+		fmt.Fprintf(&b, "route-metric=%d\n", c.Metric)
+	}
+	b.WriteString("\n[ipv6]\nmethod=auto\n")
+	path := filepath.Join(NMDir, name+".nmconnection")
+	if err := h.FS.WriteFile(path, []byte(b.String()), 0o600, ""); err != nil {
+		return err
+	}
+	if _, err := h.Run.Run(ctx, "nmcli", "connection", "load", path); err != nil {
+		return err
+	}
+	if !on {
+		h.Run.Run(ctx, "nmcli", "connection", "down", uuid) // not up: nothing to do
+		return nil
+	}
+	_, err := h.Run.Run(ctx, "nmcli", "--wait", "30", "connection", "up", uuid)
+	return err
+}
+
+// wifiScan lists the networks a Wi-Fi port sees.
+func (h *Helper) wifiScan(ctx context.Context, dev string) ([]sysconf.WiFiNetwork, error) {
+	if !sysconf.ValidPortName(dev) {
+		return nil, fmt.Errorf("bad port name %q", dev)
+	}
+	out, err := h.Run.Run(ctx, "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", dev, "--rescan", "auto")
+	if err != nil {
+		return nil, err
+	}
+	return parseWiFiList(string(out)), nil
+}
+
+// parseWiFiList reads nmcli's terse wifi list: fields split by ':', with
+// ':' and '\' in values escaped by a backslash.
+func parseWiFiList(out string) []sysconf.WiFiNetwork {
+	var nets []sysconf.WiFiNetwork
+	seen := map[string]int{}
+	for _, line := range strings.Split(out, "\n") {
+		var f []string
+		var cur strings.Builder
+		esc := false
+		for _, r := range line {
+			switch {
+			case esc:
+				cur.WriteRune(r)
+				esc = false
+			case r == '\\':
+				esc = true
+			case r == ':':
+				f = append(f, cur.String())
+				cur.Reset()
+			default:
+				cur.WriteRune(r)
+			}
+		}
+		f = append(f, cur.String())
+		if len(f) != 4 || f[1] == "" {
+			continue
+		}
+		sig, _ := strconv.Atoi(f[2])
+		n := sysconf.WiFiNetwork{SSID: f[1], Signal: sig, Security: strings.TrimSpace(f[3]), InUse: strings.TrimSpace(f[0]) == "*"}
+		if i, ok := seen[n.SSID]; ok { // one entry per network: the strongest access point
+			if n.Signal > nets[i].Signal {
+				nets[i].Signal = n.Signal
+			}
+			nets[i].InUse = nets[i].InUse || n.InUse
+			continue
+		}
+		seen[n.SSID] = len(nets)
+		nets = append(nets, n)
+	}
+	return nets
+}
+
+// setWiFiCountry sets the regulatory domain ("" or "00": world).
+func (h *Helper) setWiFiCountry(ctx context.Context, code string) error {
+	if code == "" {
+		code = "00"
+	}
+	if code != "00" && !sysconf.ValidCountry(code) {
+		return fmt.Errorf("bad country %q", code)
+	}
+	_, err := h.Run.Run(ctx, "iw", "reg", "set", code)
 	return err
 }

@@ -272,8 +272,17 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 		return errResp(h.FS.Remove(req.Path))
 	case "apply-identity":
 		return errResp(h.applyIdentity(ctx))
-	case "set-ipv4":
-		return errResp(h.setIPv4(ctx, req.Data))
+	case "set-port":
+		return errResp(h.setPort(ctx, req.Data))
+	case "wifi-scan":
+		nets, err := h.wifiScan(ctx, req.Name)
+		r := errResp(err)
+		if err == nil {
+			r.Out, _ = json.Marshal(nets)
+		}
+		return r
+	case "wifi-country":
+		return errResp(h.setWiFiCountry(ctx, req.Name))
 	case "os-update":
 		return errResp(h.osUpdate(req.Data))
 	case "os-update-status":

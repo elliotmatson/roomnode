@@ -60,8 +60,8 @@
   <h2>Connections</h2>
   {{if .Device.System.Interfaces}}
   <div class="rn-scroll"><table class="rn-table rn-mono">
-    <thead><tr><th>Name</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
-    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{join .IPs ", "}}</td><td>{{if .Speed}}{{.Speed}}{{else}}—{{end}}</td><td>{{.MAC}}</td></tr>{{end}}</tbody>
+    <thead><tr><th>Name</th><th>Link</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
+    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{if .Link}}{{.Link}}{{else}}—{{end}}</td><td>{{if .IPs}}{{join .IPs ", "}}{{else}}—{{end}}</td><td>{{if .Speed}}{{.Speed}}{{else}}—{{end}}</td><td>{{.MAC}}</td></tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="rn-muted">None found.</p>{{end}}
 </section>

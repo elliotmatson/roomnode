@@ -19,6 +19,8 @@ type Interface struct {
 	IPs   []string `json:"ips"`
 	Speed string   `json:"speed,omitempty"` // e.g. "1 Gb/s"
 	Up    bool     `json:"up"`
+	// Link is "Connected", "No cable" or "" (unknown).
+	Link string `json:"link,omitempty"`
 }
 
 // SystemInfo is read from the running system (Linux /proc and /sys; other
@@ -79,8 +81,20 @@ func interfaces(root string) []Interface {
 				it.IPs = append(it.IPs, n.IP.String())
 			}
 		}
-		if len(it.IPs) == 0 {
-			continue // down, or a bridge/veth with nothing useful
+		dir := filepath.Join(root, "sys/class/net", i.Name)
+		_, err := os.Stat(filepath.Join(dir, "device"))
+		physical := err == nil
+		if b, err := os.ReadFile(filepath.Join(dir, "carrier")); err == nil && physical {
+			if strings.TrimSpace(string(b)) == "1" {
+				it.Link = "Connected"
+			} else {
+				it.Link = "No cable"
+			}
+		} else if physical && !it.Up {
+			it.Link = "Off"
+		}
+		if len(it.IPs) == 0 && !physical {
+			continue // a bridge or tunnel with nothing useful
 		}
 		sort.SliceStable(it.IPs, func(a, b int) bool { return strings.Contains(it.IPs[b], ":") && !strings.Contains(it.IPs[a], ":") })
 		if b, err := os.ReadFile(filepath.Join(root, "sys/class/net", i.Name, "speed")); err == nil {

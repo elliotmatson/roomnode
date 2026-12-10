@@ -64,7 +64,8 @@ page.
 
 The orchestrator hasn't heard from the device for a while.
 
-1. Check the device is on, and that its network cable is plugged in.
+1. Check the device is on, and that its network cable is plugged in (or,
+   on Wi-Fi, that the network it joined is in range).
 2. Open the device's own dashboard. On the **Orchestrator** page, check the
    status message.
 3. Check Tailscale on the device's dashboard is connected.

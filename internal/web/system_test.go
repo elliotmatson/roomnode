@@ -14,7 +14,11 @@ import (
 type fakeApplier struct{ identity, ipv4 int }
 
 func (f *fakeApplier) ApplyIdentity(context.Context) error               { f.identity++; return nil }
-func (f *fakeApplier) SetIPv4(context.Context, sysconf.IPv4Config) error { f.ipv4++; return nil }
+func (f *fakeApplier) SetPort(context.Context, sysconf.PortConfig) error { f.ipv4++; return nil }
+func (f *fakeApplier) ScanWiFi(context.Context, string) ([]sysconf.WiFiNetwork, error) {
+	return nil, nil
+}
+func (f *fakeApplier) SetWiFiCountry(context.Context, string) error { return nil }
 
 func withSystem(sec **sysconf.Section) func(*env, *Options) {
 	return func(e *env, o *Options) {
@@ -50,12 +54,17 @@ func TestSetupSavesNameAndZone(t *testing.T) {
 }
 
 func TestDevicePageHasSystemSettings(t *testing.T) {
+	old := sysconf.PortList
+	sysconf.PortList = func() []sysconf.PortInfo {
+		return []sysconf.PortInfo{{Name: "eno1", Label: "Ethernet (eno1)"}, {Name: "enp3s0", Label: "Ethernet (enp3s0)"}, {Name: "wlan0", WiFi: true, Label: "Wi-Fi"}}
+	}
+	t.Cleanup(func() { sysconf.PortList = old })
 	var sec *sysconf.Section
 	e := newEnv(t, withSystem(&sec))
-	e.setupAndLogin()
+	csrf := e.setupAndLogin()
 	for page, wants := range map[string][]string{
 		"/system":         {"Name and time zone", `name="timezone"`},
-		"/system/network": {"Connections", `name="address"`},
+		"/system/network": {"Connections", `name="main"`, "<h2>Ethernet (enp3s0)</h2>", `name="eno1.address"`, "<h2>Wi-Fi</h2>", `name="wlan0.network"`, `name="country"`},
 	} {
 		_, body := e.do("GET", page, nil, nil)
 		for _, want := range wants {
@@ -67,5 +76,16 @@ func TestDevicePageHasSystemSettings(t *testing.T) {
 	_, body := e.do("GET", "/", nil, nil)
 	if strings.Contains(body, `/settings/system`) {
 		t.Error("system should not be listed as a service")
+	}
+
+	// Saving one port's block changes that port only.
+	resp, body := e.postForm("/system/network", url.Values{"csrf_token": {csrf}, "section": {"system"}, "group": {sysconf.PortGroup("enp3s0")},
+		"enp3s0.ipv4": {"static"}, "enp3s0.address": {"10.9.0.5/24"}, "enp3s0.gateway": {""}, "enp3s0.dns": {""}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", resp.StatusCode, body)
+	}
+	v := sec.Persist().(sysconf.Settings)
+	if p := v.Ports["enp3s0"]; p.IPv4 != "static" || p.Address != "10.9.0.5/24" || v.Ports["eno1"].IPv4 == "static" {
+		t.Fatalf("%+v", v)
 	}
 }
