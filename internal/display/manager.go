@@ -594,13 +594,15 @@ const airPlayFade = 300 * time.Millisecond
 // runs with m.mu held, so nothing else changes the screen meanwhile.
 // Caller holds m.mu.
 func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
-	run := func(cmds ...string) {
+	run := func(cmds ...string) error {
 		if len(cmds) == 0 {
-			return
+			return nil
 		}
-		if err := m.comp.Run(strings.Join(cmds, "; ")); err != nil {
+		err := m.comp.Run(strings.Join(cmds, "; "))
+		if err != nil {
 			m.log.Warn("sway layout", "err", err)
 		}
+		return err
 	}
 	ws := "workspace " + workspace(k)
 	from := m.onScreen
@@ -620,15 +622,26 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 	}
 	run(placeCmds...)
 	steps := max(1, int(d/2/fadeFrame))
+	// A window can close while it fades (the source that is going away
+	// often is): then stop fading it and switch.
 	for i := steps - 1; i >= 0; i-- {
-		run(m.opacity(from, float64(i)/float64(steps))...)
+		if run(m.opacity(from, float64(i)/float64(steps))...) != nil {
+			break
+		}
 		sleep(fadeFrame)
 	}
-	run(append(append(m.opacity(k, 0), ws), m.opacity(from, 1)...)...)
+	// The switch goes on its own: a command for a window that has gone
+	// would fail the commands with it.
+	run(append(m.opacity(k, 0), ws)...)
 	m.onScreen = k
+	if m.comp.Run(strings.Join(m.opacity(from, 1), "; ")) != nil {
+		m.log.Debug("old source's window gone before its opacity was reset", "kind", from)
+	}
 	for i := 1; i <= steps; i++ {
 		sleep(fadeFrame)
-		run(m.opacity(k, float64(i)/float64(steps))...)
+		if run(m.opacity(k, float64(i)/float64(steps))...) != nil {
+			break
+		}
 	}
 }
 

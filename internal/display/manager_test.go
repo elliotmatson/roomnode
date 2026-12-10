@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -34,12 +35,17 @@ type fakeComp struct {
 	mu   sync.Mutex
 	cmds []string
 	wins []Window
+	// gone: commands naming this window fail, as sway's do once it has closed.
+	gone int64
 }
 
 func (f *fakeComp) Run(cmd string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.cmds = append(f.cmds, cmd)
+	if f.gone != 0 && strings.Contains(cmd, fmt.Sprintf("[con_id=%d]", f.gone)) {
+		return errors.New("No matching node.")
+	}
 	return nil
 }
 func (f *fakeComp) Windows() ([]Window, error) {
@@ -264,7 +270,8 @@ func TestSwitchFadesThroughBlack(t *testing.T) {
 	for _, want := range []string{
 		"[con_id=77] opacity 0.80",
 		"[con_id=77] opacity 0.00",
-		"[con_id=78] opacity 0.00; workspace rn-slides; [con_id=77] opacity 1.00",
+		"[con_id=78] opacity 0.00; workspace rn-slides",
+		"[con_id=77] opacity 1.00",
 		"[con_id=78] opacity 0.40",
 	} {
 		if !strings.Contains(all, want) {
@@ -273,6 +280,32 @@ func TestSwitchFadesThroughBlack(t *testing.T) {
 	}
 	if i, j := strings.Index(all, "[con_id=77] opacity 0.00"), strings.Index(all, "opacity 0.00; workspace rn-slides"); i < 0 || i > j {
 		t.Fatal("web should be faded out before the switch")
+	}
+}
+
+func TestFadeStopsWhenOldWindowCloses(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":1000}`)
+	old := settleTime
+	settleTime = time.Millisecond
+	t.Cleanup(func() { settleTime = old })
+	r.src.Select("Web")
+	r.comp.addWindow(Window{ID: 77, PID: r.p[sources.KindWeb].pid})
+	r.m.nudge()
+	eventually(t, func() bool { return strings.Contains(r.comp.all(), "workspace rn-web") })
+	r.comp.mu.Lock()
+	r.comp.gone = 77 // sway has already closed it
+	r.comp.mu.Unlock()
+	r.src.Select("Slides")
+	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
+	time.Sleep(5 * time.Millisecond)
+	r.m.nudge()
+	eventually(t, func() bool { return r.comp.last() == "[con_id=78] opacity 1.00" })
+	all := r.comp.all()
+	if !strings.Contains(all, "[con_id=78] opacity 0.00; workspace rn-slides") {
+		t.Fatalf("no switch:\n%s", all)
+	}
+	if n := strings.Count(all, "[con_id=77] opacity 0."); n != 1 {
+		t.Fatalf("fade went on stepping a closed window (%d steps):\n%s", n, all)
 	}
 }
 
