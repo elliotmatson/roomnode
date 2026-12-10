@@ -1,7 +1,7 @@
 {{define "content"}}
 <h2>Welcome to roomnode</h2>
 <p>Choose an admin password for this device's dashboard. You'll need it to change settings, so keep it somewhere safe.</p>
-<form method="post" action="/setup">
+<form method="post" action="/setup" data-no-unsaved>
   <div class="rn-field">
     <label for="code">Setup code</label>
     <input id="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus>

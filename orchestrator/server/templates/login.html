@@ -8,7 +8,7 @@
     {{- end}}
     {{- if .D.Password}}
     {{- if .D.SSO}}<p class="rn-muted rn-center">or use the admin password</p>{{end}}
-    <form method="post" action="/ui/login">
+    <form method="post" action="/ui/login" data-no-unsaved>
       <input type="hidden" name="next" value="{{.D.Next}}">
       <div class="rn-field">
         <label for="password">Admin password</label>

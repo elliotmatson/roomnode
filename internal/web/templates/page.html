@@ -129,7 +129,7 @@
 {{else if eq .Extra "password"}}
 <section class="rn-card">
   <h2>Change the admin password</h2>
-  <form method="post" action="/system/password" class="rn-narrow">
+  <form method="post" action="/system/password" class="rn-narrow" data-no-unsaved>
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
     <input type="hidden" name="form" value="password">
     <div class="rn-field{{if .PasswordErrors.current}} rn-invalid{{end}}">

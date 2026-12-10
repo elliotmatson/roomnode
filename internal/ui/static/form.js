@@ -60,9 +60,12 @@ document.querySelectorAll('[data-swatch]').forEach(function (el) {
 // Unsaved changes (as on the uNode): a settings form remembers what it
 // loaded with; changed fields get a warn edge, the save bar shows
 // "● Unsaved changes" and Revert, and leaving the page asks first.
+// data-no-unsaved opts out a form that does something rather than holding
+// settings (logging in, changing the password): there's nothing to revert,
+// and a password manager filling it in isn't a change.
 (function () {
   var forms = Array.prototype.filter.call(document.querySelectorAll('form'), function (f) {
-    return f.querySelector('.rn-field') && f.querySelector('button[type=submit]');
+    return !f.hasAttribute('data-no-unsaved') && f.querySelector('.rn-field') && f.querySelector('button[type=submit]');
   });
   if (!forms.length) return;
   function ctrls(f) {
