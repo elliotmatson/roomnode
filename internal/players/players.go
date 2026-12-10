@@ -26,7 +26,9 @@ type Status struct {
 	Connected bool `json:"connected"` // delivering video
 	// NoSignal: the player has said its source has no picture (NDI), so
 	// there's nothing to wait for before showing it.
-	NoSignal   bool   `json:"no_signal,omitempty"`
+	NoSignal bool `json:"no_signal,omitempty"`
+	// Loading: a web page is still loading, so it isn't shown yet.
+	Loading    bool   `json:"loading,omitempty"`
 	Target     string `json:"target,omitempty"`
 	Resolution string `json:"resolution,omitempty"`
 	FrameRate  string `json:"frame_rate,omitempty"`
@@ -471,6 +473,71 @@ type Chromium struct {
 	*proc
 	cfg ChromiumConfig
 	dt  devtools
+
+	// With DevTools, a page counts as loading (Status.Loading) from each
+	// start until it has loaded, or for at most pageLoadWait.
+	lmu     sync.Mutex
+	loading bool
+	gen     int
+}
+
+// pageLoadWait bounds how long a page may count as loading: a page that
+// never finishes (a stuck request) is shown anyway.
+var pageLoadWait = 15 * time.Second
+
+// Start implements Player. With DevTools, it then watches the page load.
+func (c *Chromium) Start(ctx context.Context, target string) error {
+	if st := c.proc.Status(); st.Running && st.Target == target {
+		return c.proc.Start(ctx, target)
+	}
+	if err := c.proc.Start(ctx, target); err != nil {
+		return err
+	}
+	if c.cfg.DevTools {
+		c.lmu.Lock()
+		c.gen++
+		gen := c.gen
+		c.loading = true
+		c.lmu.Unlock()
+		go c.watchLoad(ctx, gen)
+	}
+	return nil
+}
+
+// watchLoad asks the browser every quarter second whether the page has
+// loaded, and reports when it has (or after pageLoadWait).
+func (c *Chromium) watchLoad(ctx context.Context, gen int) {
+	deadline := time.Now().Add(pageLoadWait)
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(250 * time.Millisecond)
+		c.lmu.Lock()
+		stale := c.gen != gen
+		c.lmu.Unlock()
+		if stale {
+			return
+		}
+		if ok, err := c.dt.loaded(); err == nil && ok {
+			break
+		}
+	}
+	c.lmu.Lock()
+	done := c.gen == gen && c.loading
+	if done {
+		c.loading = false
+	}
+	c.lmu.Unlock()
+	if done {
+		c.changed()
+	}
+}
+
+// Status implements Player.
+func (c *Chromium) Status() Status {
+	s := c.proc.Status()
+	c.lmu.Lock()
+	s.Loading = s.Running && c.loading
+	c.lmu.Unlock()
+	return s
 }
 
 // Reload reloads the page being shown, without restarting the browser.

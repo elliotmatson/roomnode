@@ -98,8 +98,10 @@ Each source has its own page under **Sources**:
   colours.
 - **Output**: the **Resolution** (from the list of modes the TV reports, or
   Automatic), **Rotation** (including portrait), **Mirror** (flips the picture
-  left to right, for rear projection), and **Switching between sources**
-  (how long the fade takes, or a cut).
+  left to right, for rear projection), **Flip vertically** (top to bottom), and **Switching between sources**
+  (how long the fade takes, or a cut). The old picture stays up until the new
+  one is ready: a web page is shown once it has loaded (or after 15
+  seconds), and switching between two NDI sources fades through black too.
 
 ## 5. AirPlay (screen mirroring from Apple devices)
 

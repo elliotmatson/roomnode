@@ -118,6 +118,71 @@ func (d *devtools) call(session, method string, params any) (json.RawMessage, er
 	}
 }
 
+// pageSession attaches to the browser's page and returns the session, to
+// be detached with detach.
+func (d *devtools) pageSession() (string, error) {
+	res, err := d.call("", "Target.getTargets", nil)
+	if err != nil {
+		return "", err
+	}
+	var t struct {
+		TargetInfos []struct {
+			TargetID string `json:"targetId"`
+			Type     string `json:"type"`
+		} `json:"targetInfos"`
+	}
+	if err := json.Unmarshal(res, &t); err != nil {
+		return "", err
+	}
+	for _, ti := range t.TargetInfos {
+		if ti.Type != "page" {
+			continue
+		}
+		res, err := d.call("", "Target.attachToTarget", map[string]any{"targetId": ti.TargetID, "flatten": true})
+		if err != nil {
+			return "", err
+		}
+		var a struct {
+			SessionID string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(res, &a); err != nil {
+			return "", err
+		}
+		return a.SessionID, nil
+	}
+	return "", errors.New("devtools: no page")
+}
+
+func (d *devtools) detach(session string) {
+	d.call("", "Target.detachFromTarget", map[string]any{"sessionId": session})
+}
+
+// loaded reports whether the page has finished loading the URL it was
+// opened with (not the blank page Chromium starts on).
+func (d *devtools) loaded() (bool, error) {
+	s, err := d.pageSession()
+	if err != nil {
+		return false, err
+	}
+	defer d.detach(s)
+	res, err := d.call(s, "Runtime.evaluate", map[string]any{
+		"expression":    `document.readyState === "complete" && location.href !== "about:blank"`,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return false, err
+	}
+	var r struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(res, &r); err != nil {
+		return false, err
+	}
+	return r.Result.Value, nil
+}
+
 // reload reloads the browser's page, as F5 would.
 func (d *devtools) reload() error {
 	res, err := d.call("", "Target.getTargets", nil)

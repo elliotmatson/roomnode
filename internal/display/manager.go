@@ -103,9 +103,18 @@ type Manager struct {
 	// whose workspace was last put on screen.
 	winIDs   map[sources.Kind][]int64
 	onScreen sources.Kind
-	outputs  []sway.Output
-	lastErr  error
-	recheck  *time.Timer
+	// fadeIn is the kind whose player was restarted on screen (a second
+	// NDI source, the test pattern after Web): its old windows (fadeOld)
+	// faded out, and its new ones stay invisible until they are ready,
+	// then fade in. fadeNewAt is when a new window first appeared.
+	fadeIn    sources.Kind
+	fadeSince time.Time
+	fadeNewAt time.Time
+	fadeOld   map[int64]bool
+	fadeTimer *time.Timer
+	outputs   []sway.Output
+	lastErr   error
+	recheck   *time.Timer
 
 	sinkMu sync.Mutex
 	sink   Sink
@@ -452,6 +461,20 @@ func (m *Manager) startPlayer(src sources.Source) error {
 	if p == nil {
 		return fmt.Errorf("display: no player for %s", src.Kind)
 	}
+	// The player is on screen and about to restart with something else:
+	// fade it out first, so the change goes through black instead of
+	// cutting, and fade the new picture in once it's ready.
+	k := src.Kind
+	if st := p.Status(); st.Running && st.Target != m.target(src) && k == m.onScreen && len(m.winIDs[k]) > 0 {
+		if d := m.fadeTime(k, k); d > 0 {
+			m.fadeOpacity(m.winIDs[k], 1, 0, d/2)
+			m.fadeIn, m.fadeSince, m.fadeNewAt = k, m.opt.Now(), time.Time{}
+			m.fadeOld = map[int64]bool{}
+			for _, id := range m.winIDs[k] {
+				m.fadeOld[id] = true
+			}
+		}
+	}
 	if err := p.Start(m.ctx, m.target(src)); err != nil {
 		m.lastErr = err
 		return fmt.Errorf("display: %s: %w", src.Name, err)
@@ -568,6 +591,7 @@ func (m *Manager) reconcile() error {
 	}
 	if swayUp {
 		m.switchTo(m.shown.Kind, placeCmds)
+		m.finishFadeIn(now)
 	}
 	// Players no longer needed stop after the switch, so the window going
 	// away can fade out first.
@@ -614,10 +638,7 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 	// window already full screen.
 	ws := strings.Join(append(m.fullscreen(k), "workspace "+workspace(k)), "; ")
 	from := m.onScreen
-	d := time.Duration(m.set.SwitchFade) * time.Millisecond
-	if k == sources.KindAirPlay || from == sources.KindAirPlay {
-		d = min(d, airPlayFade)
-	}
+	d := m.fadeTime(from, k)
 	if from == "" || from == k || d <= 0 || len(m.winIDs[from]) == 0 || len(m.winIDs[k]) == 0 {
 		cmds := placeCmds
 		if from != k {
@@ -651,6 +672,82 @@ func (m *Manager) switchTo(k sources.Kind, placeCmds []string) {
 			break
 		}
 	}
+}
+
+// fadeTime is how long a switch from kind from to kind k fades.
+func (m *Manager) fadeTime(from, k sources.Kind) time.Duration {
+	d := time.Duration(m.set.SwitchFade) * time.Millisecond
+	if k == sources.KindAirPlay || from == sources.KindAirPlay {
+		d = min(d, airPlayFade)
+	}
+	return d
+}
+
+// fadeOpacity steps windows ids' opacity from one value to another over
+// d, stopping if a window has gone. Caller holds m.mu.
+func (m *Manager) fadeOpacity(ids []int64, from, to float64, d time.Duration) {
+	steps := max(1, int(d/fadeFrame))
+	for i := 1; i <= steps; i++ {
+		o := from + (to-from)*float64(i)/float64(steps)
+		var cmds []string
+		for _, id := range ids {
+			cmds = append(cmds, fmt.Sprintf("[con_id=%d] opacity %s", id, strconv.FormatFloat(o, 'f', 2, 64)))
+		}
+		if err := m.comp.Run(strings.Join(cmds, "; ")); err != nil {
+			m.log.Debug("fade stopped: a window has gone", "err", err)
+			return
+		}
+		if i < steps {
+			sleep(fadeFrame)
+		}
+	}
+}
+
+// finishFadeIn fades in a restarted player's new windows once they are
+// ready: up and settled, and loaded (a web page) or saying there's no
+// signal. It gives up after switchTimeout. Caller holds m.mu.
+func (m *Manager) finishFadeIn(now time.Time) {
+	k := m.fadeIn
+	if k == "" {
+		return
+	}
+	var fresh []int64
+	for _, id := range m.winIDs[k] {
+		if !m.fadeOld[id] {
+			fresh = append(fresh, id)
+		}
+	}
+	if len(fresh) > 0 && m.fadeNewAt.IsZero() {
+		m.fadeNewAt = now
+	}
+	left := switchTimeout - now.Sub(m.fadeSince)
+	if m.onScreen != k || left <= 0 {
+		// Another kind is on screen, or the new picture never came: put
+		// the windows back to full opacity.
+		if left <= 0 && m.onScreen == k {
+			m.log.Warn("new picture not ready in time; showing it anyway", "kind", k)
+		}
+		m.comp.Run(strings.Join(m.opacity(k, 1), "; "))
+		m.fadeIn = ""
+		return
+	}
+	wait := left
+	if len(fresh) > 0 {
+		st := m.players[k].Status()
+		settle := settleTime - now.Sub(m.fadeNewAt)
+		if st.NoSignal || (!st.Loading && settle <= 0) {
+			m.fadeIn = ""
+			m.fadeOpacity(fresh, 0, 1, m.fadeTime(k, k)/2)
+			return
+		}
+		if !st.Loading {
+			wait = min(wait, settle)
+		}
+	}
+	if m.fadeTimer != nil {
+		m.fadeTimer.Stop()
+	}
+	m.fadeTimer = time.AfterFunc(wait+10*time.Millisecond, m.nudge)
 }
 
 // fullscreen returns the sway commands making kind k's windows full screen.
@@ -713,6 +810,9 @@ func (m *Manager) pickShown(src sources.Source, present map[sources.Kind]bool, n
 	if p.Status().NoSignal {
 		m.waitFor = ""
 		return src, 0
+	}
+	if p.Status().Loading {
+		return cur, left // a web page still loading; its player says when it's done
 	}
 	if present[src.Kind] {
 		settle := settleTime - now.Sub(m.seenAt[src.Kind])
@@ -811,6 +911,9 @@ func (m *Manager) placeWindows(now time.Time) (map[sources.Kind]bool, []string, 
 			m.winIDs[k] = append(m.winIDs[k], w.ID)
 			if !m.placed[w.ID] {
 				c := fmt.Sprintf("[con_id=%d]", w.ID)
+				if k == m.fadeIn && !m.fadeOld[w.ID] {
+					cmds = append(cmds, c+" opacity 0")
+				}
 				cmds = append(cmds, c+" move container to workspace "+workspace(k), c+" fullscreen enable")
 				m.placed[w.ID] = true
 			}
@@ -832,17 +935,25 @@ func (m *Manager) placeWindows(now time.Time) (map[sources.Kind]bool, []string, 
 	return present, cmds, true
 }
 
+// outputTransform is sway's output transform for a rotation and flips.
+// sway's flips are left to right; top to bottom is that plus a half turn.
+func outputTransform(rotation int, mirror, flipVertical bool) string {
+	if flipVertical {
+		mirror, rotation = !mirror, (rotation+180)%360
+	}
+	if mirror {
+		return map[int]string{0: "flipped", 90: "flipped-90", 180: "flipped-180", 270: "flipped-270"}[rotation]
+	}
+	return map[int]string{0: "normal", 90: "90", 180: "180", 270: "270"}[rotation]
+}
+
 // applyOutput configures the output mode and rotation.
 func (m *Manager) applyOutput() {
 	out := m.set.Output
 	if out == "" {
 		out = "*"
 	}
-	tf := map[int]string{0: "normal", 90: "90", 180: "180", 270: "270"}[m.set.Rotation]
-	if m.set.Mirror {
-		tf = map[int]string{0: "flipped", 90: "flipped-90", 180: "flipped-180", 270: "flipped-270"}[m.set.Rotation]
-	}
-	cmd := "output " + out + " transform " + tf
+	cmd := "output " + out + " transform " + outputTransform(m.set.Rotation, m.set.Mirror, m.set.FlipVertical)
 	if m.set.Resolution != "" {
 		res := m.set.Resolution
 		if i := strings.IndexByte(res, '@'); i > 0 {
@@ -1027,7 +1138,7 @@ func (m *Manager) Set(raw json.RawMessage) error {
 			m.rebuildPlayer(k)
 		}
 	}
-	if prev.Output != s.Output || prev.Resolution != s.Resolution || prev.Rotation != s.Rotation || prev.Mirror != s.Mirror {
+	if prev.Output != s.Output || prev.Resolution != s.Resolution || prev.Rotation != s.Rotation || prev.Mirror != s.Mirror || prev.FlipVertical != s.FlipVertical {
 		m.outputApplied = false // re-applied by layout
 	}
 	if err := m.reconcile(); err != nil {

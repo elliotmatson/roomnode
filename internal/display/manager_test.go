@@ -71,6 +71,16 @@ func (f *fakeComp) last() string {
 	}
 	return f.cmds[len(f.cmds)-1]
 }
+func (f *fakeComp) removeWindow(id int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, w := range f.wins {
+		if w.ID == id {
+			f.wins = append(f.wins[:i], f.wins[i+1:]...)
+			return
+		}
+	}
+}
 func (f *fakeComp) addWindow(w Window) {
 	f.mu.Lock()
 	f.wins = append(f.wins, w)
@@ -86,6 +96,7 @@ type fakePlayer struct {
 	running   bool
 	connected bool
 	pin       string
+	loading   bool
 	target    string
 	starts    int
 	onChange  func()
@@ -115,7 +126,7 @@ func (p *fakePlayer) Stop() {
 func (p *fakePlayer) Status() players.Status {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := players.Status{Running: p.running, Connected: p.running && p.connected, Target: p.target}
+	st := players.Status{Running: p.running, Connected: p.running && p.connected, Target: p.target, Loading: p.running && p.loading}
 	if p.running {
 		st.PID = p.pid
 	}
@@ -720,5 +731,89 @@ func TestAirPlayPasswordHidden(t *testing.T) {
 	}
 	if got := r.m.Persist().(Settings); got.AirPlayPassword != "secret99" || got.AirPlayName != "Chapel" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Switching between two sources of one player (Web, then the test
+// pattern) fades the old picture out before the player restarts, and the
+// new window in once it is up and settled.
+func TestSameKindSwitchFades(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":300}`)
+	old := settleTime
+	settleTime = time.Millisecond
+	t.Cleanup(func() { settleTime = old })
+	r.src.Select("Web")
+	web := r.p[sources.KindWeb]
+	r.comp.addWindow(Window{ID: 77, PID: web.pid})
+	r.m.nudge()
+	eventually(t, func() bool { return strings.Contains(r.comp.all(), "[con_id=77] fullscreen enable") })
+	if err := r.src.Select(sources.TestPattern.Name); err != nil {
+		t.Fatal(err)
+	}
+	all := r.comp.all()
+	if !strings.Contains(all, "[con_id=77] opacity 0.00") || web.starts != 2 {
+		t.Fatalf("old page should fade out before the restart (starts %d):\n%s", web.starts, all)
+	}
+	// The browser comes back with a new window: it is placed invisible,
+	// then fades in.
+	r.comp.removeWindow(77)
+	r.comp.addWindow(Window{ID: 79, PID: web.pid})
+	r.m.nudge()
+	eventually(t, func() bool { return r.comp.last() == "[con_id=79] opacity 1.00" })
+	all = r.comp.all()
+	for _, want := range []string{"[con_id=79] opacity 0; [con_id=79] move container to workspace rn-web", "[con_id=79] opacity 0.40"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("missing %q in:\n%s", want, all)
+		}
+	}
+}
+
+// A web page still loading isn't switched to: the old source stays on
+// screen until the page says it has loaded.
+func TestSwitchWaitsForPageLoad(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":0}`)
+	old := settleTime
+	settleTime = time.Millisecond
+	t.Cleanup(func() { settleTime = old })
+	r.src.Select("Slides")
+	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
+	r.m.nudge()
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+	web := r.p[sources.KindWeb]
+	web.mu.Lock()
+	web.loading = true
+	web.mu.Unlock()
+	r.src.Select("Web")
+	r.comp.addWindow(Window{ID: 77, PID: web.pid})
+	time.Sleep(5 * time.Millisecond)
+	r.m.nudge()
+	time.Sleep(50 * time.Millisecond)
+	if strings.HasSuffix(r.comp.last(), "workspace rn-web") {
+		t.Fatal("switched before the page loaded")
+	}
+	web.mu.Lock()
+	web.loading = false
+	f := web.onChange
+	web.mu.Unlock()
+	f()
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-web") })
+}
+
+func TestOutputTransform(t *testing.T) {
+	for _, c := range []struct {
+		rot          int
+		mirror, flip bool
+		want         string
+	}{
+		{0, false, false, "normal"},
+		{90, true, false, "flipped-90"},
+		{0, false, true, "flipped-180"},
+		{0, true, true, "180"},
+		{90, false, true, "flipped-270"},
+		{180, false, true, "flipped"},
+	} {
+		if got := outputTransform(c.rot, c.mirror, c.flip); got != c.want {
+			t.Errorf("%d mirror=%v flip=%v: %s, want %s", c.rot, c.mirror, c.flip, got, c.want)
+		}
 	}
 }

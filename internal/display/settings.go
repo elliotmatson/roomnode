@@ -23,6 +23,8 @@ type Settings struct {
 	Rotation   int    `json:"rotation"`   // 0, 90, 180, 270
 	// Mirror flips the picture left to right, for rear projection.
 	Mirror bool `json:"mirror"`
+	// FlipVertical flips the picture top to bottom.
+	FlipVertical bool `json:"flip_vertical"`
 	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic,
 	// glimagesink), "gl" (glimagesink) or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
@@ -441,6 +443,8 @@ func (m *Manager) Fields() []config.Field {
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
 		{Group: GroupOutput, Key: "mirror", Label: "Mirror", Type: "bool",
 			Help: "Flips the picture left to right, for rear projection."},
+		{Group: GroupOutput, Key: "flip_vertical", Label: "Flip vertically", Type: "bool",
+			Help: "Flips the picture top to bottom."},
 		{Group: GroupOutput, Key: "switch_fade", Label: "Switching between sources", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Cut"}, {Value: "300", Label: "Quick fade through black"}, {Value: "600", Label: "Fade through black"}, {Value: "1000", Label: "Slow fade through black"}},
 			Help:    "AirPlay taking over always uses the quick fade."},
