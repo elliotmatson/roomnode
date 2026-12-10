@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/netip"
 	"path"
 	"reflect"
 	"regexp"
@@ -20,6 +22,13 @@ type TailscaleSettings struct {
 	AdvertiseTags StringList `json:"advertise_tags"`
 	AcceptRoutes  bool       `json:"accept_routes"`
 	LoginServer   string     `json:"login_server,omitempty"` // e.g. a Headscale URL
+
+	// SubnetRouter lets tailnet devices reach networks through this one:
+	// "" (off), RoutesLocal (the networks its ports are on, found when
+	// applied) or RoutesCustom (Routes). ExitNode offers it as an exit node.
+	SubnetRouter string     `json:"subnet_router,omitempty"`
+	Routes       StringList `json:"routes,omitempty"`
+	ExitNode     bool       `json:"exit_node,omitempty"`
 
 	// Sharing over Tailscale (tailscale_share.go): ShareOff, ShareTailnet
 	// or SharePublic. HubService serves the Beszel hub as svc:<name>.
@@ -41,6 +50,86 @@ var shareChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: Shar
 
 // tailnetChoices are for apps Funnel has no port left for.
 var tailnetChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: ShareTailnet, Label: "Tailnet"}}
+
+// Subnet router choices.
+const (
+	RoutesLocal  = "local"
+	RoutesCustom = "custom"
+)
+
+// maxRoutes bounds the custom routes.
+const maxRoutes = 32
+
+// forwarding reports whether s needs the kernel to forward packets.
+func (s TailscaleSettings) forwarding() bool { return s.SubnetRouter != "" || s.ExitNode }
+
+// advertisedRoutes is what --advertise-routes gets.
+func (s TailscaleSettings) advertisedRoutes() []string {
+	switch s.SubnetRouter {
+	case RoutesLocal:
+		return LocalNetworks()
+	case RoutesCustom:
+		return s.Routes
+	}
+	return nil
+}
+
+// LocalNetworks lists the IPv4 networks this device's network ports are
+// on (not loopback, Tailscale or container bridges), e.g. "10.0.42.0/24".
+// It's a variable so tests can replace it.
+var LocalNetworks = func() []string {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, in := range ifs {
+		if in.Flags&net.FlagUp == 0 || in.Flags&net.FlagLoopback != 0 || !physicalPort(in.Name) {
+			continue
+		}
+		addrs, _ := in.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok || ipn.IP.To4() == nil || ipn.IP.IsLinkLocalUnicast() || tailnetRange.Contains(ipn.IP) {
+				continue
+			}
+			if ones, _ := ipn.Mask.Size(); ones >= 32 {
+				continue // a single address, not a network
+			}
+			n := (&net.IPNet{IP: ipn.IP.Mask(ipn.Mask), Mask: ipn.Mask}).String()
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+// tailnetRange is Tailscale's own address range (CGNAT, 100.64.0.0/10).
+var tailnetRange = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// physicalPort reports whether an interface name is a network port rather
+// than a tunnel or container bridge.
+func physicalPort(name string) bool {
+	for _, p := range []string{"tailscale", "podman", "cni", "veth", "docker", "br-", "virbr", "wg", "tun", "tap", "lo"} {
+		if strings.HasPrefix(name, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// routerChoices are the subnet router's choices, naming the networks the
+// device is on now.
+func routerChoices() []config.Option {
+	local := "This device's networks"
+	if n := LocalNetworks(); len(n) > 0 {
+		local += " (" + strings.Join(n, ", ") + ")"
+	}
+	return []config.Option{{Value: "", Label: "Off"}, {Value: RoutesLocal, Label: local}, {Value: RoutesCustom, Label: "Custom networks"}}
+}
 
 // TailscaleUnit is the packaged tailscaled unit.
 const TailscaleUnit = "tailscaled.service"
@@ -67,16 +156,26 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			{Key: "enabled", Label: "Connect to Tailscale", Type: "bool"},
 			{Key: "auth_key", Label: "Auth key", Type: "password", Help: "Optional. Without one, save and use Log in."},
 			{Key: "hostname", Label: "Name on Tailscale", Type: "string", Placeholder: "Same as the device name"},
+			{Key: "subnet_router", Label: "Subnet router", Type: "select", Choices: routerChoices(),
+				Help: "Lets devices on the tailnet reach these networks through this one. Approve the routes in the Tailscale admin console."},
+			{Key: "routes", Label: "Networks", Type: "list", Placeholder: "192.168.10.0/24", ShowIf: "subnet_router=" + RoutesCustom,
+				Help: "One per line."},
+			{Key: "exit_node", Label: "Exit node", Type: "bool",
+				Help: "Lets devices on the tailnet send all their internet traffic through this one. Approve it in the admin console."},
+			{Key: "share_dashboard", Label: "Share dashboard", Type: "select", Choices: shareChoices,
+				Help: "Shared apps get HTTPS on this device's Tailscale name. Public needs Funnel allowed in the tailnet policy."},
+			{Key: "share_companion", Label: "Share Companion", Type: "select", Choices: shareChoices, Group: "companion", Help: "On port 8443."},
+			{Key: "share_beszel_hub", Label: "Share Beszel hub", Type: "select", Choices: shareChoices, Group: "beszelhub", Help: "On port 10000."},
+			{Key: "hub_service", Label: "Beszel hub service name", Type: "string", Placeholder: "beszel", Advanced: true, Group: "beszelhub",
+				Help: "Optional. Shares the hub as the Tailscale Service svc:<name> instead. Define it in the admin console first; the device needs a tag. Tailnet only."},
+			{Key: "share_uptime_kuma", Label: "Share Uptime Kuma", Type: "select", Choices: tailnetChoices, Group: "uptimekuma", Help: "On port 3443. Tailnet only: Funnel's three ports are taken."},
 			{Key: "advertise_tags", Label: "Tags", Type: "list", Placeholder: "tag:roomnode", Advanced: true, Help: "One per line, like tag:roomnode."},
 			{Key: "accept_routes", Label: "Use routes shared by other devices", Type: "bool", Advanced: true},
 			{Key: "login_server", Label: "Login server", Type: "string", Advanced: true, Help: "Only for a self-hosted control server (Headscale)."},
-			{Key: "share_dashboard", Label: "Share dashboard", Type: "select", Choices: shareChoices,
-				Help: "Shared apps get HTTPS on this device's Tailscale name. Public needs Funnel allowed in the tailnet policy."},
-			{Key: "share_companion", Label: "Share Companion", Type: "select", Choices: shareChoices, Help: "On port 8443."},
-			{Key: "share_beszel_hub", Label: "Share Beszel hub", Type: "select", Choices: shareChoices, Help: "On port 10000."},
-			{Key: "hub_service", Label: "Beszel hub service name", Type: "string", Placeholder: "beszel", Advanced: true,
-				Help: "Optional. Shares the hub as the Tailscale Service svc:<name> instead. Define it in the admin console first; the device needs a tag. Tailnet only."},
-			{Key: "share_uptime_kuma", Label: "Share Uptime Kuma", Type: "select", Choices: tailnetChoices, Help: "On port 3443. Tailnet only: Funnel's three ports are taken."},
+		},
+		// The networks the device is on can change (DHCP, a cable moved).
+		Choices: func(TailscaleSettings) map[string][]config.Option {
+			return map[string][]config.Option{"subnet_router": routerChoices()}
 		},
 		Validate: func(s *TailscaleSettings) error {
 			if s.AuthKey != "" {
@@ -97,6 +196,24 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			}
 			if s.LoginServer != "" && !urlRe.MatchString(s.LoginServer) {
 				return fmt.Errorf("login_server must be an http(s) URL")
+			}
+			switch s.SubnetRouter {
+			case "", RoutesLocal, RoutesCustom:
+			default:
+				return fmt.Errorf("unknown subnet router choice %q", s.SubnetRouter)
+			}
+			if s.SubnetRouter == RoutesCustom && len(s.Routes) == 0 {
+				return fmt.Errorf("routes: add at least one network, like 192.168.10.0/24")
+			}
+			if len(s.Routes) > maxRoutes {
+				return fmt.Errorf("routes: at most %d networks", maxRoutes)
+			}
+			for i, r := range s.Routes {
+				n, err := cleanRoute(r)
+				if err != nil {
+					return fmt.Errorf("routes: %v", err)
+				}
+				s.Routes[i] = n
 			}
 			for k, v := range map[string]string{"share_dashboard": s.ShareDashboard, "share_companion": s.ShareCompanion, "share_beszel_hub": s.ShareBeszelHub} {
 				if err := validShare(k, v); err != nil {
@@ -127,14 +244,28 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			return Plan{Files: []File{{Path: path.Join(p.Dir, "authkey"), Data: []byte(s.AuthKey), Mode: 0o600}}}, nil
 		},
 		Apply: func(ctx context.Context, a ApplyArgs[TailscaleSettings]) error {
+			// Routing needs the kernel to forward packets; the setting
+			// doesn't survive a restart, so it's set at every start.
+			if on := a.Next.forwarding(); a.First || on != a.Prev.forwarding() {
+				if on || !a.First {
+					if _, err := a.Env.Run.Run(ctx, "sysctl", ForwardingArgs(on)...); err != nil {
+						return fmt.Errorf("turning packet forwarding %s: %w", map[bool]string{true: "on", false: "off"}[on], err)
+					}
+				}
+			}
 			if err := tailscaleUp(ctx, a); err != nil {
 				return err
 			}
 			sh.apply(ctx, a, targets)
 			return nil
 		},
-		Teardown: func(ctx context.Context, env Env, _ TailscaleSettings) error {
+		Teardown: func(ctx context.Context, env Env, prev TailscaleSettings) error {
 			_, err := env.Run.Run(ctx, "tailscale", "down")
+			if prev.forwarding() {
+				if _, ferr := env.Run.Run(ctx, "sysctl", ForwardingArgs(false)...); ferr != nil && err == nil {
+					err = ferr
+				}
+			}
 			return err
 		},
 		Version: []string{"tailscale", "version"},
@@ -243,6 +374,30 @@ func (x tailscaleExtra) action() *Action {
 	return &Action{Label: "Log in to Tailscale", URL: x.LoginURL}
 }
 
+// ForwardingArgs are the sysctl arguments turning IPv4 and IPv6 packet
+// forwarding on or off.
+func ForwardingArgs(on bool) []string {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	return []string{"-w", "net.ipv4.ip_forward=" + v, "net.ipv6.conf.all.forwarding=" + v}
+}
+
+// cleanRoute checks a network for --advertise-routes and writes it in its
+// plain form ("192.168.10.7/24" is "192.168.10.0/24").
+func cleanRoute(r string) (string, error) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(r))
+	if err != nil {
+		return "", fmt.Errorf("%q is not a network like 192.168.10.0/24", r)
+	}
+	p = p.Masked()
+	if p.Bits() == 0 {
+		return "", fmt.Errorf("%q is every address; use Exit node for that", r)
+	}
+	return p.String(), nil
+}
+
 // TailscaleUpArgs builds the `tailscale up` arguments. --reset makes the
 // settings declarative; the auth key is passed by file so it never appears
 // in the process list.
@@ -260,6 +415,12 @@ func TailscaleUpArgs(s TailscaleSettings, keyFile string) []string {
 	}
 	if s.LoginServer != "" {
 		args = append(args, "--login-server="+s.LoginServer)
+	}
+	if r := s.advertisedRoutes(); len(r) > 0 {
+		args = append(args, "--advertise-routes="+strings.Join(r, ","))
+	}
+	if s.ExitNode {
+		args = append(args, "--advertise-exit-node")
 	}
 	if s.AuthKey != "" {
 		args = append(args, "--auth-key=file:"+keyFile)

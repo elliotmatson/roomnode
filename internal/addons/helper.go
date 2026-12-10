@@ -343,6 +343,10 @@ func (h *Helper) checkRun(name string, args []string) error {
 				return nil
 			}
 		}
+	case "sysctl":
+		if argsEqual(args, ForwardingArgs(true)) || argsEqual(args, ForwardingArgs(false)) {
+			return nil
+		}
 	case "tailscale":
 		switch {
 		case argsEqual(args, []string{"down"}),
@@ -386,6 +390,15 @@ func (h *Helper) checkTailscaleUp(args []string) error {
 			}
 		case "--login-server":
 			ok = urlRe.MatchString(v)
+		case "--advertise-routes":
+			rs := strings.Split(v, ",")
+			ok = v != "" && len(rs) <= maxRoutes
+			for _, r := range rs {
+				c, err := cleanRoute(r)
+				ok = ok && err == nil && c == r
+			}
+		case "--advertise-exit-node":
+			ok = !hasV
 		case "--auth-key":
 			ok = v == "file:"+keyFile
 		}

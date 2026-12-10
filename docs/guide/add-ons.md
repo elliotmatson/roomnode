@@ -134,7 +134,9 @@ connecting.
 
 The Tailscale page can share the dashboard, Companion, the Beszel hub and
 Uptime Kuma on
-the device's Tailscale name, with HTTPS and a certificate Tailscale issues:
+the device's Tailscale name, with HTTPS and a certificate Tailscale issues.
+Each app's own page has the same setting under **Tailscale**; the Tailscale
+page notes an app that's off, and the app's page notes when Tailscale is off.
 
 | App | Address |
 |---|---|
@@ -158,3 +160,22 @@ Tailscale admin console first and give the device a tag (for example
 
 roomnode owns the device's Tailscale serve settings: saving the Tailscale
 page replaces anything set by hand with `tailscale serve`.
+
+### Subnet router and exit node
+
+**Subnet router** lets devices on the tailnet reach a network through this
+device, such as the AV network a projector or switcher is on:
+
+- **This device's networks**: the networks its network ports are on now
+  (listed in the choice, such as `10.0.42.0/24`). A port added later, or a
+  new DHCP address, is picked up the next time the page is saved.
+- **Custom networks**: the networks you list, one per line, like
+  `192.168.10.0/24`. An address with host bits (`192.168.10.7/24`) is saved
+  as its network.
+
+**Exit node** lets devices on the tailnet send all their internet traffic
+through this one.
+
+Both need approving in the Tailscale admin console (the device's **Edit route
+settings**), unless the tailnet's auto-approvers do it. Either one turns on
+packet forwarding on the device; turning both off turns it off again.

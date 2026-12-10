@@ -755,3 +755,58 @@ type ndiSection struct{ rawSection }
 
 func (*ndiSection) Name() string  { return "ndi" }
 func (*ndiSection) Title() string { return "NDI" }
+
+// tsSection stands in for the Tailscale add-on: its sharing settings are
+// grouped under the service they share.
+type tsSection struct{ rawSection }
+
+func (*tsSection) Name() string  { return "tailscale" }
+func (*tsSection) Title() string { return "Tailscale" }
+func (*tsSection) Fields() []config.Field {
+	return []config.Field{
+		{Key: "enabled", Label: "Connect to Tailscale", Type: "bool"},
+		{Key: "share_companion", Label: "Share Companion", Type: "select", Group: "companion",
+			Choices: []config.Option{{Value: "", Label: "Off"}, {Value: "tailnet", Label: "Tailnet"}}},
+	}
+}
+
+type companionSection struct{ rawSection }
+
+func (*companionSection) Name() string  { return "companion" }
+func (*companionSection) Title() string { return "Companion" }
+func (*companionSection) Fields() []config.Field {
+	return []config.Field{{Key: "enabled", Label: "Run Companion", Type: "bool"}}
+}
+
+// A service's page has its Tailscale sharing settings, and each side says
+// when the other is off.
+func TestTailscaleSharingOnServicePage(t *testing.T) {
+	e := newEnv(t)
+	ts := &tsSection{rawSection{v: json.RawMessage(`{"enabled":false}`)}}
+	comp := &companionSection{rawSection{v: json.RawMessage(`{"enabled":false}`)}}
+	for _, s := range []config.Section{ts, comp} {
+		if err := e.store.Register(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.setupAndLogin()
+	_, body := e.do("GET", "/settings/companion", nil, nil)
+	if !strings.Contains(body, "<h2>Tailscale</h2>") || !strings.Contains(body, "Share Companion") ||
+		!strings.Contains(body, "Tailscale is off.") || strings.Contains(body, "Connect to Tailscale") {
+		t.Fatalf("companion page: %s", body)
+	}
+	_, body = e.do("GET", "/settings/tailscale", nil, nil)
+	if !strings.Contains(body, "Companion is off.") {
+		t.Fatalf("tailscale page: %s", body)
+	}
+	comp.v = json.RawMessage(`{"enabled":true}`)
+	ts.v = json.RawMessage(`{"enabled":true}`)
+	_, body = e.do("GET", "/settings/companion", nil, nil)
+	if strings.Contains(body, "Tailscale is off.") {
+		t.Error("says Tailscale is off while on")
+	}
+	_, body = e.do("GET", "/settings/tailscale", nil, nil)
+	if strings.Contains(body, "Companion is off.") {
+		t.Error("says Companion is off while on")
+	}
+}

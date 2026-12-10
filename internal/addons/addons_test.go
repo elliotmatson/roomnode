@@ -573,3 +573,44 @@ func TestDownloadedUnitsSetHome(t *testing.T) {
 		t.Errorf("companion unit:\n%s", u)
 	}
 }
+
+// Subnet routes and the exit node go to tailscale up, and turn on packet
+// forwarding, which goes off again when they're turned off.
+func TestTailscaleRoutesAndExitNode(t *testing.T) {
+	old := LocalNetworks
+	LocalNetworks = func() []string { return []string{"10.0.42.0/24"} }
+	t.Cleanup(func() { LocalNetworks = old })
+	r := newRig()
+	a := NewTailscale(r.env)
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"local","exit_node":true}`)
+	if !hasCall(r.run.Calls, "sysctl -w net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1") {
+		t.Errorf("no forwarding: %v", r.run.Calls)
+	}
+	var up string
+	for _, c := range r.run.Calls {
+		if strings.HasPrefix(c, "tailscale up") {
+			up = c
+		}
+	}
+	if !strings.Contains(up, "--advertise-routes=10.0.42.0/24") || !strings.Contains(up, "--advertise-exit-node") {
+		t.Errorf("up = %q", up)
+	}
+	r.run.Calls = nil
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"custom","routes":"192.168.10.9/24","exit_node":false}`)
+	if v := a.Get().(TailscaleSettings); len(v.Routes) != 1 || v.Routes[0] != "192.168.10.0/24" {
+		t.Errorf("routes = %v", v.Routes)
+	}
+	if !hasCall(r.run.Calls, "tailscale up --reset --timeout=60s --accept-routes=false --advertise-routes=192.168.10.0/24 --auth-key=file:/var/lib/roomnode/addons/tailscale/authkey") {
+		t.Errorf("custom: %v", r.run.Calls)
+	}
+	r.run.Calls = nil
+	set(t, a, `{"enabled":true,"auth_key":"tskey-auth-abc","subnet_router":"","routes":"","exit_node":false}`)
+	if !hasCall(r.run.Calls, "sysctl -w net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0") {
+		t.Errorf("forwarding not turned off: %v", r.run.Calls)
+	}
+	for _, bad := range []string{`{"subnet_router":"custom","routes":""}`, `{"subnet_router":"custom","routes":"0.0.0.0/0"}`, `{"subnet_router":"custom","routes":"nope"}`, `{"subnet_router":"all"}`} {
+		if err := a.Set(json.RawMessage(bad)); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}

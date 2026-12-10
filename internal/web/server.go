@@ -374,10 +374,18 @@ func (s *Server) specs() []pageSpec {
 		out = append(out, pageSpec{Path: "/settings/display", Nav: "Display", Title: "Display settings",
 			Blocks: []blockSpec{{Section: "display"}}})
 	}
+	ts, hasTS := s.o.Store.Section("tailscale")
 	for _, sec := range s.o.Store.Sections() {
 		if !core[sec.Name()] {
-			out = append(out, pageSpec{Path: "/settings/" + sec.Name(), Nav: "Services", Title: sec.Title(),
-				Intro: summary(sec), Blocks: []blockSpec{{Section: sec.Name()}}})
+			p := pageSpec{Path: "/settings/" + sec.Name(), Nav: "Services", Title: sec.Title(),
+				Intro: summary(sec), Blocks: []blockSpec{{Section: sec.Name()}}}
+			// A service shared over Tailscale has its sharing settings on
+			// its own page too (the Tailscale section's fields grouped
+			// under the service's name).
+			if hasTS && sec.Name() != "tailscale" && len(groupFields(ts, sec.Name())) > 0 {
+				p.Blocks = append(p.Blocks, blockSpec{Section: "tailscale", Group: sec.Name(), Title: "Tailscale"})
+			}
+			out = append(out, p)
 		}
 	}
 	_, hasSystem := s.o.Store.Section("system")
@@ -779,6 +787,9 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 			vals, errs, b.Error = fs.values, fs.errs, fs.msg
 		}
 		fields := groupFields(sec, bs.Group)
+		if bs.Section == "tailscale" {
+			fields, b.Intro = s.tailscaleNotes(fields, bs.Group)
+		}
 		b.Fields = ui.Views("", fields, vals, errs)
 		b.NoForm = len(fields) == 0
 		// Add-ons, the orchestrator and NDI say whether they're running;
@@ -809,6 +820,37 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		p.Over = s.overviewData(r.Context(), false)
 	}
 	return p
+}
+
+// tailscaleNotes marks the Tailscale sharing settings of services that
+// are off ("Companion is off."), and on a service's page says when
+// Tailscale itself is off.
+func (s *Server) tailscaleNotes(fields []config.Field, group string) ([]config.Field, string) {
+	enabled := func(name string) (bool, string) {
+		sec, ok := s.o.Store.Section(name)
+		if !ok {
+			return false, ""
+		}
+		on, _ := toMap(sec.Get())["enabled"].(bool)
+		return on, sec.Title()
+	}
+	intro := ""
+	if group != "" {
+		if on, _ := enabled("tailscale"); !on {
+			intro = "Tailscale is off. Sharing starts when it's on."
+		}
+		return fields, intro
+	}
+	out := make([]config.Field, len(fields))
+	for i, f := range fields {
+		if f.Group != "" && strings.HasPrefix(f.Key, "share_") {
+			if on, title := enabled(f.Group); !on && title != "" {
+				f.Help = strings.TrimSpace(title + " is off. " + f.Help)
+			}
+		}
+		out[i] = f
+	}
+	return out, intro
 }
 
 // plainSettings are sections whose settings page shows no status.
