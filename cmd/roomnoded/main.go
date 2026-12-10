@@ -109,8 +109,8 @@ func main() {
 	var fc *fleet.Client
 	var pres *presentation.Player
 	// A newly chosen presentation is put on screen, like choosing a
-	// source. The one in the saved config at startup is not: the room
-	// keeps the source it had.
+	// source, and so is the next one when a schedule moves on. The one in
+	// the saved config at startup is not: the room keeps the source it had.
 	var presMu sync.Mutex
 	var presPlaying string
 	var presStarted bool
@@ -122,7 +122,8 @@ func main() {
 			}
 			return fc.Download(ctx, name, w)
 		}),
-		Log: log,
+		Log:  log,
+		Zone: idleZone,
 		OnChange: func() {
 			if mgr != nil {
 				mgr.SetPresentation(pres.Assigned())
@@ -135,7 +136,9 @@ func main() {
 			show := presStarted && id != "" && id != presPlaying
 			presPlaying = id
 			presMu.Unlock()
-			if show && mgr != nil {
+			// A schedule moving from one presentation to the next keeps
+			// the source; only switch when something else is on screen.
+			if show && mgr != nil && mgr.Status().Current != sources.Presentation.Name {
 				go func() {
 					if err := mgr.Select(sources.Presentation.Name); err != nil {
 						log.Warn("show presentation", "err", err)

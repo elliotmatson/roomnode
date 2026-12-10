@@ -62,8 +62,11 @@ type Presentation struct {
 
 // Settings is the section's value, as the orchestrator sends it.
 type Settings struct {
-	// Playing is the ID of the presentation this room plays; "" for none.
-	Playing       string         `json:"playing"`
+	// Playing is the ID of the presentation this room plays outside every
+	// schedule entry; "" for none.
+	Playing string `json:"playing"`
+	// Schedule changes what plays by the time of day and week.
+	Schedule      []Entry        `json:"schedule,omitempty"`
 	Presentations []Presentation `json:"presentations"`
 }
 
@@ -87,9 +90,15 @@ type Options struct {
 	Fetch Fetcher
 	Probe Prober // default: gst-discoverer-1.0
 	Log   *slog.Logger
-	// OnChange is called when what can play changes: new settings, or
-	// media finished downloading. The display rechecks the screen.
+	// OnChange is called when what can play changes: new settings, media
+	// finished downloading, or the schedule moving on. The display
+	// rechecks the screen.
 	OnChange func()
+	// Zone is the room's time zone (IANA name; "" is UTC). Schedules
+	// follow it.
+	Zone func() string
+	// Now is the clock; default time.Now.
+	Now func() time.Time
 }
 
 // Player is the "presentation" config section.
@@ -115,6 +124,9 @@ func New(opt Options) *Player {
 	}
 	if opt.Probe == nil {
 		opt.Probe = Discover
+	}
+	if opt.Now == nil {
+		opt.Now = time.Now
 	}
 	return &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
 }
@@ -201,12 +213,22 @@ func Parse(raw json.RawMessage) (Settings, error) {
 	if s.Playing != "" && !ids[s.Playing] {
 		return Settings{}, fmt.Errorf("presentation: playing %q isn't one of the presentations sent", s.Playing)
 	}
+	if len(s.Schedule) > maxEntries {
+		return Settings{}, fmt.Errorf("presentation: a schedule can have %d entries at most", maxEntries)
+	}
+	for i, e := range s.Schedule {
+		if err := e.check(ids); err != nil {
+			return Settings{}, fmt.Errorf("presentation: schedule entry %d %v", i+1, err)
+		}
+	}
 	return s, nil
 }
 
 // Status is what the dashboard and orchestrator show.
 type Status struct {
 	Playing    string `json:"playing,omitempty"` // presentation name
+	Next       string `json:"next,omitempty"`    // what the schedule plays next ("Nothing" for none)
+	NextAt     string `json:"next_at,omitempty"` // when, RFC 3339 in the room's time zone
 	Slides     int    `json:"slides"`            // slides that can play now
 	Downloaded int    `json:"downloaded"`
 	ToDownload int    `json:"to_download"`
@@ -217,7 +239,14 @@ func (p *Player) Status() any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := Status{Downloaded: p.done, ToDownload: p.total, Error: p.syncErr}
-	if pr := p.playingLocked(); pr != nil {
+	now := p.localNow()
+	if at, id, ok := p.set.nextChange(now); ok {
+		st.Next, st.NextAt = "Nothing", at.Format(time.RFC3339)
+		if pr := p.byIDLocked(id); pr != nil {
+			st.Next = pr.Name
+		}
+	}
+	if pr := p.playingLocked(now); pr != nil {
 		st.Playing = pr.Name
 		st.Slides = len(p.readyLocked(pr))
 		if n := p.noLengthLocked(pr); n > 0 && st.Error == "" {
@@ -244,21 +273,45 @@ func (p *Player) noLengthLocked(pr *Presentation) int {
 func (p *Player) PlayingID() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if pr := p.playingLocked(); pr != nil {
+	if pr := p.playingLocked(p.localNow()); pr != nil {
 		return pr.ID
 	}
 	return ""
 }
 
+// Assigned says whether the room plays a presentation now or at some time
+// in its schedule, so the Presentation source stays listed between them.
 func (p *Player) Assigned() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.playingLocked() != nil
+	return p.set.anyPlays()
 }
 
-func (p *Player) playingLocked() *Presentation {
+// localNow is the clock in the room's time zone.
+func (p *Player) localNow() time.Time {
+	return inZone(p.opt.Now(), p.opt.Zone)
+}
+
+func inZone(t time.Time, zone func() string) time.Time {
+	if zone != nil {
+		if loc, err := time.LoadLocation(zone()); err == nil {
+			return t.In(loc)
+		}
+	}
+	return t.UTC()
+}
+
+// playingLocked is the presentation the schedule plays at t, if any.
+func (p *Player) playingLocked(t time.Time) *Presentation {
+	return p.byIDLocked(p.set.scheduled(t))
+}
+
+func (p *Player) byIDLocked(id string) *Presentation {
+	if id == "" {
+		return nil
+	}
 	for i := range p.set.Presentations {
-		if p.set.Presentations[i].ID == p.set.Playing {
+		if p.set.Presentations[i].ID == id {
 			return &p.set.Presentations[i]
 		}
 	}
@@ -326,7 +379,7 @@ type Now struct {
 func (p *Player) At(t time.Time) (Now, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	pr := p.playingLocked()
+	pr := p.playingLocked(inZone(t, p.opt.Zone))
 	if pr == nil {
 		return Now{}, false
 	}
@@ -394,6 +447,7 @@ var (
 func (p *Player) Run(ctx context.Context) {
 	p.scan(ctx)
 	p.changed()
+	go p.follow(ctx)
 	for {
 		err := p.sync(ctx)
 		wait := checkEvery
@@ -405,6 +459,37 @@ func (p *Player) Run(ctx context.Context) {
 			return
 		case <-p.kick:
 		case <-time.After(wait):
+		}
+	}
+}
+
+// follow tells the display when the schedule moves on. It wakes at the
+// next change, and at least every 30 s so a changed clock or time zone is
+// noticed.
+func (p *Player) follow(ctx context.Context) {
+	p.mu.Lock()
+	last := p.set.scheduled(p.localNow())
+	p.mu.Unlock()
+	for {
+		wait := 30 * time.Second
+		p.mu.Lock()
+		now := p.localNow()
+		if at, _, ok := p.set.nextChange(now); ok && at.Sub(now) < wait {
+			wait = at.Sub(now) + 50*time.Millisecond
+		}
+		p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		p.mu.Lock()
+		cur := p.set.scheduled(p.localNow())
+		p.mu.Unlock()
+		if cur != last {
+			last = cur
+			p.opt.Log.Info("schedule", "playing", cur)
+			p.changed()
 		}
 	}
 }

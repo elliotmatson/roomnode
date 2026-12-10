@@ -76,6 +76,8 @@ func friendlyStatus(st any) *statusView {
 		fleetStatus(v, m)
 	case m["license_url"] != nil:
 		ndiStatus(v, m)
+	case m["to_download"] != nil:
+		presentationStatus(v, m)
 	default:
 		v.Rows = flatten(m, "error")
 	}
@@ -239,6 +241,34 @@ func ndiStatus(v *statusView, m map[string]any) {
 	}
 	if s := str(m["version"]); s != "" {
 		v.Rows = append(v.Rows, InfoRow{"Version", s})
+	}
+}
+
+// presentationStatus shows what the orchestrator's presentation plays now
+// and next.
+func presentationStatus(v *statusView, m map[string]any) {
+	num := func(k string) int { f, _ := m[k].(float64); return int(f) }
+	switch playing := str(m["playing"]); {
+	case playing != "":
+		v.Dot, v.Text = "ok", playing
+	default:
+		v.Text = "Nothing playing"
+	}
+	if next := str(m["next"]); next != "" {
+		when := str(m["next_at"])
+		if t, err := time.Parse(time.RFC3339, when); err == nil {
+			when = t.Format("Mon 2 Jan 15:04")
+		}
+		v.Rows = append(v.Rows, InfoRow{"Next", next + ", " + when})
+	}
+	if str(m["playing"]) != "" {
+		v.Rows = append(v.Rows, InfoRow{"Slides", fmt.Sprint(num("slides"))})
+	}
+	if total := num("to_download"); total > 0 {
+		v.Rows = append(v.Rows, InfoRow{"Downloaded", fmt.Sprintf("%d of %d files", num("downloaded"), total)})
+		if num("downloaded") < total && v.Dot == "ok" {
+			v.Dot = "warn"
+		}
 	}
 }
 
