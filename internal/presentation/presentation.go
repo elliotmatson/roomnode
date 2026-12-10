@@ -99,6 +99,9 @@ type Options struct {
 	Zone func() string
 	// Now is the clock; default time.Now.
 	Now func() time.Time
+	// ClockOK says whether the clock can be trusted (internal/clock). While
+	// it can't, the schedule is ignored and "playing" plays. nil: always.
+	ClockOK func() bool
 }
 
 // Player is the "presentation" config section.
@@ -240,11 +243,14 @@ func (p *Player) Status() any {
 	defer p.mu.Unlock()
 	st := Status{Downloaded: p.done, ToDownload: p.total, Error: p.syncErr}
 	now := p.localNow()
-	if at, id, ok := p.set.nextChange(now); ok {
+	if at, id, ok := p.schedLocked().nextChange(now); ok {
 		st.Next, st.NextAt = "Nothing", at.Format(time.RFC3339)
 		if pr := p.byIDLocked(id); pr != nil {
 			st.Next = pr.Name
 		}
+	}
+	if len(p.set.Schedule) > 0 && !p.clockOK() && st.Error == "" {
+		st.Error = "The schedule starts once the room's clock is set (it needs the internet once)."
 	}
 	if pr := p.playingLocked(now); pr != nil {
 		st.Playing = pr.Name
@@ -287,6 +293,20 @@ func (p *Player) Assigned() bool {
 	return p.set.anyPlays()
 }
 
+// clockOK says whether the schedule can be followed.
+func (p *Player) clockOK() bool { return p.opt.ClockOK == nil || p.opt.ClockOK() }
+
+// schedLocked is the settings as they play now: without the schedule while
+// the clock can't be trusted.
+func (p *Player) schedLocked() Settings {
+	if len(p.set.Schedule) > 0 && !p.clockOK() {
+		s := p.set
+		s.Schedule = nil
+		return s
+	}
+	return p.set
+}
+
 // localNow is the clock in the room's time zone.
 func (p *Player) localNow() time.Time {
 	return inZone(p.opt.Now(), p.opt.Zone)
@@ -303,7 +323,7 @@ func inZone(t time.Time, zone func() string) time.Time {
 
 // playingLocked is the presentation the schedule plays at t, if any.
 func (p *Player) playingLocked(t time.Time) *Presentation {
-	return p.byIDLocked(p.set.scheduled(t))
+	return p.byIDLocked(p.schedLocked().scheduled(t))
 }
 
 func (p *Player) byIDLocked(id string) *Presentation {
@@ -468,13 +488,13 @@ func (p *Player) Run(ctx context.Context) {
 // noticed.
 func (p *Player) follow(ctx context.Context) {
 	p.mu.Lock()
-	last := p.set.scheduled(p.localNow())
+	last := p.schedLocked().scheduled(p.localNow())
 	p.mu.Unlock()
 	for {
 		wait := 30 * time.Second
 		p.mu.Lock()
 		now := p.localNow()
-		if at, _, ok := p.set.nextChange(now); ok && at.Sub(now) < wait {
+		if at, _, ok := p.schedLocked().nextChange(now); ok && at.Sub(now) < wait {
 			wait = at.Sub(now) + 50*time.Millisecond
 		}
 		p.mu.Unlock()
@@ -484,7 +504,7 @@ func (p *Player) follow(ctx context.Context) {
 		case <-time.After(wait):
 		}
 		p.mu.Lock()
-		cur := p.set.scheduled(p.localNow())
+		cur := p.schedLocked().scheduled(p.localNow())
 		p.mu.Unlock()
 		if cur != last {
 			last = cur

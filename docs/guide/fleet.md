@@ -78,10 +78,13 @@ presentation, or nothing, at set times:
   another, for holidays and events.
 
 What's chosen above the schedule, **Any other time**, plays outside every
-line. Dated lines win over weekly ones, and higher lines over lower ones.
+line. Dated lines win over weekly ones, and higher lines over lower ones;
+**Up** and **Down** move a line.
 An end time before the start runs past midnight; 00:00 to 00:00 is the
 whole day. Times are in each room's own **Time zone** (one of its
 settings), and rooms follow their schedule with the orchestrator offline.
+A new room needs the internet once to set its clock before it follows a
+schedule; until then it plays **Any other time**.
 
 ## Screens
 

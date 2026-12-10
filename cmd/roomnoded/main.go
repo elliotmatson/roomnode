@@ -30,6 +30,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
 	"github.com/elliotmatson/roomnode/internal/calendar"
+	"github.com/elliotmatson/roomnode/internal/clock"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/fleet"
@@ -122,8 +123,9 @@ func main() {
 			}
 			return fc.Download(ctx, name, w)
 		}),
-		Log:  log,
-		Zone: idleZone,
+		Log:     log,
+		Zone:    idleZone,
+		ClockOK: clock.Trusted(*stateDir),
 		OnChange: func() {
 			if mgr != nil {
 				mgr.SetPresentation(pres.Assigned())

@@ -62,7 +62,7 @@ slides. The dashboard's Presentation page shows what's playing now and what
 plays next, and when.
 
 Rooms keep following their schedule with the orchestrator or the internet
-down. The clock comes from NTP; a room that has never synced its clock shows
+down. The clock comes from NTP; a room that has never synced its clock plays
 "any other time".
 
 ### In the orchestrator
@@ -98,15 +98,18 @@ Built:
 - The schedule editor on the every-room, profile and room settings pages,
   and sending schedules to rooms (`orchestrator/server/presentations.go`).
   A level that sets a presentation always sends a schedule, even an empty
-  one, so the most specific level wins as a whole. Lines are kept in the
-  order they were added: there is no Up/Down yet, so to move a line,
-  remove it and add it again.
+  one, so the most specific level wins as a whole. Up and Down reorder
+  lines.
 - The Screens page (`/ui/screens`). Rooms report their presentation's now
   and next in their heartbeat (`fleetapi.PresentationStatus`).
 
-Not built: the room ignoring the schedule until its clock has synced (it
-uses whatever clock it has), and the slide number on Screens tiles (the
-picture shows the slide).
+- Clock trust (`internal/clock`). A room follows its schedule once its
+  clock is synced, and keeps following it offline after that: the first
+  sync is remembered in the state directory, and the hardware clock keeps
+  time across reboots. A room whose clock has never been synced plays
+  "any other time" and says why on its dashboard.
+
+Not built: the slide number on Screens tiles (the picture shows the slide).
 
 ## Not in phase 2
 

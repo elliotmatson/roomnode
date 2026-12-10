@@ -115,3 +115,21 @@ func TestPlayerSchedule(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 }
+
+// With an untrusted clock the schedule is ignored until the clock is set.
+func TestScheduleWaitsForClock(t *testing.T) {
+	now := chi(t, "2026-12-06 09:00").UTC()
+	ok := false
+	p := New(Options{Dir: t.TempDir(), Zone: func() string { return "America/Chicago" }, Now: func() time.Time { return now }, ClockOK: func() bool { return ok }})
+	p.Set(settings(t, sched(Entry{Days: []string{"sun"}, Start: "08:00", End: "12:30", Playing: "worship"})))
+	if id := p.PlayingID(); id != "lobby" {
+		t.Fatalf("unset clock plays %q", id)
+	}
+	if st := p.Status().(Status); st.Next != "" || !strings.Contains(st.Error, "clock") {
+		t.Fatalf("status = %+v", st)
+	}
+	ok = true
+	if id := p.PlayingID(); id != "worship" {
+		t.Fatalf("set clock plays %q", id)
+	}
+}
