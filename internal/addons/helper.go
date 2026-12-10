@@ -77,6 +77,7 @@ type helperResponse struct {
 var managedUnits = map[string]bool{
 	CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true, Ser2netUnit: true,
 	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true, BeszelHubUnit: true,
+	UptimeKumaUnit: true,
 }
 
 // generatedUnits are the unit files the helper will write into UnitDir.
@@ -399,7 +400,8 @@ var localTargetRe = regexp.MustCompile(`^http://127\.0\.0\.1:([0-9]{1,5})$`)
 
 // checkTailscaleServe allows the serve config commands of tailscale_share.go:
 // "serve reset", an app on this device's name ("serve|funnel --bg
-// --https=443|8443|10000 http://127.0.0.1:PORT") and a Beszel hub service
+// --https=443|8443|10000 http://127.0.0.1:PORT", or serve only on 3443
+// for Uptime Kuma) and a Beszel hub service
 // ("serve --service=svc:NAME --https=443 http://127.0.0.1:PORT|off").
 func checkTailscaleServe(args []string) bool {
 	target := func(t string) bool {
@@ -417,6 +419,8 @@ func checkTailscaleServe(args []string) bool {
 		switch args[2] {
 		case "--https=443", "--https=8443", "--https=10000":
 			return target(args[3])
+		case "--https=3443":
+			return args[0] == "serve" && target(args[3])
 		}
 	case len(args) == 4 && args[0] == "serve" && args[2] == "--https=443":
 		name, ok := strings.CutPrefix(args[1], "--service=svc:")

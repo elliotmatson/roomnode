@@ -27,16 +27,20 @@ type TailscaleSettings struct {
 	ShareCompanion string `json:"share_companion,omitempty"`
 	ShareBeszelHub string `json:"share_beszel_hub,omitempty"`
 	HubService     string `json:"hub_service,omitempty"`
+	ShareKuma      string `json:"share_uptime_kuma,omitempty"`
 }
 
 // withoutSharing is s with the sharing settings cleared, to tell whether
 // anything `tailscale up` uses changed.
 func (s TailscaleSettings) withoutSharing() TailscaleSettings {
-	s.ShareDashboard, s.ShareCompanion, s.ShareBeszelHub, s.HubService = "", "", "", ""
+	s.ShareDashboard, s.ShareCompanion, s.ShareBeszelHub, s.HubService, s.ShareKuma = "", "", "", "", ""
 	return s
 }
 
 var shareChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: ShareTailnet, Label: "Tailnet"}, {Value: SharePublic, Label: "Public (Funnel)"}}
+
+// tailnetChoices are for apps Funnel has no port left for.
+var tailnetChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: ShareTailnet, Label: "Tailnet"}}
 
 // TailscaleUnit is the packaged tailscaled unit.
 const TailscaleUnit = "tailscaled.service"
@@ -50,7 +54,7 @@ var (
 func NewTailscale(env Env) *Addon[TailscaleSettings] {
 	sh := &tailscaleShare{}
 	targets := func() shareTargets {
-		t := shareTargets{Dashboard: env.DashboardPort, Hub: BeszelHubPort}
+		t := shareTargets{Dashboard: env.DashboardPort, Hub: BeszelHubPort, Kuma: UptimeKumaPort}
 		if env.companionPort != nil {
 			t.Companion = env.companionPort()
 		}
@@ -72,6 +76,7 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			{Key: "share_beszel_hub", Label: "Share Beszel hub", Type: "select", Choices: shareChoices, Help: "On port 10000."},
 			{Key: "hub_service", Label: "Beszel hub service name", Type: "string", Placeholder: "beszel", Advanced: true,
 				Help: "Optional. Shares the hub as the Tailscale Service svc:<name> instead. Define it in the admin console first; the device needs a tag. Tailnet only."},
+			{Key: "share_uptime_kuma", Label: "Share Uptime Kuma", Type: "select", Choices: tailnetChoices, Help: "On port 3443. Tailnet only: Funnel's three ports are taken."},
 		},
 		Validate: func(s *TailscaleSettings) error {
 			if s.AuthKey != "" {
@@ -97,6 +102,12 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 				if err := validShare(k, v); err != nil {
 					return err
 				}
+			}
+			if err := validShare("share_uptime_kuma", s.ShareKuma); err != nil {
+				return err
+			}
+			if s.ShareKuma == SharePublic {
+				return fmt.Errorf("Uptime Kuma can only be shared with the tailnet")
 			}
 			s.HubService = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s.HubService)), "svc:")
 			if s.HubService != "" {

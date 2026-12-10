@@ -100,6 +100,22 @@ can run on a room device alongside that room's own agent.
 The hub's users, systems and history stay on the device across updates. To
 reach it from outside the building, share it over Tailscale (below).
 
+## Uptime Kuma
+
+**Run Uptime Kuma.** Uptime Kuma checks that websites, devices and services
+respond, alerts you when one stops, and can publish status pages. Like the
+Beszel hub, one device per site is usually enough.
+
+1. Turn it on. The first start downloads Uptime Kuma (about 190 MB), so wait
+   a few minutes before using **Open Uptime Kuma** (port 3001).
+2. Create the first user, then add monitors. Kuma runs on the device's own
+   network, so it can check anything in the building, including other rooms.
+
+Uptime Kuma runs in a container (Podman) from a version fixed by each roomnode
+update. Its monitors and history stay on the device across updates; a factory
+reset removes them. To reach it from outside the building, share it with your
+tailnet (below).
+
 ## NDI support
 
 NDI is a way to send video over the network, used by many production tools.
@@ -116,7 +132,8 @@ connecting.
 
 ### Sharing apps over Tailscale
 
-The Tailscale page can share the dashboard, Companion and the Beszel hub on
+The Tailscale page can share the dashboard, Companion, the Beszel hub and
+Uptime Kuma on
 the device's Tailscale name, with HTTPS and a certificate Tailscale issues:
 
 | App | Address |
@@ -124,11 +141,13 @@ the device's Tailscale name, with HTTPS and a certificate Tailscale issues:
 | Dashboard | `https://<name>.<tailnet>.ts.net/` |
 | Companion | `https://<name>.<tailnet>.ts.net:8443/` |
 | Beszel hub | `https://<name>.<tailnet>.ts.net:10000/` |
+| Uptime Kuma | `https://<name>.<tailnet>.ts.net:3443/` (Tailnet only) |
 
 Each is **Off**, **Tailnet** (devices on your tailnet) or **Public (Funnel)**
 (anyone on the internet). Public needs Funnel allowed for the device in the
 tailnet policy file (the `funnel` node attribute), and HTTPS certificates
-turned on for the tailnet. The addresses appear in the Status card once
+turned on for the tailnet. Funnel only allows three ports, so Uptime Kuma
+can only be shared with the tailnet. The addresses appear in the Status card once
 they're shared.
 
 Under **More settings**, **Beszel hub service name** shares the hub as a

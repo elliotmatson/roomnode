@@ -40,6 +40,7 @@ func All(env Env) []config.Section {
 		NewTailscale(tsEnv),
 		NewBeszel(env),
 		NewBeszelHub(env),
+		NewUptimeKuma(env),
 	}
 }
 

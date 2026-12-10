@@ -1,6 +1,7 @@
 package addons
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -10,8 +11,8 @@ import (
 var errFake = errors.New("exit status 1")
 
 func TestShareCommands(t *testing.T) {
-	tg := shareTargets{Dashboard: 80, Companion: 8000, Hub: BeszelHubPort}
-	next := TailscaleSettings{ShareDashboard: ShareTailnet, ShareCompanion: SharePublic, ShareBeszelHub: ShareTailnet}
+	tg := shareTargets{Dashboard: 80, Companion: 8000, Hub: BeszelHubPort, Kuma: UptimeKumaPort}
+	next := TailscaleSettings{ShareDashboard: ShareTailnet, ShareCompanion: SharePublic, ShareBeszelHub: ShareTailnet, ShareKuma: ShareTailnet}
 	cleanup, cmds := shareCommands(TailscaleSettings{}, next, tg)
 	if len(cleanup) != 0 {
 		t.Fatalf("cleanup = %v", cleanup)
@@ -21,6 +22,7 @@ func TestShareCommands(t *testing.T) {
 		"serve --bg --https=443 http://127.0.0.1:80",
 		"funnel --bg --https=8443 http://127.0.0.1:8000",
 		"serve --bg --https=10000 http://127.0.0.1:8090",
+		"serve --bg --https=3443 http://127.0.0.1:3001",
 	}
 	var got []string
 	for _, c := range cmds {
@@ -36,6 +38,7 @@ func TestShareCommands(t *testing.T) {
 	// The hub as a Service; then dropping it turns the old service off.
 	svc := next
 	svc.HubService = "beszel"
+	svc.ShareKuma = ShareOff
 	_, cmds = shareCommands(next, svc, tg)
 	if last := strings.Join(cmds[len(cmds)-1], " "); last != "serve --service=svc:beszel --https=443 http://127.0.0.1:8090" {
 		t.Fatalf("service command = %q", last)
@@ -63,6 +66,7 @@ func TestCheckTailscaleServeRefuses(t *testing.T) {
 		{"funnel", "--service=svc:beszel", "--https=443", "http://127.0.0.1:8090"},
 		{"serve", "--bg", "--set-path=/x", "http://127.0.0.1:80"},
 		{"funnel", "reset"},
+		{"funnel", "--bg", "--https=3443", "http://127.0.0.1:3001"},
 	} {
 		if checkTailscaleServe(c) {
 			t.Errorf("allowed %q", c)
@@ -121,5 +125,25 @@ func TestBeszelHubTurnsUnitOn(t *testing.T) {
 	}
 	if label, u := a.Status().(Status).StatusAction(); u != ":8090/" || label != "Open Beszel" {
 		t.Fatalf("action = %q %q", label, u)
+	}
+}
+
+func TestUptimeKumaTurnsUnitOn(t *testing.T) {
+	r := newRig()
+	r.svc.States[UptimeKumaUnit] = UnitState{LoadState: "loaded", ActiveState: "inactive", UnitFileState: "disabled"}
+	a := NewUptimeKuma(r.env)
+	set(t, a, `{"enabled":true}`)
+	if !hasCall(r.svc.Calls, "enable uptime-kuma.service") {
+		t.Fatalf("calls = %q", r.svc.Calls)
+	}
+	if label, u := a.Status().(Status).StatusAction(); u != ":3001/" || label != "Open Uptime Kuma" {
+		t.Fatalf("action = %q %q", label, u)
+	}
+}
+
+func TestUptimeKumaShareIsTailnetOnly(t *testing.T) {
+	a := NewTailscale(newRig().env)
+	if err := a.Set(json.RawMessage(`{"share_uptime_kuma":"public"}`)); err == nil {
+		t.Fatal("public Uptime Kuma share accepted")
 	}
 }

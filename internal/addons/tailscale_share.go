@@ -31,13 +31,16 @@ const (
 	shareDashboardPort = 443
 	shareCompanionPort = 8443
 	shareHubPort       = 10000
+	// Uptime Kuma is tailnet only: Funnel has no port left. Not 3001,
+	// which Kuma itself listens on for all addresses.
+	shareKumaPort = 3443
 )
 
 var svcNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // shareTargets are the local ports of the apps that can be shared.
 type shareTargets struct {
-	Dashboard, Companion, Hub int
+	Dashboard, Companion, Hub, Kuma int
 }
 
 type shareRule struct {
@@ -61,6 +64,9 @@ func shareRules(s TailscaleSettings, t shareTargets) []shareRule {
 		add("Beszel hub", s.ShareBeszelHub, 443, t.Hub, s.HubService)
 	} else {
 		add("Beszel hub", s.ShareBeszelHub, shareHubPort, t.Hub, "")
+	}
+	if s.ShareKuma == ShareTailnet {
+		add("Uptime Kuma", s.ShareKuma, shareKumaPort, t.Kuma, "")
 	}
 	return r
 }
@@ -113,7 +119,8 @@ func shareCommands(prev, next TailscaleSettings, t shareTargets) (cleanup, apply
 
 func sharingChanged(prev, next TailscaleSettings) bool {
 	return prev.ShareDashboard != next.ShareDashboard || prev.ShareCompanion != next.ShareCompanion ||
-		prev.ShareBeszelHub != next.ShareBeszelHub || prev.HubService != next.HubService
+		prev.ShareBeszelHub != next.ShareBeszelHub || prev.HubService != next.HubService ||
+		prev.ShareKuma != next.ShareKuma
 }
 
 func validShare(key, v string) error {

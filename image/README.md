@@ -384,11 +384,24 @@ turned on, `roomnode-helper` downloads the release pinned in
 its SHA-256, unpacks it into `/var/lib/roomnode-addons/<name>/<version>`
 (root-owned, on the data partition) and starts it from
 `/var/lib/roomnode-addons/<name>/current`. A new pin is downloaded on the
-next apply after an update. Both run from their bundled Node.js, so no
-container engine (podman or docker) is needed. They run as dynamic users in
+next apply after an update. Both run from their bundled Node.js rather than
+a container: they need the Stream Decks over USB, which containers make
+harder. They run as dynamic users in
 the `roomnode-surfaces` group, which `deploy/addons/rootfs` creates and gives
 access to Stream Decks and other control surfaces. Only one of the two can
 be on, because they share the Stream Decks.
+
+**Uptime Kuma** runs in Podman (in the image, rootful, host networking):
+`uptime-kuma.service`, off until its add-on is enabled, runs
+`docker.io/louislam/uptime-kuma` pinned by the digest of a release's
+multi-arch index (`2.5.13-slim-rootless`, SQLite only, runs as `node`). The
+first start downloads the image. Podman keeps images and volumes in
+`/data/containers` (`/etc/containers/storage.conf`), not under `/var`,
+because the overlay storage driver can't sit on the `/var` overlay; factory
+reset wipes it. To update Kuma, change the digest in the unit. Images left
+behind by an old pin aren't pruned. Containers are for apps that only ship
+that way and don't need the hardware; add-ons that use USB, the display or
+host stats stay native.
 
 The NDI runtime is downloaded on-device after license acceptance and never
 baked in.

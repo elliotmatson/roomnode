@@ -80,7 +80,7 @@ elif mount_data; then
   DATA_OK=1
   if [ -e "$DATA/factory-reset" ]; then
     log_warning_msg "roomnode: factory reset requested, wiping /data"
-    rm -rf "$DATA/overlay" "$DATA/state" "$DATA/factory-reset"
+    rm -rf "$DATA/overlay" "$DATA/state" "$DATA/containers" "$DATA/factory-reset"
   fi
   VAR_BASE=$DATA/overlay/var
 else
