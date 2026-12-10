@@ -1,3 +1,4 @@
 /roomnoded
 /dist/
 .claude/worktrees/
+.mkosi-pkgcache/

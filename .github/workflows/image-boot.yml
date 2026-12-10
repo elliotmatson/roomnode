@@ -2,8 +2,7 @@ name: image-boot
 
 # Boots the NUC image built by the "image" workflow in QEMU (UEFI, from a
 # USB stick), runs the installer onto a blank NVMe disk, pulls the stick, and
-# checks the installed system's dashboard answers. Three ways in:
-#   img     the disk image written to the stick
+# checks the installed system's dashboard answers. Two ways in:
 #   iso     the installer ISO written to the stick (Etcher, Imager, dd)
 #   ventoy  the installer ISO as a file on a Ventoy stick
 # Screenshots of every installer screen and the serial log are uploaded
@@ -36,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [img, iso, ventoy]
+        mode: [iso, ventoy]
     env:
       VENTOY_VERSION: 1.1.19
       # sha256.txt of the Ventoy release
@@ -88,13 +87,8 @@ jobs:
               --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
           echo "testing image run $RUN_ID"
-          if [ "${{ matrix.mode }}" = img ]; then
-            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc -D /mnt/work/dl
-            echo "IMAGE=$(ls /mnt/work/dl/*.img.xz | head -n1)" >>"$GITHUB_ENV"
-          else
-            gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc-iso -D /mnt/work/dl
-            echo "IMAGE=$(ls /mnt/work/dl/*.iso | head -n1)" >>"$GITHUB_ENV"
-          fi
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n roomnode-nuc-iso -D /mnt/work/dl
+          echo "IMAGE=$(ls /mnt/work/dl/*.iso | head -n1)" >>"$GITHUB_ENV"
           ls -lh /mnt/work/dl
 
       - name: install from USB in QEMU

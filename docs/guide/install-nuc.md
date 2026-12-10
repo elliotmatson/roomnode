@@ -12,8 +12,7 @@ is erased.**
   same network.
 - A USB stick of 8 GB or more. This gets erased too, unless you use Ventoy.
 - The roomnode NUC installer, a file named something like
-  `roomnode-nuc-….iso`. (The `roomnode-nuc-….img.xz` disk image works too,
-  written the same way, but not with Ventoy.)
+  `roomnode-nuc-….iso`.
 - At least 4 GB of memory in the NUC.
 
 ## 1. Put the installer on the USB stick
@@ -31,9 +30,6 @@ Otherwise, on any computer:
    - **Raspberry Pi Imager:** choose **Choose OS → Use custom** and pick the
      image, choose the USB stick, then write.
 3. Wait until it says it's finished, then remove the stick.
-
-If you use the `.img.xz` disk image, you don't need to unzip it first; both
-tools read it as it is.
 
 ## 2. Change one firmware setting
 

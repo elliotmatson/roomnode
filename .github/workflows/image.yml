@@ -1,6 +1,6 @@
 name: image
 
-# Builds flashable disk images and signed RAUC bundles for every target.
+# Builds the NUC installer ISO and signed RAUC bundles for every target.
 # Tags (v*) also publish a GitHub release; tags with a "-" (v1.2.0-beta.1)
 # are prereleases, which devices offer only on the beta update channel.
 # A manual run (workflow_dispatch) replaces the update bundles on the one
@@ -129,10 +129,38 @@ jobs:
           fi
           echo "VERSION=$v" >>"$GITHUB_ENV"
 
+      # Downloaded packages are kept between builds (apt and dnf still check
+      # for newer versions each time). Only the packages: a cached image
+      # (mkosi's Incremental=) would lose its files' owners in the cache.
+      # A new cache each month, so packages no build uses any more drop out.
+      - name: cache month
+        run: echo "PKG_MONTH=$(date -u +%Y%m)" >>"$GITHUB_ENV"
+
+      - name: restore package cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .mkosi-pkgcache
+          key: mkosi-pkg-${{ matrix.target }}-${{ env.PKG_MONTH }}-${{ github.run_id }}
+          restore-keys: mkosi-pkg-${{ matrix.target }}-${{ env.PKG_MONTH }}-
+
       - name: build disk image (mkosi)
         run: image/build.sh "${{ matrix.target }}"
         env:
           MKOSI_AS_ROOT: "1"
+          MKOSI_ARGS: --package-cache-dir=${{ github.workspace }}/.mkosi-pkgcache
+
+      - name: save package cache
+        if: always() && github.event_name != 'pull_request'
+        run: |
+          # mkosi ran as root; the cache action runs as the runner user.
+          sudo chown -R "$(id -u):$(id -g)" .mkosi-pkgcache 2>/dev/null || true
+          du -sh .mkosi-pkgcache 2>/dev/null || true
+
+      - uses: actions/cache/save@v4
+        if: always() && github.event_name != 'pull_request'
+        with:
+          path: .mkosi-pkgcache
+          key: mkosi-pkg-${{ matrix.target }}-${{ env.PKG_MONTH }}-${{ github.run_id }}
 
       - name: build RAUC bundle
         run: image/rauc/make-bundle.sh "${{ matrix.target }}"
@@ -143,9 +171,8 @@ jobs:
           dist="$RUNNER_TEMP/dist"
           mkdir -p "$dist"
           name="roomnode-${{ matrix.target }}-${VERSION}${SUFFIX}"
-          # Full disk image = the .raw that is not a split partition image.
-          disk="$(ls "$out"/roomnode-${{ matrix.target }}*.raw | grep -vE '\.(root|boot)\.raw$' | head -n1)"
-          xz -T0 -6 -c "$disk" >"$dist/$name.img.xz"
+          # The disk image itself isn't published: the installer ISO (built
+          # from it) covers every way of installing.
           cp "$out/roomnode-${{ matrix.target }}-${VERSION}.raucb" "$dist/$name.raucb"
           # NUC installer ISO: not compressed, Ventoy boots it as a file.
           if [ -f "$out/roomnode-${{ matrix.target }}.iso" ]; then
@@ -153,7 +180,7 @@ jobs:
           fi
           (cd "$dist" && sha256sum ./* >"$name.sha256")
           # The ISO is its own artifact, so it can be downloaded without the
-          # disk image and bundle (GitHub zips each artifact as a whole).
+          # bundle (GitHub zips each artifact as a whole).
           isodist="$RUNNER_TEMP/isodist"
           mkdir -p "$isodist"
           if [ -f "$dist/$name.iso" ]; then
@@ -169,7 +196,7 @@ jobs:
           name: roomnode-${{ matrix.target }}
           path: ${{ env.DIST }}/*
           if-no-files-found: error
-          compression-level: 0 # already xz / squashfs
+          compression-level: 0 # already squashfs
 
       - uses: actions/upload-artifact@v4
         if: matrix.target == 'nuc'

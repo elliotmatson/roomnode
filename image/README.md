@@ -66,16 +66,13 @@ becomes `IMAGE_VERSION` in `/usr/lib/os-release` and the bundle version.
 
 ## Installing
 
-- **NUC:** two ways onto a USB stick, both ending at the same installer:
-  - the **installer ISO** (`roomnode-nuc-*.iso`): copy it onto a
-    [Ventoy](https://www.ventoy.net) stick as a file, or write it with
-    balenaEtcher, Raspberry Pi Imager ("Use custom") or `dd`. It runs
-    roomnode from memory (needs 4 GB of RAM or more), so nothing is read
-    from the stick after the first minute; see "Installer ISO" below.
-  - the **disk image** (`roomnode-nuc-*.img.xz`), written to a stick of 8 GB
-    or more with balenaEtcher, Raspberry Pi Imager or
-    `xzcat roomnode-nuc-*.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync`.
-    The stick is a complete roomnode disk. Ventoy can't start it.
+- **NUC:** the **installer ISO** (`roomnode-nuc-*.iso`): copy it onto a
+  [Ventoy](https://www.ventoy.net) stick as a file, or write it with
+  balenaEtcher, Raspberry Pi Imager ("Use custom") or `dd`. It runs
+  roomnode from memory (needs 4 GB of RAM or more), so nothing is read
+  from the stick after the first minute; see "Installer ISO" below. (The
+  disk image it's built from, `mkosi.output/roomnode-nuc*.raw`, isn't
+  published; a local build can still write it to a stick with `dd`.)
 
   In the NUC's firmware setup (F2) turn off Secure Boot (GRUB is not
   signed), then start from the stick (F10 boot menu). Plug in a keyboard.
@@ -295,8 +292,9 @@ config can never cause a reboot loop.
   `grub-script-check` on `grub.cfg`. No secrets.
 - `.github/workflows/image.yml` — tags `v*`, PRs touching `image/`, manual:
   nuc on ubuntu-24.04, mkosi via
-  `systemd/mkosi@v25.3`, then the RAUC bundle. Artifacts:
-  `roomnode-nuc-<ver>.img.xz`, `.raucb`, `.sha256` and the installer `.iso`. Tags publish them as a GitHub release. **Needs the signing secrets above for tags.**
+  `systemd/mkosi@v25.3`, then the RAUC bundle. Downloaded packages are
+  cached between builds (`actions/cache`, packages only). Artifacts:
+  `roomnode-nuc-<ver>.raucb`, `.sha256` and the installer `.iso`. Tags publish them as a GitHub release. **Needs the signing secrets above for tags.**
 
 ### Test builds
 
@@ -404,9 +402,10 @@ Ordered by how likely they are to bite on first boot:
 9. Secure Boot is not supported (unsigned GRUB).
 10. **USB installer:** real NUC firmware and disks. The `image-boot`
     workflow (`image/scripts/qemu-install-test.sh`) runs the whole flow in
-    QEMU after each successful `image` run, three ways: the disk image on a
-    stick, the ISO written to a stick, and the ISO as a file on a Ventoy
-    stick (Ventoy's release, checksum pinned). OVMF boots the stick, the
+    QEMU after each successful `image` run, two ways: the ISO written to a
+    stick, and the ISO as a file on a Ventoy stick (Ventoy's release,
+    checksum pinned). The script's `img` mode, for a local `.raw` disk
+    image, isn't run in CI. OVMF boots the stick, the
     installer is driven through the QEMU monitor (disk 1, ERASE) onto a
     blank NVMe disk, the stick is unplugged, the installer restarts the VM,
     and the installed system must serve its dashboard without offering the
