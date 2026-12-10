@@ -428,7 +428,7 @@ func TestNavigationGroups(t *testing.T) {
 	e.setupAndLogin()
 	_, body := e.do("GET", "/", nil, nil)
 	for _, want := range []string{
-		`href="/" class="active" aria-current="page">Status</a>`, `href="/display/sources">Screen</a>`,
+		`href="/" class="active" aria-current="page">Status</a>`, `href="/display/sources">Sources</a>`,
 		`href="/services">Services</a>`, `href="/system">Device</a>`, `href="/diagnostics">Diagnostics</a>`,
 		`href="/ui-static/roomnode.css"`, `src="/static/app.js"`, `src="/static/theme.js"`, `<body class="rn rn-tabbed">`,
 		`class="rn-statusbar"`,
@@ -545,7 +545,7 @@ func TestOverview(t *testing.T) {
 	e := newEnv(t)
 	csrf := e.setupAndLogin()
 	_, body := e.do("GET", "/", nil, nil)
-	for _, want := range []string{`class="rn-preview" src="/api/screen.jpg"`, `data-source="Idle"`, `On screen`, `Running here`} {
+	for _, want := range []string{`class="rn-preview" src="/api/screen.jpg"`, `data-source="Idle"`, `<h2>Live</h2>`, `>Services</h2>`, `>Source</h2>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("overview missing %q", want)
 		}
@@ -666,13 +666,14 @@ func TestDisplayGroupPages(t *testing.T) {
 	// Rotation is a select of numbers and comes back as a number.
 	_, body = e.do("GET", "/display/output", nil, nil)
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
-		"rotation": {"90"}, "resolution": {"1920x1080"}, "switch_fade": {"1000"}})
-	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || g.SwitchFade != 1000 {
+		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}, "switch_fade": {"1000"}})
+	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror || g.SwitchFade != 1000 {
 		t.Fatalf("output: %d %s", resp.StatusCode, body)
 	}
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"output"},
 		"rotation": {"0"}, "resolution": {"big"}, "switch_fade": {"600"}})
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "isn&#39;t valid") {
+	// Resolutions are a list of the screen's modes: anything else is refused.
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "pick one of the choices") {
 		t.Fatalf("bad resolution: %d", resp.StatusCode)
 	}
 }

@@ -146,6 +146,7 @@ $('msg').textContent=i.message||'';
 const cal=i.calendar&&i.calendar.length;$('main').classList.toggle('cal',!!cal);
 if(cal){$('cal-title').textContent=i.calendar_title||'Coming up';events(i.calendar);}
 $('bgimg').style.display=i.background?'block':'none';
+document.documentElement.style.setProperty('--ground',/^#[0-9A-Fa-f]{6}$/.test(i.ground||'')?i.ground:'#1D1C18');
 if(i.background&&!$('bgimg').dataset.on){$('bgimg').dataset.on=1;$('bgimg').style.backgroundImage='url(/idle/background)';}
 const ips=(i.ips||[]).filter(a=>a.indexOf(':')<0);
 const foot=$('foot');foot.textContent='';

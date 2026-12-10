@@ -96,6 +96,9 @@ func view(prefix string, f config.Field, v any, errMsg string) FieldView {
 	switch f.Type {
 	case "bool":
 		fv.Checked, _ = v.(bool)
+	case "picture":
+		fv.Choices = f.ChoiceList()
+		fv.Value = scalar(v)
 	case "select":
 		fv.Choices = f.ChoiceList()
 		fv.Value = scalar(v)
@@ -242,7 +245,7 @@ func parseField(name string, f config.Field, cur any, form url.Values) (any, boo
 			return cur, true, "" // unchanged: the stored (masked) value
 		}
 		return raw, true, ""
-	case "select":
+	case "select", "picture":
 		if v == "" && !f.Required {
 			return v, true, ""
 		}
@@ -379,23 +382,27 @@ const FormTemplates = `
 {{define "rn-field"}}<div class="rn-field{{if .Error}} rn-invalid{{end}}"{{if .ShowIf}} data-show-if="{{.ShowIf}}"{{end}}>
 {{- if eq .Type "bool"}}
 <label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}}><span></span> {{.Label}}</label>
-{{- else if or (eq .Type "table") (eq .Type "checklist")}}
-<fieldset><legend>{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</legend>
-{{- if eq .Type "table"}}{{template "rn-table" .}}{{else}}{{template "rn-checks" .}}{{end}}
+{{- else if or (eq .Type "table") (eq .Type "checklist") (eq .Type "picture")}}
+<fieldset><legend>{{.Label}}{{if and .Required (ne .Type "picture")}} <span class="rn-muted">(required)</span>{{end}}</legend>
+{{- if eq .Type "table"}}{{template "rn-table" .}}{{else if eq .Type "picture"}}{{template "rn-input" .}}{{else}}{{template "rn-checks" .}}{{end}}
 {{if .Error}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
 {{if .Help}}<small>{{.Help}}</small>{{end}}
 </fieldset>
 {{- else}}
-<label for="{{.ID}}">{{.Label}}{{if .Required}} <span class="rn-muted">(required)</span>{{end}}</label>
+<label for="{{.ID}}">{{.Label}}{{if and .Required (ne .Type "select")}} <span class="rn-muted">(required)</span>{{end}}</label>
 {{- template "rn-input" .}}
 {{- end}}
-{{if and .Error (ne .Type "table") (ne .Type "checklist")}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
-{{if and .Help (ne .Type "table") (ne .Type "checklist")}}<small>{{.Help}}</small>{{end}}
+{{if and .Error (ne .Type "table") (ne .Type "checklist") (ne .Type "picture")}}<small class="rn-error" role="alert">{{.Error}}</small>{{end}}
+{{if and .Help (ne .Type "table") (ne .Type "checklist") (ne .Type "picture")}}<small>{{.Help}}</small>{{end}}
 </div>{{end}}
 
 {{define "rn-input"}}
 {{- if eq .Type "bool"}}<label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}} aria-label="{{.Label}}"><span></span></label>
 {{- else if eq .Type "select"}}<select id="{{.ID}}" name="{{.Name}}" aria-label="{{.Label}}"{{if .Required}} required{{end}}>{{$v := .Value}}{{if .Pick}}<option value="" selected>Choose…</option>{{end}}{{range .Choices}}<option value="{{.Value}}"{{if eq .Value $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{if .Upload}}<label class="rn-pick-upload secondary small">Upload…<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-upload-area="{{.Upload}}" data-upload-for="{{.ID}}" hidden></label><small class="rn-muted" data-upload-note></small>{{end}}
+{{- else if eq .Type "picture"}}<div class="rn-pictures" id="{{.ID}}">{{$v := .Value}}{{$n := .Name}}
+{{- range .Choices}}<label class="rn-picture" title="{{.Label}}"><input type="radio" name="{{$n}}" value="{{.Value}}"{{if eq .Value $v}} checked{{end}}><span class="rn-picture-thumb"{{with .Swatch}} data-swatch="{{.}}"{{end}}>{{with .Image}}<img src="{{.}}" alt="" loading="lazy">{{end}}</span><span class="rn-picture-label">{{.Label}}</span></label>{{end}}
+{{- if .Upload}}<label class="rn-picture rn-picture-add"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-upload-area="{{.Upload}}" data-upload-for="{{.ID}}" data-upload-name="{{.Name}}" hidden><span class="rn-picture-thumb" aria-hidden="true">+</span><span class="rn-picture-label">Upload</span></label>{{end}}
+</div>{{if .Upload}}<small class="rn-muted" data-upload-note></small>{{end}}
 {{- else if eq .Type "text"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Required}} required{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "list"}}<textarea id="{{.ID}}" name="{{.Name}}" rows="4"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}>{{.Value}}</textarea>
 {{- else if eq .Type "password"}}<input id="{{.ID}}" type="password" name="{{.Name}}" aria-label="{{.Label}}" autocomplete="new-password" placeholder="{{if .HasSecret}}Saved. Leave blank to keep it{{else if .Placeholder}}{{.Placeholder}}{{else}}Not set{{end}}">

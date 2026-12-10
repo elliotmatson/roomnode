@@ -1,45 +1,22 @@
 {{define "head-actions"}}{{if .CanIdentify}}
 <form method="post" action="/identify" class="inline">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-  <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">{{template "icon-bulb"}} Identify</button>
+  <button type="submit" class="secondary{{if .Identifying}} rn-on{{end}}"{{if .Identifying}} data-identifying="15"{{end}} title="Shows this device's name and address on its screen for 15 seconds.">{{template "icon-bulb"}} Identify</button>
 </form>
 {{end}}{{end}}
 
 {{define "content"}}{{$o := .Over}}
 {{range .LoadErrors}}<div class="rn-msg warn">Saved settings for “{{.Label}}” could not be used, so defaults are in effect: {{.Value}}</div>{{end}}
 
-<section class="rn-card rn-hero" data-poll="/api/overview">
-  <div class="rn-hero-pic">
-    {{if .HasScreen}}<img class="rn-preview" src="/api/screen.jpg" alt="Picture of what the screen is showing" data-refresh="3000">
-    {{else}}<div class="rn-preview rn-preview-none"><span class="rn-muted">No live picture on this device</span></div>{{end}}
-  </div>
-  <div class="rn-hero-info">
-    <div class="rn-card-head">
-      <h2>On screen</h2>
-      <span class="rn-pill {{if $o.Connected}}ok{{else}}warn{{end}}" data-dot="connected"><span data-k="signal">{{$o.SignalText}}</span></span>
-    </div>
-    <p class="rn-hero-now" data-k="showing">{{$o.Showing}}</p>
-    <p class="rn-muted" data-k="reason">{{$o.Reason}}</p>
-    <dl class="rn-kv">
-      {{if ne $o.Showing $o.Selected}}<dt>Chosen</dt><dd data-k="selected">{{$o.Selected}}</dd>{{end}}
-      <dt>Picture</dt><dd><span data-k="resolution">{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</span>{{if $o.FrameRate}} at <span data-k="frame_rate">{{$o.FrameRate}}</span> fps{{end}}</dd>
-    </dl>
-    {{with $o.AirPlay}}
-    <div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>
-      <span class="rn-muted">AirPlay code for <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
-      <span class="rn-big" data-k="airplay.code">{{.Code}}</span>
-    </div>
-    {{end}}
-  </div>
-</section>
+{{template "live" .}}
 
 <section class="rn-section">
-  <h2 class="rn-section-title">Show on screen</h2>
+  <h2 class="rn-section-title">Source</h2>
   {{template "tiles" .}}
 </section>
 
 <section class="rn-section">
-  <h2 class="rn-section-title">Running here</h2>
+  <h2 class="rn-section-title">Services</h2>
   <div class="rn-cards">
     {{with $o.AirPlay}}
     <article class="rn-card rn-svc{{if .Enabled}} on{{end}}">
@@ -75,6 +52,5 @@
       </div>
     </article>
   </div>
-  <p class="rn-muted rn-mt-s"><small><a href="/services">All services</a>, including the ones that are off.</small></p>
 </section>
 {{end}}

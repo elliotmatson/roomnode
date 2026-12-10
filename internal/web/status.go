@@ -219,7 +219,7 @@ func ndiStatus(v *statusView, m map[string]any) {
 	case "error":
 		v.Dot, v.Text = "bad", "Problem"
 	case "license-not-accepted":
-		v.Text = "Not set up: accept the NDI license to download it"
+		v.Text = "Not installed"
 	default:
 		v.Text = "Not installed"
 	}

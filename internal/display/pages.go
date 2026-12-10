@@ -45,7 +45,7 @@ func (m *Manager) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /idle/background", func(w http.ResponseWriter, r *http.Request) {
 		bg := m.settings().IdleBackground
-		if bg == "" {
+		if _, preset := BackgroundPreset(bg); bg == "" || preset {
 			http.NotFound(w, r)
 			return
 		}
@@ -117,6 +117,8 @@ type IdleInfo struct {
 	CalendarTitle string      `json:"calendar_title,omitempty"`
 	Calendar      []IdleEvent `json:"calendar,omitempty"`
 	Background    bool        `json:"background,omitempty"`
+	// Ground is a built-in background colour, e.g. "#2A301F".
+	Ground string `json:"ground,omitempty"`
 	// Notice is shown full screen (an update in progress).
 	Notice *Notice `json:"notice,omitempty"`
 }
@@ -137,7 +139,15 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	s := m.settings()
 	host, _ := os.Hostname()
 	ap := m.AirPlay()
-	in := IdleInfo{Hostname: host, IPs: localIPs(), Message: s.IdleMessage, Logo: s.IdleLogo != "", Background: s.IdleBackground != "", ShowInfo: s.IdleShowInfo}
+	in := IdleInfo{Hostname: host, IPs: localIPs(), Logo: s.IdleLogo != "", ShowInfo: s.IdleShowInfo}
+	if s.IdleMessageOn {
+		in.Message = s.IdleMessage
+	}
+	if c, preset := BackgroundPreset(s.IdleBackground); preset {
+		in.Ground = c
+	} else {
+		in.Background = s.IdleBackground != ""
+	}
 	if ap.Enabled {
 		in.AirPlay = ap.Name
 		in.Code, in.Client = ap.Code, ap.Client
@@ -155,7 +165,7 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	if m.opt.Timezone != nil {
 		in.Timezone = m.opt.Timezone()
 	}
-	if m.opt.Calendar != nil && s.IdleCalendar != "" {
+	if m.opt.Calendar != nil && s.IdleCalendarOn && s.IdleCalendar != "" {
 		in.Calendar = m.opt.Calendar()
 		in.CalendarTitle = s.IdleCalendarTitle
 	}

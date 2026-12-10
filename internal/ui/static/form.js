@@ -49,3 +49,68 @@ document.querySelectorAll('[data-show-if]').forEach(function (field) {
   (ctl.length && !ctl.tagName ? Array.prototype.slice.call(ctl) : [ctl]).forEach(function (c) { c.addEventListener('change', sync); });
   sync();
 });
+
+// Colour choices of picture fields (inline styles are blocked by the
+// pages' Content-Security-Policy; setting them from script is not).
+document.querySelectorAll('[data-swatch]').forEach(function (el) {
+  var c = el.getAttribute('data-swatch');
+  if (/^#[0-9A-Fa-f]{3,8}$/.test(c)) el.style.background = c;
+});
+
+// Unsaved changes (as on the uNode): a settings form remembers what it
+// loaded with; changed fields get a warn edge, the save bar shows
+// "● Unsaved changes" and Revert, and leaving the page asks first.
+(function () {
+  var forms = Array.prototype.filter.call(document.querySelectorAll('form'), function (f) {
+    return f.querySelector('.rn-field') && f.querySelector('button[type=submit]');
+  });
+  if (!forms.length) return;
+  function ctrls(f) {
+    return Array.prototype.filter.call(f.elements, function (c) {
+      return c.name && c.type !== 'hidden' && c.type !== 'file' && c.type !== 'submit' && c.type !== 'button';
+    });
+  }
+  function val(c) { return c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value; }
+  var submitting = false;
+  forms.forEach(function (f) {
+    var orig = new Map();
+    ctrls(f).forEach(function (c) { orig.set(c, val(c)); });
+    var btn = f.querySelector('button[type=submit]');
+    var revert = document.createElement('button');
+    revert.type = 'button'; revert.className = 'secondary rn-revert'; revert.textContent = 'Revert'; revert.hidden = true;
+    var note = document.createElement('span');
+    note.className = 'rn-unsaved'; note.textContent = '● Unsaved changes'; note.hidden = true;
+    btn.after(revert, note);
+    function check() {
+      var n = 0;
+      ctrls(f).forEach(function (c) {
+        // A control added after load (an uploaded picture) counts as a change.
+        var ch = orig.has(c) ? val(c) !== orig.get(c) : (c.type === 'radio' ? c.checked : true);
+        if (c.type === 'radio') {
+          var thumb = c.nextElementSibling;
+          if (thumb) thumb.classList.toggle('rn-changed', ch && c.checked);
+        } else {
+          c.classList.toggle('rn-changed', ch);
+        }
+        if (ch) n++;
+      });
+      f.classList.toggle('rn-dirty', n > 0);
+      revert.hidden = note.hidden = n === 0;
+      if (n > 0) { var saved = f.querySelector('.rn-pill.ok[role=status]'); if (saved) saved.remove(); }
+    }
+    f.addEventListener('input', check);
+    f.addEventListener('change', check);
+    revert.addEventListener('click', function () {
+      ctrls(f).forEach(function (c) {
+        if (!orig.has(c)) { if (c.type === 'radio') c.checked = false; return; }
+        if (c.type === 'checkbox' || c.type === 'radio') c.checked = orig.get(c); else c.value = orig.get(c);
+        c.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      check();
+    });
+    f.addEventListener('submit', function () { submitting = true; });
+  });
+  window.addEventListener('beforeunload', function (e) {
+    if (!submitting && document.querySelector('form.rn-dirty')) { e.preventDefault(); e.returnValue = ''; }
+  });
+})();

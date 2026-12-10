@@ -253,7 +253,8 @@
       var file = input.files[0];
       if (!file) return;
       var sel = document.getElementById(input.getAttribute('data-upload-for'));
-      var note = input.parentNode.nextElementSibling;
+      var grid = input.closest('.rn-pictures');
+      var note = grid ? grid.nextElementSibling : input.parentNode.nextElementSibling;
       var tok = document.querySelector('input[name=csrf_token]');
       var fd = new FormData();
       fd.append('area', input.getAttribute('data-upload-area'));
@@ -264,9 +265,26 @@
         .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
         .then(function (res) {
           if (!res.ok || !res.d.path) throw new Error(res.d.error || 'The upload failed.');
-          var o = document.createElement('option');
-          o.value = res.d.path; o.textContent = res.d.name;
-          sel.appendChild(o); sel.value = res.d.path;
+          if (grid) {
+            // A new tile, picked, before the Upload tile.
+            var tile = document.createElement('label');
+            tile.className = 'rn-picture'; tile.title = res.d.name;
+            var r = document.createElement('input');
+            r.type = 'radio'; r.name = input.getAttribute('data-upload-name'); r.value = res.d.path;
+            var th = document.createElement('span'); th.className = 'rn-picture-thumb';
+            var img = document.createElement('img'); img.src = '/media/' + input.getAttribute('data-upload-area') + '/' + encodeURIComponent(res.d.name); img.alt = '';
+            th.appendChild(img);
+            var lb = document.createElement('span'); lb.className = 'rn-picture-label'; lb.textContent = res.d.name;
+            tile.appendChild(r); tile.appendChild(th); tile.appendChild(lb);
+            grid.insertBefore(tile, input.parentNode);
+            r.checked = true;
+            r.dispatchEvent(new Event('change', { bubbles: true }));
+          } else {
+            var o = document.createElement('option');
+            o.value = res.d.path; o.textContent = res.d.name;
+            sel.appendChild(o); sel.value = res.d.path;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
           if (note) note.textContent = 'Uploaded. Save to use it.';
         })
         .catch(function (err) { if (note) note.textContent = err.message; })
@@ -274,3 +292,9 @@
     });
   });
 })();
+
+// Identify: the button stays highlighted while the screen shows the name.
+document.querySelectorAll('[data-identifying]').forEach(function (b) {
+  setTimeout(function () { b.classList.remove('rn-on'); }, 1000 * parseInt(b.getAttribute('data-identifying'), 10));
+  if (location.search.indexOf('msg=identify') >= 0) history.replaceState(null, '', location.pathname);
+});

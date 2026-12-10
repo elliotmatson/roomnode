@@ -15,6 +15,11 @@ type Browser interface {
 	Browse(ctx context.Context) ([]string, error)
 }
 
+// AddrBrowser is a Browser that can also say where each sender is.
+type AddrBrowser interface {
+	BrowseAddrs(ctx context.Context) (map[string]string, error)
+}
+
 // Discovery periodically browses for NDI sources and reports the merged list.
 //
 // A source stays listed until it has been missing for TTL, so a single lost
@@ -32,6 +37,7 @@ type Discovery struct {
 
 	mu      sync.Mutex
 	seen    map[string]time.Time
+	addrs   map[string]string
 	last    []string
 	started bool
 	kick    chan struct{}
@@ -46,7 +52,7 @@ func NewDiscovery(b Browser, onChange func([]string), log *slog.Logger) *Discove
 	return &Discovery{
 		b: b, onChange: onChange, log: log,
 		Interval: 30 * time.Second, TTL: 2 * time.Minute,
-		now: time.Now, seen: map[string]time.Time{}, kick: make(chan struct{}, 1),
+		now: time.Now, seen: map[string]time.Time{}, addrs: map[string]string{}, kick: make(chan struct{}, 1),
 	}
 }
 
@@ -81,14 +87,42 @@ func (d *Discovery) Sources() []string {
 	return slices.Clone(d.last)
 }
 
+// Addrs returns the last known address ("ip:port") of each listed source.
+func (d *Discovery) Addrs() map[string]string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := map[string]string{}
+	for _, n := range d.last {
+		if a := d.addrs[n]; a != "" {
+			out[n] = a
+		}
+	}
+	return out
+}
+
 // Poll runs one browse and merges the result. A browse error keeps the
 // previous list (entries still age out by TTL).
 func (d *Discovery) Poll(ctx context.Context) {
-	names, err := d.b.Browse(ctx)
+	var names []string
+	var addrs map[string]string
+	var err error
+	if ab, ok := d.b.(AddrBrowser); ok {
+		addrs, err = ab.BrowseAddrs(ctx)
+		for n := range addrs {
+			names = append(names, n)
+		}
+	} else {
+		names, err = d.b.Browse(ctx)
+	}
 	if err != nil {
 		d.log.Warn("ndi discovery browse failed", "err", err)
 	}
 	d.mu.Lock()
+	for n, a := range addrs {
+		if n = cleanName(n); n != "" && a != "" {
+			d.addrs[n] = a
+		}
+	}
 	list, changed := d.mergeLocked(names, d.now())
 	first := !d.started
 	d.started = true

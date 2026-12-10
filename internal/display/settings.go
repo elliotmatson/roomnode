@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -19,6 +21,8 @@ type Settings struct {
 	Output     string `json:"output"`     // sway output name, e.g. "HDMI-A-1"; "" = all/first
 	Resolution string `json:"resolution"` // "1920x1080" or "1920x1080@60"; "" = preferred
 	Rotation   int    `json:"rotation"`   // 0, 90, 180, 270
+	// Mirror flips the picture left to right, for rear projection.
+	Mirror bool `json:"mirror"`
 	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic,
 	// glimagesink), "gl" (glimagesink) or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
@@ -27,6 +31,8 @@ type Settings struct {
 	SwitchFade int `json:"switch_fade"`
 
 	WebURL string `json:"web_url"`
+	// WebZoom is the Web page's zoom in percent (100 = as designed).
+	WebZoom int `json:"web_zoom"`
 
 	SlidesDir        string `json:"slides_dir"`
 	SlidesInterval   int    `json:"slides_interval"`   // seconds
@@ -50,6 +56,10 @@ type Settings struct {
 	IdleLogo       string `json:"idle_logo"`       // path to an image file under MediaRoot
 	IdleBackground string `json:"idle_background"` // likewise, shown behind the clock
 	IdleMessage    string `json:"idle_message"`
+	// IdleMessageOn and IdleCalendarOn show the message and the calendar;
+	// off keeps what was typed for next time.
+	IdleMessageOn  bool `json:"idle_message_on"`
+	IdleCalendarOn bool `json:"idle_calendar_on"`
 	// IdleCalendar is an iCal (.ics) address whose upcoming events are
 	// listed beside the clock; IdleCalendarTitle heads the list.
 	IdleCalendar      string `json:"idle_calendar"`
@@ -88,6 +98,7 @@ func DefaultSettings() Settings {
 		AirPlayEnabled:   true,
 		AirPlayOverride:  true,
 		AirPlayFPS:       30,
+		WebZoom:          100,
 		IdleShowInfo:     true,
 	}
 }
@@ -134,7 +145,10 @@ func (s Settings) Validate() error {
 	if s.IdleLogo != "" && (!underMediaRoot(s.IdleLogo) || !imageExtRE.MatchString(s.IdleLogo)) {
 		errs = append(errs, fmt.Errorf("logo must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
 	}
-	if s.IdleBackground != "" && (!underMediaRoot(s.IdleBackground) || !imageExtRE.MatchString(s.IdleBackground)) {
+	if s.WebZoom < 25 || s.WebZoom > 300 {
+		errs = append(errs, errors.New("zoom must be between 25% and 300%"))
+	}
+	if _, preset := BackgroundPreset(s.IdleBackground); !preset && s.IdleBackground != "" && (!underMediaRoot(s.IdleBackground) || !imageExtRE.MatchString(s.IdleBackground)) {
 		errs = append(errs, fmt.Errorf("background must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
 	}
 	if s.IdleCalendar != "" {
@@ -220,6 +234,16 @@ func parseSettings(raw json.RawMessage) (Settings, error) {
 			strings.Contains(strings.ToLower(*aux.Rules), "airplay overrides")
 		s.AirPlayOverride = !manual && overrides
 	}
+	// The message and calendar switches came later: on if one was set.
+	if _, set := keys["idle_message_on"]; !set {
+		s.IdleMessageOn = s.IdleMessage != ""
+	}
+	if _, set := keys["idle_calendar_on"]; !set {
+		s.IdleCalendarOn = s.IdleCalendar != ""
+	}
+	if _, set := keys["web_zoom"]; !set || s.WebZoom == 0 {
+		s.WebZoom = 100
+	}
 	if _, set := keys["airplay_access"]; !set {
 		switch {
 		case aux.AirPlayCode != nil && *aux.AirPlayCode:
@@ -244,22 +268,90 @@ const (
 	GroupOutput  = "output"
 )
 
-// CalendarURL is the idle screen's calendar address ("" when none).
-func (m *Manager) CalendarURL() string { return m.settings().IdleCalendar }
+// CalendarURL is the idle screen's calendar address ("" when none or off).
+func (m *Manager) CalendarURL() string {
+	if s := m.settings(); s.IdleCalendarOn {
+		return s.IdleCalendar
+	}
+	return ""
+}
 
-// pictureField is a choice of the pictures uploaded on the Media page.
+// backgroundPresets are the idle screen's built-in grounds: the design
+// system's dark surfaces, all dark enough for caliche text.
+var backgroundPresets = []struct{ Value, Label, Colour string }{
+	{"preset:mesquite", "Mesquite", "#2A301F"},
+	{"preset:slate", "Slate", "#232D34"},
+	{"preset:clay", "Clay", "#3E241C"},
+	{"preset:ochre", "Ochre", "#423822"},
+	{"preset:stone", "Stone", "#2A2925"},
+}
+
+// BackgroundPreset returns the colour of a built-in background value.
+func BackgroundPreset(v string) (string, bool) {
+	for _, p := range backgroundPresets {
+		if p.Value == v {
+			return p.Colour, true
+		}
+	}
+	return "", false
+}
+
+// resolutionChoices is Automatic, the screen's modes, and a mode set
+// before (typed by hand, or for a screen not plugged in now).
+func (m *Manager) resolutionChoices() []config.Option {
+	out := append([]config.Option{{Value: "", Label: "Automatic (the screen's best)"}}, m.modes()...)
+	if cur := m.settings().Resolution; cur != "" && !slices.ContainsFunc(out, func(o config.Option) bool { return o.Value == cur }) {
+		out = append(out, config.Option{Value: cur, Label: cur})
+	}
+	return out
+}
+
+// modes lists the screen's modes as resolution choices, best first.
+func (m *Manager) modes() []config.Option {
+	m.mu.Lock()
+	outs := m.outputs
+	want := m.set.Output
+	m.mu.Unlock()
+	var out []config.Option
+	seen := map[string]bool{}
+	for _, o := range outs {
+		if !o.Active || (want != "" && o.Name != want) {
+			continue
+		}
+		for _, md := range o.Modes {
+			hz := strconv.FormatFloat(math.Round(float64(md.Refresh)/10)/100, 'f', -1, 64)
+			v := fmt.Sprintf("%dx%d@%s", md.Width, md.Height, hz)
+			if md.Width <= 0 || md.Height <= 0 || md.Refresh <= 0 || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, config.Option{Value: v, Label: fmt.Sprintf("%d × %d at %s Hz", md.Width, md.Height, hz)})
+		}
+		break
+	}
+	return out
+}
+
+// pictureField is a choice of the uploaded pictures, shown as thumbnails;
+// the background also offers the built-in colours.
 func (m *Manager) pictureField(key, label, help string) config.Field {
-	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "select", Help: help, Upload: "pictures",
+	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "picture", Help: help, Upload: "pictures",
 		Choices: []config.Option{{Value: "", Label: "None"}}}
+	if key == "idle_background" {
+		f.Choices[0] = config.Option{Value: "", Label: "Charcoal", Swatch: "#1D1C18"}
+		for _, p := range backgroundPresets {
+			f.Choices = append(f.Choices, config.Option{Value: p.Value, Label: p.Label, Swatch: p.Colour})
+		}
+	}
 	if m.opt.Pictures != nil {
 		for _, p := range m.opt.Pictures() {
-			f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p)})
+			f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p), Image: "/media/pictures/" + url.PathEscape(filepath.Base(p))})
 		}
 	}
 	// Keep a value set before the Media page (a path typed by hand).
 	cur := m.settings()
 	p := map[string]string{"idle_logo": cur.IdleLogo, "idle_background": cur.IdleBackground}[key]
-	if p != "" && !slices.ContainsFunc(f.Choices, func(o config.Option) bool { return o.Value == p }) {
+	if _, preset := BackgroundPreset(p); p != "" && !preset && !slices.ContainsFunc(f.Choices, func(o config.Option) bool { return o.Value == p }) {
 		f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p)})
 	}
 	return f
@@ -290,34 +382,37 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupAirPlay, Key: "airplay_fps", Label: "Highest frame rate", Type: "int", Min: config.Int(0), Max: config.Int(120), Advanced: true,
 			Help: "Frames per second asked of the phone. 30 is smooth and light on the network."},
 
-		{Group: GroupWeb, Key: "web_url", Label: "Web page address", Type: "string", Placeholder: "https://example.com/welcome",
-			Help: "Shown full screen when the Web source is selected."},
+		{Group: GroupWeb, Key: "web_url", Label: "URL", Type: "string", Placeholder: "https://example.com/welcome"},
+		{Group: GroupWeb, Key: "web_zoom", Label: "Zoom", Type: "select", Required: true,
+			Choices: []config.Option{{Value: "50", Label: "50%"}, {Value: "67", Label: "67%"}, {Value: "75", Label: "75%"}, {Value: "90", Label: "90%"}, {Value: "100", Label: "100%"},
+				{Value: "110", Label: "110%"}, {Value: "125", Label: "125%"}, {Value: "150", Label: "150%"}, {Value: "175", Label: "175%"}, {Value: "200", Label: "200%"}}},
 
 		{Group: GroupSlides, Key: "slides_interval", Label: "Seconds per slide", Type: "int", Min: config.Int(1), Max: config.Int(86400)},
 		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
-			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut (no transition)"}}},
+			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut"}}},
 
-		{Group: GroupIdle, Key: "idle_message", Label: "Message", Type: "string", Placeholder: "Welcome!",
-			Help: "Shown under the clock when nothing else is on screen."},
-		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool",
-			Help: "A small line at the bottom of the idle screen, handy when setting things up."},
+		{Group: GroupIdle, Key: "idle_message_on", Label: "Message", Type: "bool"},
+		{Group: GroupIdle, Key: "idle_message", Label: "Message text", Type: "string", Placeholder: "Welcome!", ShowIf: "idle_message_on=on",
+			Help: "Shown under the clock."},
+		{Group: GroupIdle, Key: "idle_calendar_on", Label: "Calendar", Type: "bool"},
+		{Group: GroupIdle, Key: "idle_calendar", Label: "Calendar link", Type: "string", Placeholder: "https://calendar.google.com/…/basic.ics", ShowIf: "idle_calendar_on=on",
+			Help: "An iCal (.ics) link, like a room's public Google, Outlook or Planning Center calendar."},
+		{Group: GroupIdle, Key: "idle_calendar_title", Label: "Calendar heading", Type: "string", Placeholder: "Coming up", ShowIf: "idle_calendar_on=on"},
 		m.pictureField("idle_logo", "Logo", "Shown above the clock."),
-		{Group: GroupIdle, Key: "idle_calendar", Label: "Calendar", Type: "string", Placeholder: "https://calendar.google.com/…/basic.ics",
-			Help: "Optional. An iCal (.ics) link, like a room's public Google, Outlook or Planning Center calendar. The next events show beside the clock."},
-		{Group: GroupIdle, Key: "idle_calendar_title", Label: "Calendar heading", Type: "string", Placeholder: "Coming up"},
-		m.pictureField("idle_background", "Background", "Shown behind the clock, darkened so the text stays readable."),
+		m.pictureField("idle_background", "Background", "Pictures are darkened so the text stays readable."),
+		{Group: GroupIdle, Key: "idle_show_info", Label: "Show the device name and address", Type: "bool"},
 
+		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "select",
+			Choices: m.resolutionChoices()},
 		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
-		{Group: GroupOutput, Key: "resolution", Label: "Resolution", Type: "string", Placeholder: "Automatic",
-			Help: "Leave blank to use the screen's best mode. Or type one, like 1920x1080 or 3840x2160@30."},
+		{Group: GroupOutput, Key: "mirror", Label: "Mirror", Type: "bool",
+			Help: "Flips the picture left to right, for rear projection."},
 		{Group: GroupOutput, Key: "switch_fade", Label: "Switching between sources", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Cut"}, {Value: "300", Label: "Quick fade through black"}, {Value: "600", Label: "Fade through black"}, {Value: "1000", Label: "Slow fade through black"}},
-			Help:    "The old source fades to black, then the new one fades in. AirPlay taking over always uses the quick fade."},
-		{Group: GroupOutput, Key: "video_sink", Label: "Video playback", Type: "select", Advanced: true,
-			Choices: []config.Option{{Value: "", Label: "Automatic"}, {Value: "gl", Label: "OpenGL"}, {Value: "wayland", Label: "Wayland"}},
-			Help:    "How AirPlay and NDI video is drawn. Automatic uses OpenGL; try Wayland if video shows a black screen."},
-		{Group: GroupOutput, Key: "output", Label: "Video output", Type: "string", Placeholder: "All outputs", Advanced: true,
-			Help: "Only needed with more than one screen, e.g. HDMI-A-1."},
+			Help:    "AirPlay taking over always uses the quick fade."},
+		// video_sink and output stay settable through the API and config
+		// file: OpenGL works on every device so far, and one screen is all
+		// a roomnode drives.
 	}
 }

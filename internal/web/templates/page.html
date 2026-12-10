@@ -1,71 +1,45 @@
 {{define "content"}}
 {{if eq .Extra "sources"}}
-<section class="rn-card">
-  <h2>Show on screen</h2>
+{{template "live" .}}
+<section class="rn-section">
+  <h2 class="rn-section-title">Source</h2>
   {{template "tiles" .}}
-  {{if .CanRefresh}}
-  <form method="post" action="/refresh" class="rn-mt">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <button type="submit" class="secondary small">Scan for NDI sources</button>
-    <small class="rn-muted">NDI sources on the network appear here by themselves; this checks right away.</small>
-  </form>
-  {{end}}
 </section>
 
-{{else if eq .Extra "airplay"}}{{with .Over.AirPlay}}
-<section class="rn-card">
-  <h2>Right now</h2>
-  {{template "airplay-card" .}}
-</section>
-{{end}}
-
-{{else if eq .Extra "ndi"}}
-<section class="rn-card">
-  <h2>NDI sources on the network</h2>
-  {{$n := 0}}
-  <ul>{{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n = 1}}<li>{{.Name}}</li>{{end}}{{end}}</ul>
-  {{if eq $n 0}}<p class="rn-muted">None found yet. NDI cameras and computers on the same network show up here by themselves.</p>{{end}}
-  {{if .CanRefresh}}
-  <form method="post" action="/refresh">
-    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-    <input type="hidden" name="back" value="ndi">
-    <button type="submit" class="secondary small">Look again</button>
+{{else if eq .Extra "ndi"}}{{$o := .Over}}
+<section class="rn-section">
+  <div class="rn-row">
+    <h2 class="rn-section-title">Sources on the network</h2>
+    {{if .CanRefresh}}
+    <form method="post" action="/refresh" class="rn-ml-auto">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <input type="hidden" name="back" value="ndi">
+      <button type="submit" class="secondary small">Refresh</button>
+    </form>
+    {{end}}
+  </div>
+  {{if hasNDI .Sources}}
+  <form method="post" action="/select">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <input type="hidden" name="back" value="ndi">
+  <div class="rn-cards">
+  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}{{$live := eq .Name $o.Showing}}
+    <article class="rn-card rn-svc{{if $live}} on{{end}}">
+      <div class="rn-card-head"><h3 title="{{.Name}}">{{$n.Source}}</h3>{{if $live}}<span class="rn-pill ok">Live</span>{{end}}</div>
+      <dl class="rn-kv">
+        {{if $n.Host}}<dt>Computer</dt><dd>{{$n.Host}}</dd>{{end}}
+        {{with index $.NDIAddrs .Name}}<dt>Address</dt><dd>{{.}}</dd>{{end}}
+        {{if $live}}{{if $o.Resolution}}<dt>Picture</dt><dd>{{$o.Resolution}}{{if $o.FrameRate}} at {{$o.FrameRate}} fps{{end}}</dd>{{end}}{{end}}
+      </dl>
+      <div class="rn-card-actions">{{if not $live}}<button type="submit" name="name" value="{{.Name}}" class="secondary small">Show</button>{{end}}</div>
+    </article>
+  {{end}}{{end}}
+  </div>
   </form>
-  {{end}}
+  {{else}}<p class="rn-muted">None found. NDI cameras and computers on this network appear here by themselves.</p>{{end}}
 </section>
 
-{{else if eq .Extra "media"}}{{with .Media}}{{$csrf := $.CSRF}}
-<section class="rn-card">
-  <h2>Storage</h2>
-  <div class="rn-meter" role="img" aria-label="{{.Used}} of {{.Quota}} used"><span class="rn-meter-{{.Percent}}"></span></div>
-  <p class="rn-muted rn-mt-s"><small>{{.Used}} of {{.Quota}} used by pictures · {{.Free}} free on the device. Uploads that would fill the device are refused.</small></p>
-</section>
-{{range .Areas}}{{$area := .Area}}
-<section class="rn-card">
-  <h2>{{.Title}}</h2>
-  <p class="rn-muted">{{.Help}}</p>
-  <form method="post" action="/media/upload" enctype="multipart/form-data" class="rn-upload">
-    <input type="hidden" name="csrf_token" value="{{$csrf}}">
-    <input type="hidden" name="area" value="{{.Area}}">
-    <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
-    <button type="submit">Upload</button>
-  </form>
-  {{if .Files}}
-  <ul class="rn-thumbs">
-    {{range .Files}}<li>
-      <img src="/media/{{$area}}/{{.Name}}" alt="" loading="lazy">
-      <div class="rn-thumb-meta"><span title="{{.Name}}">{{.Name}}</span><small class="rn-muted">{{.Size}}</small></div>
-      <form method="post" action="/media/delete">
-        <input type="hidden" name="csrf_token" value="{{$csrf}}">
-        <input type="hidden" name="area" value="{{$area}}">
-        <input type="hidden" name="name" value="{{.Name}}">
-        <button type="submit" class="secondary small" data-confirm="Delete {{.Name}}?">Delete</button>
-      </form>
-    </li>{{end}}
-  </ul>
-  {{else}}<p class="rn-muted rn-mt">Nothing here yet.</p>{{end}}
-</section>
-{{end}}{{end}}
+{{else if eq .Extra "slides"}}{{with .Media}}{{template "media-storage" .}}{{template "media-area" (mediaArea . "slides" $.CSRF)}}{{end}}
 
 {{else if eq .Extra "device"}}{{$o := .Over}}
 <div class="rn-grid two">

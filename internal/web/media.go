@@ -45,6 +45,24 @@ type mediaPage struct {
 	Areas             []mediaArea
 }
 
+// mediaAreaData is one area of mp for the "media-area" template.
+func mediaAreaData(mp *mediaPage, area, csrf string) map[string]any {
+	for _, a := range mp.Areas {
+		if a.Area == area {
+			return map[string]any{"Area": a, "CSRF": csrf}
+		}
+	}
+	return map[string]any{"Area": nil, "CSRF": csrf}
+}
+
+// mediaPagePath is the page that holds area's pictures.
+func mediaPagePath(area string) string {
+	if area == media.Pictures {
+		return "/display/idle"
+	}
+	return "/display/slides"
+}
+
 func (s *Server) mediaView() *mediaPage {
 	l := s.o.Media
 	if l == nil {
@@ -59,8 +77,7 @@ func (s *Server) mediaView() *mediaPage {
 		}
 	}
 	for _, a := range []mediaArea{
-		{Area: media.Slides, Title: "Slides", Help: "Shown one after another, in name order, when the Slides source is selected."},
-		{Area: media.Pictures, Title: "Logos and backgrounds", Help: "Pick one as the logo or background on the Idle screen page."},
+		{Area: media.Slides, Title: "Pictures", Help: "Shown in name order."},
 	} {
 		fs, _ := l.List(a.Area)
 		for _, f := range fs {
@@ -93,7 +110,7 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 		if code != "" {
 			v.Set("error", code)
 		}
-		http.Redirect(w, r, "/display/media?"+v.Encode(), http.StatusSeeOther)
+		http.Redirect(w, r, mediaPagePath(r.FormValue("area"))+"?"+v.Encode(), http.StatusSeeOther)
 	}
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		var tooBig *http.MaxBytesError
@@ -142,11 +159,11 @@ func (s *Server) mediaDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	area, name := r.PostFormValue("area"), r.PostFormValue("name")
 	if err := s.o.Media.Delete(area, name); err != nil {
-		http.Redirect(w, r, "/display/media?error="+mediaErrCode(err), http.StatusSeeOther)
+		http.Redirect(w, r, mediaPagePath(area)+"?error="+mediaErrCode(err), http.StatusSeeOther)
 		return
 	}
 	s.log.Info("media deleted", "area", area, "file", name, "ip", auth.ClientIP(r))
-	http.Redirect(w, r, "/display/media?msg=deleted", http.StatusSeeOther)
+	http.Redirect(w, r, mediaPagePath(area)+"?msg=deleted", http.StatusSeeOther)
 }
 
 // mediaFile serves a stored picture as a thumbnail, sandboxed so a script

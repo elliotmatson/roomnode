@@ -68,8 +68,8 @@ type Field struct {
 	Columns []Field `json:"columns,omitempty"`
 	// Advanced fields are tucked away under "More settings".
 	Advanced bool `json:"advanced,omitempty"`
-	// Upload, on a "select" of pictures, adds an Upload button next to it
-	// that saves a picture to this media area and picks it.
+	// Upload, on a "select" or "picture" field of pictures, adds an Upload
+	// button that saves a picture to this media area and picks it.
 	Upload string `json:"upload,omitempty"`
 	// ShowIf, "key=value" or "key=v1|v2", shows the field only while
 	// another field of the same form has one of those values.
@@ -80,6 +80,10 @@ type Field struct {
 type Option struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
+	// Image (a picture's URL) or Swatch (a CSS colour) is shown for the
+	// choice in a "picture" field.
+	Image  string `json:"image,omitempty"`
+	Swatch string `json:"swatch,omitempty"`
 }
 
 // Int returns a pointer to n, for Field.Min and Field.Max.

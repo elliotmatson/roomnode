@@ -5,9 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/elliotmatson/roomnode/internal/mdns"
 )
 
 // ServiceName is the DNS-SD service NDI senders advertise.
@@ -59,6 +62,25 @@ func (m MDNSBrowser) Browse(ctx context.Context) ([]string, error) {
 		}
 	}
 	return keys(seen), nil
+}
+
+// BrowseAddrs implements AddrBrowser: the senders found, each with its
+// address ("ip:port", or "" when no reply gave one).
+func (m MDNSBrowser) BrowseAddrs(ctx context.Context) (map[string]string, error) {
+	window := m.Window
+	if window <= 0 {
+		window = 2 * time.Second
+	}
+	found, err := mdns.Browse(ctx, "_ndi._tcp", window)
+	out := map[string]string{}
+	for _, in := range found {
+		addr := ""
+		if in.Addr != "" && in.Port > 0 {
+			addr = net.JoinHostPort(in.Addr, strconv.Itoa(in.Port))
+		}
+		out[in.Name] = addr
+	}
+	return out, err
 }
 
 func buildQuery(name string) []byte {

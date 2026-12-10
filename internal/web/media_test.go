@@ -52,9 +52,12 @@ func TestMediaUploadListDelete(t *testing.T) {
 	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "msg=uploaded") {
 		t.Fatalf("upload: %d %s", resp.StatusCode, loc)
 	}
-	_, body := e.do("GET", "/display/media", nil, nil)
+	if !strings.HasPrefix(resp.Header.Get("Location"), "/display/slides?") {
+		t.Fatalf("upload should go back to the Slides page: %s", resp.Header.Get("Location"))
+	}
+	_, body := e.do("GET", "/display/slides", nil, nil)
 	if !strings.Contains(body, `/media/slides/Welcome.png`) {
-		t.Fatal("media page should list the upload")
+		t.Fatal("slides page should list the upload")
 	}
 	resp, _ = e.do("GET", "/media/slides/Welcome.png", nil, nil)
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {

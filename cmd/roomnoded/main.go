@@ -309,6 +309,7 @@ func main() {
 		RestartDisplay: mgr.Restart,
 		Reboot:         reboot,
 		RefreshSources: disc.Refresh,
+		NDIAddrs:       disc.Addrs,
 		Log:            log,
 	}
 	if dm != nil {

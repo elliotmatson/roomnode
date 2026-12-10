@@ -67,7 +67,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Same as the device name"},
 		}, releaseFields("Companion Satellite")...),
 		Extra: func(_ context.Context, _ Env, _ SatelliteSettings) any {
-			return webPage{Label: "Open Satellite's page", Port: satelliteWebPort}
+			return webPage{Label: "Open Satellite", Port: satelliteWebPort}
 		},
 		Validate: func(s *SatelliteSettings) error {
 			if err := s.ReleaseChoice.Check(); err != nil {

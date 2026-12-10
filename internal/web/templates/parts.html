@@ -37,16 +37,90 @@
 </div>
 {{end}}
 
-{{define "tiles"}}
-<form method="post" action="/select" class="rn-tiles rn-mt">
+{{define "tiles"}}{{$sel := .Over.Selected}}
+<form method="post" action="/select" class="rn-mt">
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-  {{if eq .Extra "sources"}}<input type="hidden" name="back" value="sources">{{end}}
-  {{range .Sources}}
-  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $.Over.Selected}} active{{end}}" data-source="{{.Name}}">
+  {{if .Extra}}<input type="hidden" name="back" value="{{.Extra}}">{{end}}
+  <div class="rn-tiles">
+  {{range .Sources}}{{if ne (print .Kind) "ndi"}}
+  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $sel}} active{{end}}" data-source="{{.Name}}">
     {{.Name}}<small>{{if eq .Target "roomnode:test-pattern"}}Colour bars and grid{{else}}{{template "kind" .Kind}}{{end}}</small>
   </button>
+  {{end}}{{end}}
+  </div>
+  {{if hasNDI .Sources}}
+  <h3 class="rn-group-label">NDI</h3>
+  <div class="rn-tiles">
+  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}
+  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $sel}} active{{end}}" data-source="{{.Name}}" title="{{.Name}}">
+    {{$n.Source}}<small>{{if $n.Host}}{{$n.Host}}{{else}}NDI{{end}}</small>
+  </button>
+  {{end}}{{end}}
+  </div>
   {{end}}
 </form>
 {{end}}
 
 {{define "kind"}}{{if eq (print .) "ndi"}}NDI video{{else if eq (print .) "airplay"}}Phones and Macs{{else if eq (print .) "web"}}Web page{{else if eq (print .) "slides"}}Pictures{{else if eq (print .) "idle"}}Clock and message{{else}}{{.}}{{end}}{{end}}
+
+{{define "live"}}{{$o := .Over}}
+<section class="rn-card rn-hero" data-poll="/api/overview">
+  <div class="rn-hero-pic">
+    {{if .HasScreen}}<img class="rn-preview" src="/api/screen.jpg" alt="Picture of what the screen is showing" data-refresh="3000">
+    {{else}}<div class="rn-preview rn-preview-none"><span class="rn-muted">No live picture on this device</span></div>{{end}}
+  </div>
+  <div class="rn-hero-info">
+    <div class="rn-card-head">
+      <h2>Live</h2>
+      <span class="rn-pill {{if $o.Connected}}ok{{else}}warn{{end}}" data-dot="connected"><span data-k="signal">{{$o.SignalText}}</span></span>
+    </div>
+    <p class="rn-hero-now" data-k="showing">{{$o.Showing}}</p>
+    <p class="rn-muted" data-k="reason">{{$o.Reason}}</p>
+    <dl class="rn-kv">
+      {{if ne $o.Showing $o.Selected}}<dt>Chosen</dt><dd data-k="selected">{{$o.Selected}}</dd>{{end}}
+      <dt>Picture</dt><dd><span data-k="resolution">{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</span>{{if $o.FrameRate}} at <span data-k="frame_rate">{{$o.FrameRate}}</span> fps{{end}}</dd>
+    </dl>
+    {{with $o.AirPlay}}
+    <div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>
+      <span class="rn-muted">AirPlay code for <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
+      <span class="rn-big" data-k="airplay.code">{{.Code}}</span>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
+{{define "media-storage"}}
+<section class="rn-card">
+  <h2>Storage</h2>
+  <div class="rn-meter" role="img" aria-label="{{.Used}} of {{.Quota}} used"><span class="rn-meter-{{.Percent}}"></span></div>
+  <p class="rn-muted rn-mt-s"><small>{{.Used}} of {{.Quota}} used by pictures · {{.Free}} free on the device.</small></p>
+</section>
+{{end}}
+
+{{define "media-area"}}{{$csrf := .CSRF}}{{with .Area}}{{$area := .Area}}
+<section class="rn-card">
+  <h2>{{.Title}}</h2>
+  {{if .Help}}<p class="rn-muted">{{.Help}}</p>{{end}}
+  <form method="post" action="/media/upload" enctype="multipart/form-data" class="rn-upload">
+    <input type="hidden" name="csrf_token" value="{{$csrf}}">
+    <input type="hidden" name="area" value="{{.Area}}">
+    <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
+    <button type="submit">Upload</button>
+  </form>
+  {{if .Files}}
+  <ul class="rn-thumbs">
+    {{range .Files}}<li>
+      <img src="/media/{{$area}}/{{.Name}}" alt="" loading="lazy">
+      <div class="rn-thumb-meta"><span title="{{.Name}}">{{.Name}}</span><small class="rn-muted">{{.Size}}</small></div>
+      <form method="post" action="/media/delete">
+        <input type="hidden" name="csrf_token" value="{{$csrf}}">
+        <input type="hidden" name="area" value="{{$area}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit" class="secondary small" data-confirm="Delete {{.Name}}?">Delete</button>
+      </form>
+    </li>{{end}}
+  </ul>
+  {{else}}<p class="rn-muted rn-mt">None yet.</p>{{end}}
+</section>
+{{end}}{{end}}

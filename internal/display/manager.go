@@ -345,6 +345,8 @@ func playerKey(k sources.Kind, s Settings) any {
 	switch k {
 	case sources.KindNDI:
 		return s.VideoSink
+	case sources.KindWeb:
+		return s.WebZoom
 	case sources.KindAirPlay:
 		return [8]any{s.AirPlayEnabled, s.AirPlayName, s.Resolution, s.AirPlayFPS, s.AirPlayAccess, s.AirPlayPIN, s.AirPlayPassword, s.VideoSink}
 	}
@@ -835,7 +837,11 @@ func (m *Manager) applyOutput() {
 	if out == "" {
 		out = "*"
 	}
-	cmd := "output " + out + " transform " + map[int]string{0: "normal", 90: "90", 180: "180", 270: "270"}[m.set.Rotation]
+	tf := map[int]string{0: "normal", 90: "90", 180: "180", 270: "270"}[m.set.Rotation]
+	if m.set.Mirror {
+		tf = map[int]string{0: "flipped", 90: "flipped-90", 180: "flipped-180", 270: "flipped-270"}[m.set.Rotation]
+	}
+	cmd := "output " + out + " transform " + tf
 	if m.set.Resolution != "" {
 		res := m.set.Resolution
 		if i := strings.IndexByte(res, '@'); i > 0 {
@@ -984,7 +990,7 @@ func (m *Manager) Set(raw json.RawMessage) error {
 			m.rebuildPlayer(k)
 		}
 	}
-	if prev.Output != s.Output || prev.Resolution != s.Resolution || prev.Rotation != s.Rotation {
+	if prev.Output != s.Output || prev.Resolution != s.Resolution || prev.Rotation != s.Rotation || prev.Mirror != s.Mirror {
 		m.outputApplied = false // re-applied by layout
 	}
 	if err := m.reconcile(); err != nil {
@@ -1257,7 +1263,11 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, Access: s.AirPlayAccess, PIN: s.AirPlayPIN, Password: s.AirPlayPassword, Stdbuf: stdbuf,
 			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
-		return players.NewChromium(kind, chromium(string(kind)), common)
+		cfg := chromium(string(kind))
+		if kind == sources.KindWeb && s.WebZoom > 0 && s.WebZoom != 100 {
+			cfg.ExtraArgs = append(cfg.ExtraArgs, "--force-device-scale-factor="+strconv.FormatFloat(float64(s.WebZoom)/100, 'f', -1, 64))
+		}
+		return players.NewChromium(kind, cfg, common)
 	case sources.KindNDI:
 		return players.NewNDI(players.NDIConfig{Command: m.opt.NDIViewerCmd, Sink: gstSink(s.VideoSink, sources.KindNDI)}, common)
 	}

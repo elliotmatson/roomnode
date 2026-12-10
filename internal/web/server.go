@@ -117,6 +117,8 @@ type Options struct {
 	RestartDisplay func() error
 	Reboot         func() error
 	RefreshSources func()
+	// NDIAddrs gives the address ("ip:port") of each NDI source found.
+	NDIAddrs func() map[string]string
 	// NetworkPending reports new network settings waiting to be confirmed
 	// (and until when); ConfirmNetwork keeps them. nil: not offered.
 	NetworkPending func() (time.Time, bool)
@@ -150,7 +152,7 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel}
+	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel, "ndiName": ndiName, "hasNDI": hasNDI, "mediaArea": mediaAreaData}
 	for _, p := range []string{"login", "setup", "overview", "page", "error", "services", "diagnostics"} {
 		t, err := ui.Templates(template.New("").Funcs(funcs))
 		if err == nil {
@@ -186,6 +188,10 @@ func (s *Server) Handler() http.Handler {
 		prot.HandleFunc("POST "+p, s.specSubmit)
 	}
 	prot.HandleFunc("GET /sections/{name}", s.oldSectionPage)
+	// Media's pictures moved to the Slides and Idle screen pages.
+	prot.HandleFunc("GET /display/media", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/display/slides", http.StatusMovedPermanently)
+	})
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
@@ -275,12 +281,16 @@ type page struct {
 	Session       *auth.Session
 	CSRF          string
 	Error, Notice string
-	MinPassword   int
+	// Identifying highlights the Identify button for its 15 seconds.
+	Identifying bool
+	MinPassword int
 
 	Extra   string
 	Blocks  []*block
 	Over    *overviewJSON
 	Sources []sources.Source
+	// NDIAddrs: each NDI source's address, on the NDI page.
+	NDIAddrs map[string]string
 	// Feature switches.
 	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
 	PasswordErrors                                            map[string]string
@@ -299,11 +309,11 @@ type page struct {
 // Display groups, in tab order.
 var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 	{display.GroupAirPlay, "airplay", "AirPlay", "Let people mirror an iPhone, iPad or Mac to this screen, like an Apple TV."},
-	{display.GroupWeb, "web", "Web page", "A web page to show full screen when the Web source is selected."},
-	{display.GroupSlides, "slides", "Slides", "Pictures shown one after another when the Slides source is selected."},
-	{display.GroupNDI, "ndi", "NDI", "Show video from NDI cameras and computers on the network."},
-	{display.GroupIdle, "idle", "Idle screen", "What the screen shows when nothing else is selected: a clock, a message and, if you like, this device's name and address."},
-	{display.GroupOutput, "output", "Screen output", "How the picture is sent to the TV or projector."},
+	{display.GroupWeb, "web", "Web page", "A web page shown full screen."},
+	{display.GroupSlides, "slides", "Slides", "Pictures shown one after another."},
+	{display.GroupNDI, "ndi", "NDI", "Video from NDI cameras and computers on the network."},
+	{display.GroupIdle, "idle", "Idle screen", "A clock, shown when nothing else is selected."},
+	{display.GroupOutput, "output", "Output", "How the picture is sent to the TV or projector."},
 }
 
 // core sections have their own place in the tabs; every other section
@@ -311,8 +321,8 @@ var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true, "updates": true}
 
 func (s *Server) specs() []pageSpec {
-	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Sources", Extra: "sources",
-		Intro: "Choose what the screen shows. Companion and the orchestrator can switch it too."}}
+	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Live", Extra: "sources",
+		Intro: "What the screen shows. Companion and the orchestrator can switch it too."}}
 	groups := map[string]bool{}
 	ungrouped := false
 	if sec, ok := s.o.Store.Section("display"); ok {
@@ -329,19 +339,15 @@ func (s *Server) specs() []pageSpec {
 	for _, g := range displayGroups {
 		p := pageSpec{Path: "/display/" + g.Slug, Nav: "Display", Title: g.Title, Intro: g.Intro, Extra: g.Slug}
 		if g.Group == display.GroupNDI && hasNDI {
-			p.Blocks = append(p.Blocks, blockSpec{Section: "ndi", Title: "NDI support",
-				Intro: "NDI needs NDI's own software. roomnode downloads it from NDI once you accept their license."})
+			p.Blocks = append(p.Blocks, blockSpec{Section: "ndi", Title: "NDI software"})
 		}
 		if groups[g.Group] {
 			p.Blocks = append(p.Blocks, blockSpec{Section: "display", Group: g.Group})
 		}
-		if len(p.Blocks) > 0 {
+		// Slides holds the slide pictures even without its settings.
+		if len(p.Blocks) > 0 || (g.Group == display.GroupSlides && s.o.Media != nil) {
 			out = append(out, p)
 		}
-	}
-	if s.o.Media != nil {
-		out = append(out, pageSpec{Path: "/display/media", Nav: "Display", Title: "Media", Extra: "media",
-			Intro: "Pictures stored on this device: slides for the Slides source, and logos and backgrounds for the idle screen."})
 	}
 	if ungrouped {
 		out = append(out, pageSpec{Path: "/settings/display", Nav: "Display", Title: "Display settings",
@@ -399,7 +405,7 @@ func (s *Server) spec(path string) (pageSpec, bool) {
 // grouped by pageSpec.Nav: Display under Screen, add-ons under Services,
 // System under Device.
 func (s *Server) tabs(path string) []tab {
-	screen := tab{Label: "Screen"}
+	screen := tab{Label: "Sources"}
 	services := tab{Href: "/services", Label: "Services", Sub: []navItem{{Href: "/services", Label: "All services"}}}
 	device := tab{Href: "/system", Label: "Device"}
 	for _, p := range s.specs() {
@@ -429,7 +435,7 @@ func (s *Server) tabs(path string) []tab {
 				t.Sub[j].Active, t.Active = true, true
 			}
 		}
-		if path == "/display/" && t.Label == "Screen" {
+		if path == "/display/" && t.Label == "Sources" {
 			t.Active = true
 		}
 	}
@@ -675,7 +681,7 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 	case "reboot":
 		p.Notice = "The device is restarting. This page will work again in about a minute."
 	case "refresh":
-		p.Notice = "Looking for NDI sources…"
+		p.Notice = "Refreshing…"
 	case "setup":
 		p.Notice = "Password saved. Now choose what this screen shows."
 	case "net-kept":
@@ -687,7 +693,7 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 	case "deleted":
 		p.Notice = "Deleted."
 	case "ndi-setup":
-		p.Notice = "To show NDI video, roomnode needs NDI's software first. Tick \"I accept NDI's license\" below and save: it downloads (about 70 MB), then you can pick the NDI source again."
+		p.Notice = "NDI video needs NDI's software. Accept the license below and save."
 	}
 	p.Error = errorText(r.URL.Query().Get("error"))
 	s.render(w, http.StatusOK, "page", p)
@@ -704,7 +710,7 @@ type formState struct {
 func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	p := s.newPage(r, sp.Title)
 	p.Intro, p.Extra = sp.Intro, sp.Extra
-	if sp.Extra == "media" {
+	if sp.Extra == "slides" && s.o.Media != nil {
 		p.Media = s.mediaView()
 	}
 	if sp.Extra == "device" && s.o.Updates != nil {
@@ -743,6 +749,9 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	}
 	switch sp.Extra {
 	case "sources", "ndi":
+		if sp.Extra == "ndi" && s.o.NDIAddrs != nil {
+			p.NDIAddrs = s.o.NDIAddrs()
+		}
 		p.Sources = s.o.Sources.List()
 		sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 		p.Over = s.overviewData(r.Context(), false)
@@ -961,7 +970,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 	switch r.URL.Query().Get("msg") {
 	case "identify":
-		p.Notice = "Look at the screen: it is showing this device's name."
+		p.Identifying = true // the Identify button is highlighted instead
 	}
 	p.Error = errorText(r.URL.Query().Get("error"))
 	for name, e := range s.o.Store.LoadErrors() {
@@ -1132,13 +1141,14 @@ func (s *Server) needsNDI(name string) bool {
 
 const noPreviewSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
 	`<rect width="960" height="540" fill="#1D1C18"/>` +
-	`<text x="480" y="270" fill="#C9C2B3" font-family="Archivo,system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available right now</text>` +
+	`<text x="480" y="270" fill="#C9C2B3" font-family="Archivo,system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available</text>` +
 	`</svg>`
 
 func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {
 	back := "/"
-	if r.PostFormValue("back") == "sources" {
-		back = "/display/sources"
+	switch r.PostFormValue("back") {
+	case "sources", "ndi":
+		back = "/display/" + r.PostFormValue("back")
 	}
 	if s.needsNDI(r.PostFormValue("name")) {
 		http.Redirect(w, r, "/display/ndi?msg=ndi-setup", http.StatusSeeOther)
@@ -1384,4 +1394,24 @@ func (s *Server) apiIdentify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"success": true})
+}
+
+// NDIName is an NDI source name split into its parts: senders are named
+// "HOST (SOURCE)", e.g. "STUDIO-PC (Camera 1)".
+type NDIName struct{ Host, Source string }
+
+func ndiName(name string) NDIName {
+	if i := strings.LastIndex(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
+		return NDIName{Host: name[:i], Source: name[i+2 : len(name)-1]}
+	}
+	return NDIName{Source: name}
+}
+
+func hasNDI(list []sources.Source) bool {
+	for _, s := range list {
+		if s.Kind == sources.KindNDI {
+			return true
+		}
+	}
+	return false
 }
