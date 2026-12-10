@@ -107,11 +107,29 @@
     <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
     <button type="submit">Upload</button>
   </form>
-  {{if .Files}}
-  <ul class="rn-thumbs">
-    {{range .Files}}<li>
-      <img src="/media/{{$area}}/{{.Name}}" alt="" loading="lazy">
-      <div class="rn-thumb-meta"><span title="{{.Name}}">{{.Name}}</span><small class="rn-muted">{{.Size}}</small></div>
+  {{if .Files}}{{$first := index .Files 0}}
+  <div class="rn-carousel" data-carousel>
+    <div class="rn-carousel-stage{{if $first.Off}} rn-off{{end}}">
+      <img src="/media/{{$area}}/{{$first.Name}}" alt="" data-carousel-img>
+      <span class="rn-badge warn" data-carousel-off>Off</span>
+    </div>
+    <div class="rn-carousel-bar">
+      <button type="button" class="secondary" data-carousel-prev aria-label="Previous picture">‹</button>
+      <span class="rn-carousel-caption" aria-live="polite"><span data-carousel-count>1 of {{len .Files}}</span> · <span data-carousel-name title="{{$first.Name}}">{{$first.Name}}</span></span>
+      <button type="button" class="secondary" data-carousel-next aria-label="Next picture">›</button>
+    </div>
+  </div>
+  <ul class="rn-slides" data-slide-list>
+    {{range .Files}}<li class="{{if .Off}}rn-off{{end}}" data-src="/media/{{$area}}/{{.Name}}" data-name="{{.Name}}">
+      <button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="/media/{{$area}}/{{.Name}}" alt="" loading="lazy"></button>
+      <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span><small class="rn-muted">{{.Size}}</small></div>
+      <form method="post" action="/media/off" class="rn-slide-on">
+        <input type="hidden" name="csrf_token" value="{{$csrf}}">
+        <input type="hidden" name="area" value="{{$area}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <label class="rn-switch"><input type="checkbox" name="on" value="1"{{if not .Off}} checked{{end}} aria-label="Show {{.Name}}" data-slide-on><span></span></label>
+        <noscript><button type="submit" class="secondary small">Save</button></noscript>
+      </form>
       <form method="post" action="/media/delete">
         <input type="hidden" name="csrf_token" value="{{$csrf}}">
         <input type="hidden" name="area" value="{{$area}}">

@@ -205,6 +205,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("PUT /system/update/bundle", s.updateUpload)
 	prot.HandleFunc("GET /api/update", s.apiUpdate)
 	prot.HandleFunc("POST /media/delete", s.mediaDelete)
+	prot.HandleFunc("POST /media/off", s.mediaOff)
 	prot.HandleFunc("GET /media/{area}/{name}", s.mediaFile)
 
 	prot.HandleFunc("GET /api/session", s.apiSession)

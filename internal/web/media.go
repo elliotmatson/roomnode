@@ -77,7 +77,7 @@ func (s *Server) mediaView() *mediaPage {
 		}
 	}
 	for _, a := range []mediaArea{
-		{Area: media.Slides, Title: "Pictures", Help: "Shown in name order."},
+		{Area: media.Slides, Title: "Pictures", Help: "Shown in name order. Turn one off to skip it without deleting it."},
 	} {
 		fs, _ := l.List(a.Area)
 		for _, f := range fs {
@@ -164,6 +164,34 @@ func (s *Server) mediaDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("media deleted", "area", area, "file", name, "ip", auth.ClientIP(r))
 	http.Redirect(w, r, mediaPagePath(area)+"?msg=deleted", http.StatusSeeOther)
+}
+
+// mediaOff turns a slide off (kept, but left out of the slideshow) or back
+// on: "on" set means on. Answers JSON to the dashboard's switch, or goes
+// back to the page.
+func (s *Server) mediaOff(w http.ResponseWriter, r *http.Request) {
+	if s.o.Media == nil {
+		http.NotFound(w, r)
+		return
+	}
+	area, name := r.PostFormValue("area"), r.PostFormValue("name")
+	off := r.PostFormValue("on") == ""
+	err := s.o.Media.SetOff(area, name, off)
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": errorText(mediaErrCode(err))})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"off": off})
+	} else if err != nil {
+		http.Redirect(w, r, mediaPagePath(area)+"?error="+mediaErrCode(err), http.StatusSeeOther)
+		return
+	} else {
+		http.Redirect(w, r, mediaPagePath(area), http.StatusSeeOther)
+	}
+	if err == nil {
+		s.log.Info("slide turned "+map[bool]string{true: "off", false: "on"}[off], "area", area, "file", name, "ip", auth.ClientIP(r))
+	}
 }
 
 // mediaFile serves a stored picture as a thumbnail, sandboxed so a script

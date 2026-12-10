@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/qr"
 	"github.com/elliotmatson/roomnode/internal/ui"
 )
@@ -205,9 +206,10 @@ func (m *Manager) slidesList(w http.ResponseWriter, _ *http.Request) {
 	s := m.settings()
 	var imgs []string
 	entries, _ := os.ReadDir(s.SlidesDir)
+	off := media.Hidden(s.SlidesDir)
 	for _, e := range entries {
 		n := e.Name()
-		if !e.IsDir() && !strings.HasPrefix(n, ".") && slices.Contains(imageExt, strings.ToLower(filepath.Ext(n))) {
+		if !e.IsDir() && !strings.HasPrefix(n, ".") && !off[n] && slices.Contains(imageExt, strings.ToLower(filepath.Ext(n))) {
 			imgs = append(imgs, n)
 		}
 	}

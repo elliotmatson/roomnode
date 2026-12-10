@@ -8,6 +8,7 @@ package media
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,6 +54,8 @@ type File struct {
 	Path     string    `json:"path"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
+	// Off: kept but left out of the slideshow (HiddenFile).
+	Off bool `json:"off,omitempty"`
 }
 
 // Usage is how much space media uses.
@@ -97,6 +100,7 @@ func (l *Library) List(area string) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
+	off := Hidden(dir)
 	var out []File
 	for _, e := range entries {
 		n := e.Name()
@@ -107,7 +111,7 @@ func (l *Library) List(area string) ([]File, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, File{Area: area, Name: n, Path: filepath.Join(dir, n), Size: info.Size(), Modified: info.ModTime()})
+		out = append(out, File{Area: area, Name: n, Path: filepath.Join(dir, n), Size: info.Size(), Modified: info.ModTime(), Off: off[n]})
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out, nil
@@ -207,7 +211,76 @@ func (l *Library) Delete(area, name string) error {
 	if err != nil {
 		return err
 	}
-	return os.Remove(p)
+	if err := os.Remove(p); err != nil {
+		return err
+	}
+	return l.SetOff(area, name, false)
+}
+
+// HiddenFile, in a folder, lists the pictures turned off there: one JSON
+// array of names. The dot keeps it out of List and the slideshow.
+const HiddenFile = ".off.json"
+
+// Hidden returns the names turned off in dir.
+func Hidden(dir string) map[string]bool {
+	b, err := os.ReadFile(filepath.Join(dir, HiddenFile))
+	if err != nil {
+		return nil
+	}
+	var names []string
+	if json.Unmarshal(b, &names) != nil {
+		return nil
+	}
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		m[n] = true
+	}
+	return m
+}
+
+// SetOff turns a picture off (left out of the slideshow) or back on. Names
+// of pictures that are gone are dropped from the list on the way.
+func (l *Library) SetOff(area, name string, off bool) error {
+	dir, ok := l.dirs[area]
+	if !ok {
+		return ErrArea
+	}
+	if off {
+		if _, err := l.Path(area, name); err != nil {
+			return err
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := Hidden(dir)
+	if m == nil {
+		m = map[string]bool{}
+	}
+	if off {
+		m[name] = true
+	} else {
+		delete(m, name)
+	}
+	var names []string
+	for n := range m {
+		if fi, err := os.Stat(filepath.Join(dir, n)); err == nil && fi.Mode().IsRegular() {
+			names = append(names, n)
+		}
+	}
+	p := filepath.Join(dir, HiddenFile)
+	if len(names) == 0 {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	sort.Strings(names)
+	b, _ := json.Marshal(names)
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
 }
 
 func pictureExt(head []byte) (string, bool) {

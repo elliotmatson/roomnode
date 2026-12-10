@@ -361,3 +361,52 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
   });
   window.addEventListener('resize', function () { rows.forEach(mark); });
 })();
+
+// Slides page: the preview steps through the list (‹ ›, arrow keys, a
+// thumbnail); each slide's switch turns it on or off without a reload.
+(function () {
+  var box = document.querySelector('[data-carousel]'), list = document.querySelector('[data-slide-list]');
+  if (!box || !list) return;
+  var stage = box.querySelector('.rn-carousel-stage'), img = box.querySelector('[data-carousel-img]');
+  var count = box.querySelector('[data-carousel-count]'), label = box.querySelector('[data-carousel-name]');
+  var i = 0;
+  function rows() { return Array.prototype.slice.call(list.children); }
+  function show(n) {
+    var r = rows();
+    if (!r.length) { box.hidden = true; return; }
+    i = (n + r.length) % r.length;
+    var li = r[i];
+    img.src = li.getAttribute('data-src');
+    count.textContent = (i + 1) + ' of ' + r.length;
+    label.textContent = label.title = li.getAttribute('data-name');
+    stage.classList.toggle('rn-off', li.classList.contains('rn-off'));
+    r.forEach(function (x) { x.classList.toggle('rn-current', x === li); });
+  }
+  box.querySelector('[data-carousel-prev]').addEventListener('click', function () { show(i - 1); });
+  box.querySelector('[data-carousel-next]').addEventListener('click', function () { show(i + 1); });
+  box.tabIndex = 0;
+  box.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowLeft') { show(i - 1); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { show(i + 1); e.preventDefault(); }
+  });
+  list.addEventListener('click', function (e) {
+    var t = e.target.closest('.rn-slide-thumb');
+    if (!t) return;
+    show(rows().indexOf(t.closest('li')));
+    box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  list.addEventListener('change', function (e) {
+    var sw = e.target.closest('[data-slide-on]');
+    if (!sw) return;
+    var form = sw.form, li = form.closest('li'), on = sw.checked;
+    var body = new URLSearchParams(new FormData(form));
+    fetch(form.action, { method: 'POST', body: body, credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error(); })
+      .then(function () {
+        li.classList.toggle('rn-off', !on);
+        if (rows()[i] === li) stage.classList.toggle('rn-off', !on);
+      })
+      .catch(function () { sw.checked = !on; alert("Couldn't change " + li.getAttribute('data-name') + '.'); });
+  });
+  show(0);
+})();

@@ -74,8 +74,11 @@ Each source has its own page under **Sources**:
   every minute up to once a day (for dashboards that don't update
   themselves). Zoom and Refresh never apply to the test pattern.
 - **Slides**: the pictures (upload them here; they're shown in name order),
-  how long each stays up, and the transition. The storage bar shows how much
-  room is left on the device.
+  how long each stays up, and the transition. A preview at the top steps
+  through the pictures with ‹ and › (or a thumbnail in the list). In the
+  list, each picture's switch turns it off to skip it in the slideshow
+  without deleting it, and **Delete** removes it. The storage bar shows how
+  much room is left on the device.
 - **NDI**: a card for each NDI source found on the network, with the
   computer it comes from and its address; the one on screen also shows its
   resolution and frame rate. **Show** puts it on screen, and **Refresh**

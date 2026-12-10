@@ -451,9 +451,10 @@ func TestSetValidation(t *testing.T) {
 func TestPages(t *testing.T) {
 	dir := t.TempDir()
 	setMediaRoot(t, filepath.Dir(dir))
-	for _, f := range []string{"b.png", "a.jpg", "notes.txt", ".hidden.png"} {
+	for _, f := range []string{"b.png", "a.jpg", "c.png", "notes.txt", ".hidden.png"} {
 		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
 	}
+	os.WriteFile(filepath.Join(dir, ".off.json"), []byte(`["c.png"]`), 0o644) // turned off
 	m := New(Options{Compositor: &fakeComp{}})
 	if err := m.Set(json.RawMessage(`{"slides_dir":` + jsonString(dir) + `,"slides_interval":7,"idle_message":"Welcome"}`)); err != nil {
 		t.Fatal(err)

@@ -81,3 +81,45 @@ func TestSaveRejects(t *testing.T) {
 		t.Fatalf("full: %v", err)
 	}
 }
+
+func TestSetOff(t *testing.T) {
+	l := newLib(t, 10<<30)
+	for _, n := range []string{"a.png", "b.png"} {
+		if _, err := l.Save(Slides, n, bytes.NewReader(pngBytes(t))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.SetOff(Slides, "b.png", true); err != nil {
+		t.Fatal(err)
+	}
+	fs, _ := l.List(Slides)
+	if len(fs) != 2 || fs[0].Off || !fs[1].Off {
+		t.Fatalf("%+v", fs)
+	}
+	dir, _ := l.Dir(Slides)
+	if !Hidden(dir)["b.png"] {
+		t.Fatal("b.png not in the off list")
+	}
+	if err := l.SetOff(Slides, "missing.png", true); !errors.Is(err, ErrNoFile) {
+		t.Fatalf("missing: %v", err)
+	}
+	if err := l.SetOff(Slides, "../x.png", true); err == nil {
+		t.Fatal("path accepted")
+	}
+	// Deleting a picture drops it from the list; an empty list removes the file.
+	if err := l.Delete(Slides, "b.png"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, HiddenFile)); !os.IsNotExist(err) {
+		t.Fatalf("off list left behind: %v", err)
+	}
+	if err := l.SetOff(Slides, "a.png", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetOff(Slides, "a.png", false); err != nil {
+		t.Fatal(err)
+	}
+	if fs, _ := l.List(Slides); fs[0].Off {
+		t.Fatal("a.png still off")
+	}
+}
