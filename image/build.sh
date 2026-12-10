@@ -81,6 +81,16 @@ beszel_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL
 tar -xzf "$beszel_tgz" -C "$stage/usr/bin" beszel-agent
 chmod 0755 "$stage/usr/bin/beszel-agent"
 
+# Beszel hub (beszel-hub.service, off until enabled), same release.
+case "$goarch" in
+  amd64) beszel_hub_sum=7d0b8d9547e36aa05230763fed3d9b75fb5a72e37b9d813712ba1c0c21fed045 ;;
+  arm64) beszel_hub_sum=884f8b16b80032f2782ceead2cae8aaab020232d7277e724cd17bca2b8ef8327 ;;
+esac
+echo "==> beszel hub $BESZEL_VERSION linux/$goarch"
+beszel_hub_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL_VERSION/beszel_linux_$goarch.tar.gz" "$beszel_hub_sum")
+tar -xzf "$beszel_hub_tgz" -C "$stage/usr/bin" beszel
+chmod 0755 "$stage/usr/bin/beszel"
+
 # uxplay source for mkosi.build.chroot (see there for why it isn't Debian's).
 # Pinned to an upstream commit after 1.73.7: 1.73.7 rejects every AirPlay
 # code ("client_proof_len 20 invalid": it wanted a 64-byte SRP proof where

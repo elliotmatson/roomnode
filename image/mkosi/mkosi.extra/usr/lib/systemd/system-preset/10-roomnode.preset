@@ -27,3 +27,4 @@ disable nut-driver.target
 disable tailscaled.service
 disable usbipd.service
 disable beszel-agent.service
+disable beszel-hub.service

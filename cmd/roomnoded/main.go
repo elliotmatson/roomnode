@@ -255,6 +255,7 @@ func main() {
 		env = helperEnv(ctx, log, *addonHelper)
 	}
 	env.Log = log
+	env.DashboardPort = portOf(*webAddr)
 	addonSections := addons.All(env)
 	addons.AdoptAll(ctx, addonSections)
 	go addons.RunAutoUpdates(ctx, addonSections, idleZone, log)

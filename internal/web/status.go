@@ -124,7 +124,21 @@ func addonStatus(v *statusView, m, unit map[string]any) {
 		if ips := list(x["ips"]); len(ips) > 0 {
 			v.Rows = append(v.Rows, InfoRow{"Addresses", strings.Join(ips, ", ")})
 		}
-		v.Rows = append(v.Rows, flatten(x, "backend_state", "dns_name", "ips", "login_url")...)
+		if shared, ok := x["shared"].([]any); ok {
+			for _, a := range shared {
+				if m, ok := a.(map[string]any); ok {
+					val := str(m["url"])
+					if pub, _ := m["public"].(bool); pub {
+						val += " (public)"
+					}
+					v.Rows = append(v.Rows, InfoRow{str(m["name"]), val})
+				}
+			}
+		}
+		if s := str(x["share_error"]); s != "" && v.Error == "" {
+			v.Error = s
+		}
+		v.Rows = append(v.Rows, flatten(x, "backend_state", "dns_name", "ips", "login_url", "shared", "share_error")...)
 	}
 	if b, _ := m["adopted"].(bool); b {
 		v.Rows = append(v.Rows, InfoRow{"Note", "This service was already set up on the device; roomnode leaves it as it was until you save here."})

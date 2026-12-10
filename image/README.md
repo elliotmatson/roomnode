@@ -373,9 +373,10 @@ builds, as on Raspberry Pi OS.
 
 ### Third-party add-ons (downloaded on the device)
 
-The **Beszel agent** is baked in by `build.sh` from a pinned upstream release
-(`BESZEL_VERSION`, sha256 from the release's checksums file), with
-`beszel-agent.service` off until the add-on is enabled.
+The **Beszel agent** and **Beszel hub** are baked in by `build.sh` from a
+pinned upstream release (`BESZEL_VERSION`, sha256 from the release's checksums
+file), with `beszel-agent.service` and `beszel-hub.service` off until their
+add-ons are enabled. The hub keeps its data in `/var/lib/beszel-hub`.
 
 Bitfocus Companion and Companion Satellite are not in the image. When one is
 turned on, `roomnode-helper` downloads the release pinned in

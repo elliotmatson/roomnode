@@ -29,14 +29,17 @@ func All(env Env) []config.Section {
 	}
 	companion.SetPeers(peer)
 	satellite.SetPeers(peer)
+	tsEnv := env
+	tsEnv.companionPort = func() int { return companion.Settings().AdminPort }
 	return []config.Section{
 		companion,
 		satellite,
 		NewUSBIP(env),
 		NewSer2net(env),
 		NewNUT(env),
-		NewTailscale(env),
+		NewTailscale(tsEnv),
 		NewBeszel(env),
+		NewBeszelHub(env),
 	}
 }
 

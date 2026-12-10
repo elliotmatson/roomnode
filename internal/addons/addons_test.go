@@ -539,7 +539,7 @@ func TestAllSectionsHaveFieldsAndUniqueNames(t *testing.T) {
 			t.Errorf("%s has no schema fields", s.Name())
 		}
 	}
-	if len(seen) != 7 {
+	if len(seen) != 8 {
 		t.Errorf("got %d sections", len(seen))
 	}
 }

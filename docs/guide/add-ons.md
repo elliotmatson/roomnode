@@ -87,6 +87,19 @@ the device's CPU, memory, disk and temperature figures to your Beszel hub.
   add a new system there.
 - **Token**: if your hub gives you one, paste it here.
 
+## Beszel hub
+
+**Run the Beszel hub.** The hub is Beszel's dashboard: it collects the stats
+the agents send and keeps their history. One device per site is enough; it
+can run on a room device alongside that room's own agent.
+
+1. Turn it on and use **Open Beszel** (port 8090). Create the first user.
+2. In the hub, **Add System** for each room: its address and the agent port
+   (45876). Copy the hub's public key into that room's **Beszel agent** page.
+
+The hub's users, systems and history stay on the device across updates. To
+reach it from outside the building, share it over Tailscale (below).
+
 ## NDI support
 
 NDI is a way to send video over the network, used by many production tools.
@@ -98,4 +111,31 @@ Once it's installed, NDI streams on the network can be picked as sources.
 
 ## Tailscale
 
-See [First setup](first-setup.md#7-remote-access-with-tailscale-optional).
+See [First setup](first-setup.md#7-remote-access-with-tailscale-optional) for
+connecting.
+
+### Sharing apps over Tailscale
+
+The Tailscale page can share the dashboard, Companion and the Beszel hub on
+the device's Tailscale name, with HTTPS and a certificate Tailscale issues:
+
+| App | Address |
+|---|---|
+| Dashboard | `https://<name>.<tailnet>.ts.net/` |
+| Companion | `https://<name>.<tailnet>.ts.net:8443/` |
+| Beszel hub | `https://<name>.<tailnet>.ts.net:10000/` |
+
+Each is **Off**, **Tailnet** (devices on your tailnet) or **Public (Funnel)**
+(anyone on the internet). Public needs Funnel allowed for the device in the
+tailnet policy file (the `funnel` node attribute), and HTTPS certificates
+turned on for the tailnet. The addresses appear in the Status card once
+they're shared.
+
+Under **More settings**, **Beszel hub service name** shares the hub as a
+Tailscale Service instead (`https://<service>.<tailnet>.ts.net/`): one name
+for the site, whichever device runs the hub. Define the service in the
+Tailscale admin console first and give the device a tag (for example
+`tag:roomnode`) that the service allows. A Service can't be public.
+
+roomnode owns the device's Tailscale serve settings: saving the Tailscale
+page replaces anything set by hand with `tailscale serve`.

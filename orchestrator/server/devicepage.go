@@ -36,7 +36,7 @@ func sourceKind(kind string) string {
 // addonTitles name add-ons a room reports without a settings section.
 var addonTitles = map[string]string{
 	"tailscale": "Tailscale", "satellite": "Companion Satellite", "companion": "Companion",
-	"beszel": "Beszel agent", "nut": "UPS sharing",
+	"beszel": "Beszel agent", "beszelhub": "Beszel hub", "nut": "UPS sharing",
 	"ser2net": "Serial ports over the network", "usbip": "USB over the network", "ndi": "NDI",
 }
 

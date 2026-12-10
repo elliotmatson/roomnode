@@ -76,7 +76,7 @@ type helperResponse struct {
 // managedUnits are the units the helper will run systemctl on.
 var managedUnits = map[string]bool{
 	CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true, Ser2netUnit: true,
-	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true,
+	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true, BeszelHubUnit: true,
 }
 
 // generatedUnits are the unit files the helper will write into UnitDir.
@@ -352,6 +352,8 @@ func (h *Helper) checkRun(name string, args []string) error {
 				return fmt.Errorf("%w: %v", deny, err)
 			}
 			return nil
+		case checkTailscaleServe(args):
+			return nil
 		}
 	}
 	return deny
@@ -391,6 +393,36 @@ func (h *Helper) checkTailscaleUp(args []string) error {
 		}
 	}
 	return nil
+}
+
+var localTargetRe = regexp.MustCompile(`^http://127\.0\.0\.1:([0-9]{1,5})$`)
+
+// checkTailscaleServe allows the serve config commands of tailscale_share.go:
+// "serve reset", an app on this device's name ("serve|funnel --bg
+// --https=443|8443|10000 http://127.0.0.1:PORT") and a Beszel hub service
+// ("serve --service=svc:NAME --https=443 http://127.0.0.1:PORT|off").
+func checkTailscaleServe(args []string) bool {
+	target := func(t string) bool {
+		m := localTargetRe.FindStringSubmatch(t)
+		if m == nil {
+			return false
+		}
+		p, _ := strconv.Atoi(m[1])
+		return p >= 1 && p <= 65535
+	}
+	switch {
+	case argsEqual(args, []string{"serve", "reset"}):
+		return true
+	case len(args) == 4 && (args[0] == "serve" || args[0] == "funnel") && args[1] == "--bg":
+		switch args[2] {
+		case "--https=443", "--https=8443", "--https=10000":
+			return target(args[3])
+		}
+	case len(args) == 4 && args[0] == "serve" && args[2] == "--https=443":
+		name, ok := strings.CutPrefix(args[1], "--service=svc:")
+		return ok && svcNameRe.MatchString(name) && (args[3] == "off" || target(args[3]))
+	}
+	return false
 }
 
 // ---- file allowlist ----

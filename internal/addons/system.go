@@ -207,6 +207,11 @@ type Env struct {
 	// Installer installs downloaded add-ons (Companion, Satellite). Default:
 	// a LocalInstaller on BaseDir, UnitDir and Services.
 	Installer Installer
+	// DashboardPort is the local port of roomnoded's dashboard, for
+	// sharing it over Tailscale. 0: 80.
+	DashboardPort int
+	// companionPort returns Companion's web port (set by All).
+	companionPort func() int
 }
 
 // DefaultEnv returns the production environment.
@@ -265,6 +270,9 @@ func ParseUnitEnv(s string) map[string]string {
 
 func (e Env) withDefaults() Env {
 	d := DefaultEnv()
+	if e.DashboardPort == 0 {
+		e.DashboardPort = 80
+	}
 	if e.BaseDir == "" {
 		e.BaseDir = d.BaseDir
 	}

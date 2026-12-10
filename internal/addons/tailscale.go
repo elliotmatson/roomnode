@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -19,7 +20,23 @@ type TailscaleSettings struct {
 	AdvertiseTags StringList `json:"advertise_tags"`
 	AcceptRoutes  bool       `json:"accept_routes"`
 	LoginServer   string     `json:"login_server,omitempty"` // e.g. a Headscale URL
+
+	// Sharing over Tailscale (tailscale_share.go): ShareOff, ShareTailnet
+	// or SharePublic. HubService serves the Beszel hub as svc:<name>.
+	ShareDashboard string `json:"share_dashboard,omitempty"`
+	ShareCompanion string `json:"share_companion,omitempty"`
+	ShareBeszelHub string `json:"share_beszel_hub,omitempty"`
+	HubService     string `json:"hub_service,omitempty"`
 }
+
+// withoutSharing is s with the sharing settings cleared, to tell whether
+// anything `tailscale up` uses changed.
+func (s TailscaleSettings) withoutSharing() TailscaleSettings {
+	s.ShareDashboard, s.ShareCompanion, s.ShareBeszelHub, s.HubService = "", "", "", ""
+	return s
+}
+
+var shareChoices = []config.Option{{Value: ShareOff, Label: "Off"}, {Value: ShareTailnet, Label: "Tailnet"}, {Value: SharePublic, Label: "Public (Funnel)"}}
 
 // TailscaleUnit is the packaged tailscaled unit.
 const TailscaleUnit = "tailscaled.service"
@@ -31,6 +48,14 @@ var (
 
 // NewTailscale returns the "tailscale" section.
 func NewTailscale(env Env) *Addon[TailscaleSettings] {
+	sh := &tailscaleShare{}
+	targets := func() shareTargets {
+		t := shareTargets{Dashboard: env.DashboardPort, Hub: BeszelHubPort}
+		if env.companionPort != nil {
+			t.Companion = env.companionPort()
+		}
+		return t
+	}
 	return New(Spec[TailscaleSettings]{
 		Name: "tailscale", Title: "Tailscale", Summary: "Remote access from anywhere, and the link to the orchestrator.", Unit: TailscaleUnit,
 		Defaults: TailscaleSettings{AdvertiseTags: StringList{}},
@@ -41,6 +66,12 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			{Key: "advertise_tags", Label: "Tags", Type: "list", Placeholder: "tag:roomnode", Advanced: true, Help: "One per line, like tag:roomnode."},
 			{Key: "accept_routes", Label: "Use routes shared by other devices", Type: "bool", Advanced: true},
 			{Key: "login_server", Label: "Login server", Type: "string", Advanced: true, Help: "Only for a self-hosted control server (Headscale)."},
+			{Key: "share_dashboard", Label: "Share dashboard", Type: "select", Choices: shareChoices,
+				Help: "Shared apps get HTTPS on this device's Tailscale name. Public needs Funnel allowed in the tailnet policy."},
+			{Key: "share_companion", Label: "Share Companion", Type: "select", Choices: shareChoices, Help: "On port 8443."},
+			{Key: "share_beszel_hub", Label: "Share Beszel hub", Type: "select", Choices: shareChoices, Help: "On port 10000."},
+			{Key: "hub_service", Label: "Beszel hub service name", Type: "string", Placeholder: "beszel", Advanced: true,
+				Help: "Optional. Shares the hub as the Tailscale Service svc:<name> instead. Define it in the admin console first; the device needs a tag. Tailnet only."},
 		},
 		Validate: func(s *TailscaleSettings) error {
 			if s.AuthKey != "" {
@@ -62,6 +93,20 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			if s.LoginServer != "" && !urlRe.MatchString(s.LoginServer) {
 				return fmt.Errorf("login_server must be an http(s) URL")
 			}
+			for k, v := range map[string]string{"share_dashboard": s.ShareDashboard, "share_companion": s.ShareCompanion, "share_beszel_hub": s.ShareBeszelHub} {
+				if err := validShare(k, v); err != nil {
+					return err
+				}
+			}
+			s.HubService = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s.HubService)), "svc:")
+			if s.HubService != "" {
+				if !svcNameRe.MatchString(s.HubService) {
+					return fmt.Errorf("hub_service %q must be a name like beszel: lowercase letters, numbers and dashes", s.HubService)
+				}
+				if s.ShareBeszelHub == SharePublic {
+					return fmt.Errorf("a Tailscale Service can't be public; clear the service name or choose Tailnet")
+				}
+			}
 			return nil
 		},
 		Plan: func(s TailscaleSettings, p Paths, _ FS) (Plan, error) {
@@ -71,37 +116,31 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			return Plan{Files: []File{{Path: path.Join(p.Dir, "authkey"), Data: []byte(s.AuthKey), Mode: 0o600}}}, nil
 		},
 		Apply: func(ctx context.Context, a ApplyArgs[TailscaleSettings]) error {
-			if !a.Changed {
-				if !a.First {
-					return nil
-				}
-				// At startup, leave a connected Tailscale alone: `up --reset`
-				// would replace preferences set outside roomnode.
-				if st, err := tailscaleStatus(ctx, a.Env); err == nil && st.BackendState == "Running" {
-					return nil
-				}
+			if err := tailscaleUp(ctx, a); err != nil {
+				return err
 			}
-			_, err := a.Env.Run.Run(ctx, "tailscale", TailscaleUpArgs(a.Next, path.Join(a.Paths.Dir, "authkey"))...)
-			if err != nil && a.Next.AuthKey == "" {
-				// Without a key, `up` waits for an interactive login and
-				// times out; the login link is then in `tailscale status`.
-				if st, serr := tailscaleStatus(ctx, a.Env); serr == nil && (st.AuthURL != "" || st.BackendState == "Running") {
-					return nil
-				}
-			}
-			return err
+			sh.apply(ctx, a, targets)
+			return nil
 		},
 		Teardown: func(ctx context.Context, env Env, _ TailscaleSettings) error {
 			_, err := env.Run.Run(ctx, "tailscale", "down")
 			return err
 		},
 		Version: []string{"tailscale", "version"},
-		Extra: func(ctx context.Context, env Env, _ TailscaleSettings) any {
+		Extra: func(ctx context.Context, env Env, s TailscaleSettings) any {
 			st, err := tailscaleStatus(ctx, env)
 			if err != nil {
 				return nil
 			}
-			return tailscaleExtra{BackendState: st.BackendState, DNSName: st.Self.DNSName, IPs: st.Self.TailscaleIPs, LoginURL: st.AuthURL}
+			x := tailscaleExtra{BackendState: st.BackendState, DNSName: st.Self.DNSName, IPs: st.Self.TailscaleIPs, LoginURL: st.AuthURL, ShareError: sh.lastErr()}
+			if st.BackendState == "Running" {
+				for _, r := range shareRules(s, targets()) {
+					if u := r.url(st.Self.DNSName); u != "" {
+						x.Shared = append(x.Shared, sharedApp{Name: r.name, URL: u, Public: r.mode == SharePublic})
+					}
+				}
+			}
+			return x
 		},
 		// A tailscaled that was already set up before roomnode counts as
 		// on, so saving other settings never turns it off.
@@ -121,6 +160,34 @@ func NewTailscale(env Env) *Addon[TailscaleSettings] {
 			}
 		},
 	}, env)
+}
+
+// tailscaleUp runs `tailscale up` when settings it uses changed.
+func tailscaleUp(ctx context.Context, a ApplyArgs[TailscaleSettings]) error {
+	running := func() bool {
+		st, err := tailscaleStatus(ctx, a.Env)
+		return err == nil && st.BackendState == "Running"
+	}
+	switch {
+	case !a.Changed && !a.First:
+		return nil
+	case !a.Changed || (!a.First && reflect.DeepEqual(a.Prev.withoutSharing(), a.Next.withoutSharing())):
+		// At startup, leave a connected Tailscale alone: `up --reset`
+		// would replace preferences set outside roomnode. A change to
+		// sharing alone doesn't need `up` either.
+		if running() {
+			return nil
+		}
+	}
+	_, err := a.Env.Run.Run(ctx, "tailscale", TailscaleUpArgs(a.Next, path.Join(a.Paths.Dir, "authkey"))...)
+	if err != nil && a.Next.AuthKey == "" {
+		// Without a key, `up` waits for an interactive login and
+		// times out; the login link is then in `tailscale status`.
+		if st, serr := tailscaleStatus(ctx, a.Env); serr == nil && (st.AuthURL != "" || st.BackendState == "Running") {
+			return nil
+		}
+	}
+	return err
 }
 
 type tailscaleStatusJSON struct {
@@ -143,10 +210,19 @@ func tailscaleStatus(ctx context.Context, env Env) (tailscaleStatusJSON, error) 
 }
 
 type tailscaleExtra struct {
-	BackendState string   `json:"backend_state"`
-	DNSName      string   `json:"dns_name,omitempty"`
-	IPs          []string `json:"ips,omitempty"`
-	LoginURL     string   `json:"login_url,omitempty"`
+	BackendState string      `json:"backend_state"`
+	DNSName      string      `json:"dns_name,omitempty"`
+	IPs          []string    `json:"ips,omitempty"`
+	LoginURL     string      `json:"login_url,omitempty"`
+	Shared       []sharedApp `json:"shared,omitempty"`
+	ShareError   string      `json:"share_error,omitempty"`
+}
+
+// sharedApp is an app shared over Tailscale, for the status.
+type sharedApp struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Public bool   `json:"public,omitempty"`
 }
 
 func (x tailscaleExtra) action() *Action {

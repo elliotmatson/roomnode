@@ -1,0 +1,25 @@
+# Beszel hub (https://beszel.dev), baked into the image by image/build.sh
+# from the same pinned release as the agent. Off until the Beszel hub add-on
+# is turned on in the dashboard (internal/addons/beszelhub.go). Its users,
+# systems and history are in /var/lib/beszel-hub/beszel_data.
+[Unit]
+Description=Beszel Hub
+Documentation=https://beszel.dev
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/beszel serve --http 0.0.0.0:8090
+User=beszel
+Group=beszel
+StateDirectory=beszel-hub
+WorkingDirectory=/var/lib/beszel-hub
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
