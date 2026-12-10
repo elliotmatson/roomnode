@@ -67,7 +67,10 @@ func TestUXPages(t *testing.T) {
 	}
 	contains("orchestrator.js", get("/ui/static/orchestrator.js"), "The orchestrator had a problem. Try again.",
 		"Can't reach the orchestrator. Trying again…", "X-CSRF-Token", "data-warn-off", "navigator.clipboard")
-	contains("orchestrator.css", get("/ui/static/orchestrator.css"), "minmax(min(26rem, 100%), 1fr)", ":focus-visible", ".rn-scroll", "--warn:#b45309")
+	contains("orchestrator.css", get("/ui/static/orchestrator.css"), "minmax(min(26rem, 100%), 1fr)", ":focus-visible", ".rn-scroll")
+	// Colours come from the design system's tokens, which pass WCAG AA.
+	contains("roomnode.css", get("/ui-static/roomnode.css"), `@import url("brand/device-tokens.css")`, "--warn:var(--status-warn)")
+	contains("device-tokens.css", get("/ui-static/brand/device-tokens.css"), "--status-warn:#8A5A00", "--ink-muted:#57524A")
 	contains("form.js", get("/ui-static/form.js"), "data-rn-add")
 
 	// Tailscale: turning it off from a room's settings asks first.

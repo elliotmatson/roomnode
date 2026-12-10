@@ -150,7 +150,7 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa}
+	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel}
 	for _, p := range []string{"login", "setup", "overview", "page", "error", "services", "diagnostics"} {
 		t, err := ui.Templates(template.New("").Funcs(funcs))
 		if err == nil {
@@ -1112,8 +1112,8 @@ func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {
 }
 
 const noScreenSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
-	`<rect width="960" height="540" fill="#111827"/>` +
-	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
+	`<rect width="960" height="540" fill="#1D1C18"/>` +
+	`<text x="480" y="270" fill="#C9C2B3" font-family="Archivo,system-ui,sans-serif" font-size="40" text-anchor="middle" dominant-baseline="middle">No screen connected</text>` +
 	`</svg>`
 
 // needsNDI reports whether name is an NDI source that can't show yet
@@ -1131,8 +1131,8 @@ func (s *Server) needsNDI(name string) bool {
 }
 
 const noPreviewSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">` +
-	`<rect width="960" height="540" fill="#111827"/>` +
-	`<text x="480" y="270" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available right now</text>` +
+	`<rect width="960" height="540" fill="#1D1C18"/>` +
+	`<text x="480" y="270" fill="#C9C2B3" font-family="Archivo,system-ui,sans-serif" font-size="36" text-anchor="middle" dominant-baseline="middle">Preview not available right now</text>` +
 	`</svg>`
 
 func (s *Server) selectSubmit(w http.ResponseWriter, r *http.Request) {

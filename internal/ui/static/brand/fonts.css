@@ -1,0 +1,12 @@
+/* Mesquite Labs web fonts for device UIs: self-hosted WOFF2, Latin, about 73 KB for all five files.
+   Put the .woff2 files next to this CSS. Smallest set: Archivo 400 + 700 and Mesquite Mono 400 (about 43 KB). */
+@font-face { font-family: "Archivo"; src: url("Archivo-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Archivo"; src: url("Archivo-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Archivo"; src: url("Archivo-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+/* Mesquite Mono = IBM Plex Mono, Latin subset, renamed as its licence requires for a modified version. */
+@font-face { font-family: "Mesquite Mono"; src: url("MesquiteMono-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Mesquite Mono"; src: url("MesquiteMono-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+:root {
+  --font-display: "Archivo", system-ui, sans-serif;
+  --font-mono: "Mesquite Mono", "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}

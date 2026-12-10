@@ -1,0 +1,3 @@
+Mesquite Mono is IBM Plex Mono cut down to Latin, with the Greek mu (U+03BC) mapped to its micro sign.
+IBM Plex Mono: Copyright 2017 IBM Corp. with Reserved Font Name "Plex". Modified by Mesquite Labs and renamed,
+as the SIL Open Font License 1.1 requires for a modified version. Full licence: IBMPlexMono-OFL.txt.

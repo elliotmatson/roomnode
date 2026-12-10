@@ -26,7 +26,7 @@
     </tr>{{end}}</tbody>
   </table></div>
   {{range $d.Players}}{{if .Output}}
-  <details class="rn-more"><summary>{{kindLabel .Kind}} output (last {{itoa (len .Output)}} lines)</summary><pre>{{range .Output}}{{.}}
+  <details class="rn-more"><summary>{{kindLabel .Kind}} output (last {{itoa (len .Output)}} lines)</summary><pre class="rn-log">{{range .Output}}<span class="rn-log-{{logLevel .}}">{{.}}</span>
 {{end}}</pre></details>
   {{end}}{{end}}
 </section>

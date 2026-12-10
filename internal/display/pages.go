@@ -3,8 +3,7 @@ package display
 import (
 	_ "embed"
 	"encoding/json"
-
-	"github.com/elliotmatson/roomnode/internal/qr"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -12,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/elliotmatson/roomnode/internal/qr"
+	"github.com/elliotmatson/roomnode/internal/ui"
 )
 
 // The Idle and Slides sources are local pages served by roomnoded and shown
@@ -28,6 +30,9 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /idle/{$}", page(idleHTML))
 	mux.HandleFunc("GET /slides/{$}", page(slidesHTML))
 	mux.HandleFunc("GET /test/{$}", page(testPatternHTML))
+	// The design system's fonts, shared with the dashboard.
+	brand, _ := fs.Sub(ui.Static, "brand")
+	mux.Handle("GET /brand/", http.StripPrefix("/brand/", http.FileServerFS(brand)))
 	mux.HandleFunc("GET /idle/info", m.idleInfo)
 	mux.HandleFunc("GET /idle/qr.svg", m.idleQR)
 	mux.HandleFunc("GET /idle/logo", func(w http.ResponseWriter, r *http.Request) {

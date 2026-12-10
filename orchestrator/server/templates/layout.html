@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} · roomnode orchestrator</title>
+<link rel="icon" href="{{asset "/ui-static/favicon.svg"}}" type="image/svg+xml">
 <link rel="stylesheet" href="{{asset "/ui-static/roomnode.css"}}">
 <link rel="stylesheet" href="{{asset "/ui/static/orchestrator.css"}}">
 <script src="{{asset "/ui-static/form.js"}}" defer></script>
@@ -13,7 +14,7 @@
 <body class="rn{{if .Plain}} rn-plain{{end}}"{{if .Live}} data-live="{{.Live}}"{{end}}>
 {{- if not .Plain}}
 <aside class="rn-side">
-  <a class="rn-brand" href="/ui/"><b>roomnode</b><span>Orchestrator</span></a>
+  <a class="rn-brand" href="/ui/"><svg class="rn-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="12" rx="2"/><path d="M12 15v2l-3.44 3.44M12 17l3.44 3.44"/><circle class="rn-pad" cx="7.5" cy="21.5" r="1.5"/><circle class="rn-pad" cx="16.5" cy="21.5" r="1.5"/></svg><b>roomnode</b><span>Orchestrator</span></a>
   <button type="button" class="secondary small rn-menu-btn" aria-expanded="false" aria-controls="rn-nav">Menu</button>
   <nav class="rn-nav" id="rn-nav" aria-label="Orchestrator">
     <h6>Rooms</h6>
