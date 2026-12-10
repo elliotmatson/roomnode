@@ -422,6 +422,7 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 		})
 	}
 	h("GET /ui/{$}", s.uiFleet)
+	h("GET /ui/screens", s.uiScreens)
 	h("GET /ui/devices/{id}", s.uiDevice)
 	h("GET /ui/devices/{id}/preview", func(w http.ResponseWriter, r *http.Request, _ session) { s.previewGet(w, r) })
 	h("POST /ui/devices/{id}/command", s.uiCommand)
@@ -494,6 +495,47 @@ func (s *Server) uiFleet(w http.ResponseWriter, r *http.Request, ss session) {
 	p.Live = 5
 	p.D = map[string]any{"Devices": views, "Counts": counts, "Total": len(views)}
 	s.render(w, http.StatusOK, "fleet", p)
+}
+
+// screenTile is one room on the Screens page.
+type screenTile struct {
+	deviceView
+	HasPreview bool
+	PictureAge string
+	Next       string // "Worship at Sun 08:00"
+}
+
+// uiScreens shows every room's screen at once. While it's open (its live
+// refresh keeps asking) rooms send a preview every glanceSeconds.
+func (s *Server) uiScreens(w http.ResponseWriter, r *http.Request, ss session) {
+	devs, err := s.listDevices(r.Context())
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	tiles := make([]screenTile, 0, len(devs))
+	for _, d := range devs {
+		t := screenTile{deviceView: s.view(d)}
+		t.NoScreen = d.Display == fleetapi.DisplayNone
+		if t.Can[fleetapi.CmdPreview] && !t.NoScreen && t.Dot != "bad" {
+			s.hub.glanced(d.ID)
+		}
+		pv, ok := s.hub.preview(d.ID)
+		t.HasPreview = ok && !t.NoScreen
+		t.PictureAge = pictureAge(pv.at)
+		if p := d.Presentation; p != nil && p.Next != "" {
+			t.Next = p.Next
+			if at, err := time.Parse(time.RFC3339, p.NextAt); err == nil {
+				t.Next += " at " + at.Format("Mon 15:04")
+			}
+		}
+		tiles = append(tiles, t)
+	}
+	sort.Slice(tiles, func(i, j int) bool { return strings.ToLower(tiles[i].Name) < strings.ToLower(tiles[j].Name) })
+	p := s.page(r, ss, "Screens", "screens")
+	p.Live = 10
+	p.D = map[string]any{"Tiles": tiles, "Every": glanceSeconds}
+	s.render(w, http.StatusOK, "screens", p)
 }
 
 // ---- device page ----

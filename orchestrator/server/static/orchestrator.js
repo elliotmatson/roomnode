@@ -208,7 +208,8 @@
       };
       probe.src = url + "?t=" + Date.now();
     }
-    setInterval(load, 4000);
+    var every = parseInt(box.getAttribute("data-preview-every") || "4", 10);
+    setInterval(load, every * 1000);
   });
   // Schedule lines show the days or the dates, whichever they repeat by.
   document.querySelectorAll("[data-sched-row]").forEach(function (row) {

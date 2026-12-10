@@ -134,7 +134,11 @@ func (c *Client) pollOnce(ctx context.Context, s Settings, cred *Credential) err
 		started := time.Now().After(c.watchUntil)
 		c.watchUntil = time.Now().Add(watchGrace)
 		if poll.PreviewSeconds > 0 {
-			c.previewEvery = time.Duration(poll.PreviewSeconds) * time.Second
+			every := time.Duration(poll.PreviewSeconds) * time.Second
+			// Someone opened the room's own page while it was on the
+			// slower Screens page: send the next preview now.
+			started = started || every < c.previewEvery
+			c.previewEvery = every
 		}
 		if started {
 			select {

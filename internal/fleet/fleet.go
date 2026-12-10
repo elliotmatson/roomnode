@@ -114,6 +114,7 @@ type Options struct {
 	IPs           func() []string        // default: non-loopback interface addresses
 	Screen        func() fleetapi.Screen // live on-screen detail (connected, resolution, AirPlay)
 	ListSources   func() []fleetapi.Source
+	Presentation  func() *fleetapi.PresentationStatus
 
 	// Remote control from the orchestrator (command channel). Any may be
 	// nil; the device then reports it can't do that and the orchestrator
@@ -617,6 +618,9 @@ func (c *Client) status() fleetapi.Status {
 	}
 	if c.opts.ListSources != nil {
 		st.Sources = c.opts.ListSources()
+	}
+	if c.opts.Presentation != nil {
+		st.Presentation = c.opts.Presentation()
 	}
 	st.Capabilities = c.capabilities()
 	return st

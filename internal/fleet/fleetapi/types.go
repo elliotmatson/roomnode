@@ -73,6 +73,16 @@ type Status struct {
 	// Display is DisplayOK or DisplayNone (no monitor connected: there is
 	// no screen preview). Empty when the device can't tell.
 	Display string `json:"display,omitempty"`
+	// Presentation is what the orchestrator's presentation plays now and
+	// next by its schedule; nil when the room has none.
+	Presentation *PresentationStatus `json:"presentation,omitempty"`
+}
+
+// PresentationStatus is a room's presentation, now and next.
+type PresentationStatus struct {
+	Playing string `json:"playing,omitempty"` // presentation name; "" for nothing
+	Next    string `json:"next,omitempty"`    // what the schedule plays next ("Nothing" for none)
+	NextAt  string `json:"next_at,omitempty"` // RFC 3339, in the room's time zone
 }
 
 // Status.Display values.

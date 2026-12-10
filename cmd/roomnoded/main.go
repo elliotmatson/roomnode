@@ -241,6 +241,13 @@ func main() {
 		Version:        version,
 		Updater:        updater,
 		CurrentSource:  func() string { return mgr.Status().Current },
+		Presentation: func() *fleetapi.PresentationStatus {
+			if pres == nil || !pres.Assigned() {
+				return nil
+			}
+			st := pres.Status().(presentation.Status)
+			return &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt}
+		},
 		Addons: func() map[string]string {
 			out := map[string]string{}
 			for _, sec := range cfg.Sections() {

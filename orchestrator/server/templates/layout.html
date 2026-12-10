@@ -19,6 +19,7 @@
   <nav class="rn-nav" id="rn-nav" aria-label="Orchestrator">
     <h6>Rooms</h6>
     <a href="/ui/"{{template "nav" (navItem .Nav "devices")}}>All rooms</a>
+    <a href="/ui/screens"{{template "nav" (navItem .Nav "screens")}}>Screens</a>
     {{- range .Rooms}}
     <a href="/ui/devices/{{.ID}}"{{template "nav" (navItem $.Nav (printf "device:%s" .ID))}}><span class="rn-dot {{.Dot}}"></span>{{.Name}}</a>
     {{- end}}

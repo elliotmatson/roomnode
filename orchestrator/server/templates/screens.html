@@ -1,0 +1,31 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Screens</h1>
+  <p>What every room is showing. Pictures refresh every {{.D.Every}} seconds while this page is open.</p>
+</div>
+{{- if .D.Tiles}}
+<div class="rn-screens">
+  {{- range .D.Tiles}}
+  <a class="rn-card rn-screen" href="/ui/devices/{{.ID}}">
+    {{- if .NoScreen}}
+    <div class="rn-preview rn-preview-empty">No screen connected</div>
+    {{- else}}
+    <div class="rn-preview-box"{{if and .Can.preview (ne .Dot "bad")}} data-preview="/ui/devices/{{.ID}}/preview" data-preview-every="{{$.D.Every}}"{{end}}>
+      <img class="rn-preview" alt="What {{.Name}} is showing" loading="lazy"{{if .HasPreview}} src="/ui/devices/{{.ID}}/preview"{{else}} hidden{{end}}>
+      <div class="rn-preview rn-preview-empty"{{if .HasPreview}} hidden{{end}}>
+        {{- if eq .Dot "bad"}}Offline{{else if .Can.preview}}Waiting for a picture…{{else}}No picture from this room's software{{end}}
+      </div>
+    </div>
+    {{- end}}
+    <div class="rn-screen-text" data-live-id="screen-{{.ID}}">
+      <b><span class="rn-dot {{.Dot}}"></span>{{.Name}}</b>
+      <span>{{or .CurrentSource "—"}}{{if .Presentation}}{{if .Presentation.Playing}}: {{.Presentation.Playing}}{{end}}{{end}}</span>
+      {{- if .Next}}<small class="rn-muted">Next: {{.Next}}</small>{{end}}
+    </div>
+  </a>
+  {{- end}}
+</div>
+{{- else}}
+<div class="rn-card"><p>No rooms yet. <a href="/ui/tokens">Add a room</a>.</p></div>
+{{- end}}
+{{end}}

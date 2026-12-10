@@ -118,3 +118,35 @@ func TestReleasesPageSkipped(t *testing.T) {
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// The Screens page shows each room's source and presentation, and asks
+// rooms that can send a picture for one every glanceSeconds.
+func TestScreensPage(t *testing.T) {
+	h := newHarness(t)
+	er := h.enroll(h.token(false))
+	h.do("POST", "/api/v1/device/heartbeat", er.APIKey, map[string]any{
+		"hostname": "nuc-hall", "version": "2.0", "display": "ok", "current_source": "Presentation",
+		"capabilities": []string{"preview"},
+		"presentation": map[string]string{"playing": "Lobby", "next": "Worship", "next_at": "2026-12-13T08:00:00-06:00"},
+	}, 200, nil)
+	if h.srv.hub.previewEvery(er.DeviceID) != 0 {
+		t.Fatal("watched before anyone looked")
+	}
+	resp, body := h.ui("GET", "/ui/screens", nil, false)
+	if resp.StatusCode != 200 {
+		t.Fatalf("screens: %d", resp.StatusCode)
+	}
+	for _, want := range []string{"nuc-hall", "Presentation: Lobby", "Next: Worship at Sun 08:00", `data-preview-every="15"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("screens page lacks %q", want)
+		}
+	}
+	if got := h.srv.hub.previewEvery(er.DeviceID); got != glanceSeconds {
+		t.Fatalf("preview every %d s on the Screens page", got)
+	}
+	// The room's own page asks for pictures faster.
+	h.ui("GET", "/ui/devices/"+er.DeviceID, nil, false)
+	if got := h.srv.hub.previewEvery(er.DeviceID); got != previewSeconds {
+		t.Fatalf("preview every %d s on the room's page", got)
+	}
+}

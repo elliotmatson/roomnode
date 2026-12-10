@@ -30,6 +30,7 @@ const (
 	watchedPollWait = 10 * time.Second // re-poll sooner while watched so Watch stays fresh
 	watchFor        = 20 * time.Second // a page view or live refresh counts as watching this long
 	previewSeconds  = 4
+	glanceSeconds   = 15              // previews for the Screens page, slower than a room's page
 	queuedTTL       = 2 * time.Minute // a device that's offline longer doesn't get stale clicks
 	sentTTL         = 4 * time.Minute // no answer after being picked up
 	maxPreviewBytes = 2 << 20
@@ -47,6 +48,7 @@ type hub struct {
 	polls    map[string]map[chan struct{}]struct{}
 	lastPoll map[string]time.Time
 	watch    map[string]time.Time
+	glance   map[string]time.Time // shown on the Screens page
 	results  map[int64]map[chan struct{}]struct{}
 	previews map[string]preview
 }
@@ -56,6 +58,7 @@ func newHub() *hub {
 		polls:    map[string]map[chan struct{}]struct{}{},
 		lastPoll: map[string]time.Time{},
 		watch:    map[string]time.Time{},
+		glance:   map[string]time.Time{},
 		results:  map[int64]map[chan struct{}]struct{}{},
 		previews: map[string]preview{},
 	}
@@ -122,10 +125,37 @@ func (h *hub) watched(id string) {
 	}
 }
 
-func (h *hub) watching(id string) bool {
+// glanced marks a room as shown on the Screens page: it sends previews,
+// but slower than for its own page.
+func (h *hub) glanced(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return time.Now().Before(h.watch[id])
+	was := h.levelLocked(id)
+	h.glance[id] = time.Now().Add(watchFor)
+	if was == 0 {
+		broadcast(h.polls, id)
+	}
+}
+
+func (h *hub) watching(id string) bool { return h.previewEvery(id) > 0 }
+
+// previewEvery is how often the room should send a preview, in seconds; 0
+// when nobody is looking.
+func (h *hub) previewEvery(id string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.levelLocked(id)
+}
+
+func (h *hub) levelLocked(id string) int {
+	now := time.Now()
+	switch {
+	case now.Before(h.watch[id]):
+		return previewSeconds
+	case now.Before(h.glance[id]):
+		return glanceSeconds
+	}
+	return 0
 }
 
 func (h *hub) waitResult(cmd int64) (chan struct{}, func()) {
@@ -166,6 +196,7 @@ func (h *hub) forget(id string) {
 	defer h.mu.Unlock()
 	delete(h.previews, id)
 	delete(h.watch, id)
+	delete(h.glance, id)
 	broadcast(h.polls, id)
 }
 
@@ -430,8 +461,8 @@ func (s *Server) deviceCommands(w http.ResponseWriter, r *http.Request) {
 	wait, _ := time.ParseDuration(r.URL.Query().Get("wait"))
 	wait = max(0, min(wait, maxPollWait))
 	start := time.Now()
-	watchedAtStart := s.hub.watching(id)
-	if watchedAtStart {
+	everyAtStart := s.hub.previewEvery(id)
+	if everyAtStart > 0 {
 		wait = min(wait, watchedPollWait)
 	}
 	deadline := start.Add(wait)
@@ -443,14 +474,11 @@ func (s *Server) deviceCommands(w http.ResponseWriter, r *http.Request) {
 			s.internal(w, err)
 			return
 		}
-		watch := s.hub.watching(id)
+		every := s.hub.previewEvery(id)
 		rem := time.Until(deadline)
-		if len(cmds) > 0 || watch != watchedAtStart || rem <= 0 {
+		if len(cmds) > 0 || every != everyAtStart || rem <= 0 {
 			done()
-			resp := fleetapi.CommandPoll{Commands: cmds, Watch: watch}
-			if watch {
-				resp.PreviewSeconds = previewSeconds
-			}
+			resp := fleetapi.CommandPoll{Commands: cmds, Watch: every > 0, PreviewSeconds: every}
 			ok := writePoll(w, resp)
 			// The request context may be cancelled once the client has
 			// gone; record the outcome regardless.
