@@ -116,6 +116,21 @@ func (o *fakeOrch) serve(w http.ResponseWriter, r *http.Request) {
 		o.cmdResults[id] = res
 		o.events = append(o.events, fmt.Sprintf("result %d", id))
 		w.WriteHeader(204)
+	case r.URL.Path == "/content/slow.mp4":
+		// Longer than a stall in total, but data keeps arriving.
+		for i := 0; i < 6; i++ {
+			io.WriteString(w, "x")
+			w.(http.Flusher).Flush()
+			o.mu.Unlock()
+			time.Sleep(40 * time.Millisecond)
+			o.mu.Lock()
+		}
+	case r.URL.Path == "/content/stuck.mp4":
+		io.WriteString(w, "x")
+		w.(http.Flusher).Flush()
+		o.mu.Unlock()
+		time.Sleep(300 * time.Millisecond)
+		o.mu.Lock()
 	case r.URL.Path == "/content/a.jpg":
 		if r.Header.Get("Authorization") != "Bearer key1" {
 			w.WriteHeader(401)
@@ -613,5 +628,24 @@ func TestDownloadContent(t *testing.T) {
 	}
 	if err := c.Download(context.Background(), "missing.jpg", &buf); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("missing file: %v", err)
+	}
+}
+
+func TestDownloadStall(t *testing.T) {
+	old := downloadStall
+	downloadStall = 100 * time.Millisecond
+	t.Cleanup(func() { downloadStall = old })
+	o := newFakeOrch(t)
+	c := New(Options{Logger: quiet(), CredentialPath: filepath.Join(t.TempDir(), "cred.json"), IPs: func() []string { return nil }})
+	enabled(t, c, o.ts.URL, "tok")
+	if _, err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	if err := c.Download(context.Background(), "slow.mp4", &buf); err != nil || buf.String() != "xxxxxx" {
+		t.Fatalf("slow but moving: %q %v", buf.String(), err)
+	}
+	if err := c.Download(context.Background(), "stuck.mp4", &buf); !errors.Is(err, errDownloadStalled) {
+		t.Fatalf("stuck: %v", err)
 	}
 }

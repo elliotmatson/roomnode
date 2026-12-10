@@ -745,6 +745,15 @@ func (c *Client) Download(ctx context.Context, name string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// A video can take longer than the API's 60 s limit. Instead: the
+	// orchestrator must answer within that, and the download fails only
+	// when no data arrives for downloadStall.
+	hc.Timeout = 0
+	hc.Transport.(*http.Transport).ResponseHeaderTimeout = 60 * time.Second
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stall := time.AfterFunc(downloadStall, func() { cancel(errDownloadStalled) })
+	defer stall.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cred.URL+"/content/"+url.PathEscape(name), nil)
 	if err != nil {
 		return err
@@ -759,8 +768,30 @@ func (c *Client) Download(ctx context.Context, name string, w io.Writer) error {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("GET /content/%s: %s: %s", name, resp.Status, bytes.TrimSpace(msg))
 	}
-	_, err = io.Copy(w, resp.Body)
+	_, err = io.Copy(w, &stallReader{r: resp.Body, t: stall})
+	if cause := context.Cause(ctx); errors.Is(cause, errDownloadStalled) {
+		return cause
+	}
 	return err
+}
+
+// downloadStall is how long a download may go without receiving data.
+var downloadStall = 2 * time.Minute
+
+var errDownloadStalled = errors.New("fleet: download stalled")
+
+// stallReader restarts the stall timer whenever data arrives.
+type stallReader struct {
+	r io.Reader
+	t *time.Timer
+}
+
+func (s *stallReader) Read(p []byte) (int, error) {
+	n, err := s.r.Read(p)
+	if n > 0 {
+		s.t.Reset(downloadStall)
+	}
+	return n, err
 }
 
 func (c *Client) call(ctx context.Context, hc *http.Client, cred *Credential, method, path string, body, out any) error {
