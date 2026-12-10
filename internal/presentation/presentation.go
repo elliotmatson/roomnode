@@ -48,6 +48,9 @@ type Slide struct {
 	// Seconds is how long the slide shows. 0: a picture's default, a
 	// video's own length.
 	Seconds float64 `json:"seconds,omitempty"`
+	// LengthMS is a video's length as the orchestrator read it. The room
+	// reads it itself only when this is missing.
+	LengthMS int64 `json:"length_ms,omitempty"`
 }
 
 // Presentation is an ordered list of slides.
@@ -168,6 +171,9 @@ func Parse(raw json.RawMessage) (Settings, error) {
 		ids[pr.ID] = true
 		kept := pr.Slides[:0]
 		for j, sl := range pr.Slides {
+			if sl.LengthMS < 0 || sl.LengthMS > maxSeconds*1000 {
+				sl.LengthMS = 0 // a hint only: read the length here instead
+			}
 			if sl.Seconds < 0 || sl.Seconds > maxSeconds {
 				return Settings{}, fmt.Errorf("presentation %q, slide %d: time must be between 0 and 24 hours", pr.Name, j+1)
 			}
@@ -226,7 +232,7 @@ func (p *Player) Status() any {
 func (p *Player) noLengthLocked(pr *Presentation) int {
 	n := 0
 	for _, sl := range pr.Slides {
-		if _, have := p.have[sl.SHA256]; sl.Type == TypeVideo && have && sl.Seconds <= 0 && p.length[sl.SHA256] <= 0 {
+		if _, have := p.have[sl.SHA256]; sl.Type == TypeVideo && have && sl.Seconds <= 0 && sl.LengthMS <= 0 && p.length[sl.SHA256] <= 0 {
 			n++
 		}
 	}
@@ -284,6 +290,8 @@ func (p *Player) readyLocked(pr *Presentation) []Item {
 		switch {
 		case sl.Seconds > 0:
 			it.Duration = time.Duration(sl.Seconds * float64(time.Second))
+		case sl.Type == TypeVideo && sl.LengthMS > 0:
+			it.Duration = time.Duration(sl.LengthMS) * time.Millisecond
 		case sl.Type == TypeVideo:
 			it.Duration = p.length[sl.SHA256]
 		case sl.Type == TypeImage:

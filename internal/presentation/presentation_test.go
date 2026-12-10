@@ -180,3 +180,23 @@ func TestVideoWithoutLength(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 }
+
+// The orchestrator's length for a video wins over the room's own reading.
+func TestVideoLengthFromOrchestrator(t *testing.T) {
+	f := &fakeFetch{files: map[string]string{"v.mp4": "v"}}
+	p := New(Options{Dir: t.TempDir(), Fetch: f,
+		Probe: func(context.Context, string) (time.Duration, error) { return 3 * time.Second, nil }})
+	p.Set(settings(t, Settings{Playing: "p", Presentations: []Presentation{{ID: "p", Slides: []Slide{
+		{Type: TypeVideo, Content: "v.mp4", SHA256: sum("v"), LengthMS: 15000},
+		{Type: TypeWeb, URL: "https://example.org", Seconds: 30},
+	}}}}))
+	if err := p.sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := p.At(epoch.Add(14 * time.Second)); !ok || n.Type != TypeVideo {
+		t.Fatalf("at 14s: %+v %v, want the video", n, ok)
+	}
+	if n, _ := p.At(epoch.Add(16 * time.Second)); n.Type != TypeWeb {
+		t.Fatalf("at 16s: %+v, want the web page", n)
+	}
+}

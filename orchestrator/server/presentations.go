@@ -185,6 +185,9 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 				continue
 			}
 			m["type"], m["content"], m["sha256"] = kind, f.Name, f.SHA256
+			if kind == slideVideo && f.Media.DurationMS > 0 {
+				m["length_ms"] = f.Media.DurationMS
+			}
 		case slideWeb:
 			m["type"], m["url"] = slideWeb, sl.URL
 		case slideNDI:

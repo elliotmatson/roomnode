@@ -34,8 +34,10 @@ the presentations that room needs:
 
 - `content` names a file in the orchestrator's content store, fetched from
   `GET /content/{name}` with the device's key and checked against `sha256`.
-- A video without `seconds` plays to its end; the device reads its length
-  when it downloads it (`gst-discoverer-1.0`).
+- A video without `seconds` plays to its end. The orchestrator sends the
+  length it read as `length_ms`; when that's missing, the device reads the
+  length itself when it downloads the file (`gst-discoverer-1.0`, which
+  misreads some fragmented MP4s).
 - Types are `image`, `video`, `web` and `ndi`. Anything else is skipped, so
   later types don't break older devices.
 - The section is the orchestrator's; the device dashboard shows it but
