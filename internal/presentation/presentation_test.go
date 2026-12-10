@@ -161,3 +161,22 @@ func TestParseDuration(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// A video whose length can't be read and has no set time is skipped, and
+// the status says so.
+func TestVideoWithoutLength(t *testing.T) {
+	f := &fakeFetch{files: map[string]string{"v.mp4": "v"}}
+	p := New(Options{Dir: t.TempDir(), Fetch: f,
+		Probe: func(context.Context, string) (time.Duration, error) { return 0, errors.New("no prober") }})
+	p.Set(settings(t, Settings{Playing: "p", Presentations: []Presentation{{ID: "p", Name: "Lobby", Slides: []Slide{
+		{Type: TypeVideo, Content: "v.mp4", SHA256: sum("v")},
+		{Type: TypeWeb, URL: "https://example.org", Seconds: 30},
+	}}}}))
+	if err := p.sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	st := p.Status().(Status)
+	if st.Slides != 1 || !strings.Contains(st.Error, "1 video slide(s) skipped") {
+		t.Fatalf("status = %+v", st)
+	}
+}

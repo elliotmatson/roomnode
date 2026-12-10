@@ -214,8 +214,23 @@ func (p *Player) Status() any {
 	if pr := p.playingLocked(); pr != nil {
 		st.Playing = pr.Name
 		st.Slides = len(p.readyLocked(pr))
+		if n := p.noLengthLocked(pr); n > 0 && st.Error == "" {
+			st.Error = fmt.Sprintf("%d video slide(s) skipped: the video's length can't be read. Set the slide's seconds.", n)
+		}
 	}
 	return st
+}
+
+// noLengthLocked counts downloaded video slides that are skipped because
+// they have no set time and their length couldn't be read.
+func (p *Player) noLengthLocked(pr *Presentation) int {
+	n := 0
+	for _, sl := range pr.Slides {
+		if _, have := p.have[sl.SHA256]; sl.Type == TypeVideo && have && sl.Seconds <= 0 && p.length[sl.SHA256] <= 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // Assigned reports whether the room has a presentation to play.
