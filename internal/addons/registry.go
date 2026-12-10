@@ -37,7 +37,6 @@ func All(env Env) []config.Section {
 		NewNUT(env),
 		NewTailscale(env),
 		NewBeszel(env),
-		NewBeszelHub(env),
 	}
 }
 
