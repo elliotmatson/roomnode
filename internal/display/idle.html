@@ -78,7 +78,7 @@ main:not(.cal)~#foot{justify-content:center}
 <div id="bg"></div><div id="bgimg"></div>
 <main id="main">
   <div id="left">
-    <img id="logo" src="/idle/logo" alt="">
+    <img id="logo" alt="">
     <div id="clock"></div>
     <div id="date"></div>
     <div id="msg"></div>
@@ -148,12 +148,16 @@ if(cal){$('cal-title').textContent=i.calendar_title||'Coming up';events(i.calend
 $('bgimg').style.display=i.background?'block':'none';
 document.documentElement.style.setProperty('--ground',/^#[0-9A-Fa-f]{6}$/.test(i.ground||'')?i.ground:'#1D1C18');
 $('bg').style.background=/^\/patterns\/[a-z]+\.svg$/.test(i.pattern||'')?'var(--ground) url('+i.pattern+') center/cover no-repeat':'';
-if(i.background&&!$('bgimg').dataset.on){$('bgimg').dataset.on=1;$('bgimg').style.backgroundImage='url(/idle/background)';}
+// Load a picture again whenever it changes (its version), not only once.
+const bv=i.background?(i.background_v||'1'):'';
+if(bv&&$('bgimg').dataset.v!==bv){$('bgimg').dataset.v=bv;$('bgimg').style.backgroundImage='url(/idle/background?v='+encodeURIComponent(bv)+')';}
 const ips=(i.ips||[]).filter(a=>a.indexOf(':')<0);
 const foot=$('foot');foot.textContent='';
 if(i.show_info){foot.append(chip('name',i.hostname,'Name'));if(ips.length)foot.append(chip('ip',ips.join(', '),'Dashboard'));
   if(i.airplay)foot.append(chip('airplay',i.airplay,'AirPlay'));}
-$('logo').style.display=i.logo?'block':'none';
+const lv=i.logo?(i.logo_v||'1'):'';
+if(lv&&$('logo').dataset.v!==lv){$('logo').dataset.v=lv;$('logo').src='/idle/logo?v='+encodeURIComponent(lv);}
+$('logo').style.display=lv?'block':'none';
 $('pin').classList.toggle('on',!!i.code);
 if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirPlay code for '+i.client):'AirPlay code';}
 const n=i.notice;$('notice').classList.toggle('on',!!n&&!i.code);

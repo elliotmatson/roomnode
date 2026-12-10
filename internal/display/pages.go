@@ -3,12 +3,15 @@ package display
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,12 +124,31 @@ type IdleInfo struct {
 	CalendarTitle string      `json:"calendar_title,omitempty"`
 	Calendar      []IdleEvent `json:"calendar,omitempty"`
 	Background    bool        `json:"background,omitempty"`
+	// LogoV and BackgroundV change when the picture does (its path or
+	// file), so the page loads it again instead of keeping the old one.
+	LogoV       string `json:"logo_v,omitempty"`
+	BackgroundV string `json:"background_v,omitempty"`
 	// Ground is a built-in background colour, e.g. "#2A301F".
 	Ground string `json:"ground,omitempty"`
 	// Pattern is a built-in pattern drawn over Ground, e.g. "/patterns/dots.svg".
 	Pattern string `json:"pattern,omitempty"`
 	// Notice is shown full screen (an update in progress).
 	Notice *Notice `json:"notice,omitempty"`
+}
+
+// pictureVersion names a picture file's current state (path, size and
+// time), or "" when there is none.
+func pictureVersion(path string) string {
+	if path == "" {
+		return ""
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	h := fnv.New32a()
+	fmt.Fprintf(h, "%s|%d|%d", path, fi.Size(), fi.ModTime().UnixNano())
+	return strconv.FormatUint(uint64(h.Sum32()), 36)
 }
 
 // IdleEvent is one calendar event on the idle screen.
@@ -146,6 +168,7 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	host, _ := os.Hostname()
 	ap := m.AirPlay()
 	in := IdleInfo{Hostname: host, IPs: localIPs(), Logo: s.IdleLogo != "", ShowInfo: s.IdleShowInfo}
+	in.LogoV = pictureVersion(s.IdleLogo)
 	if s.IdleMessageOn {
 		in.Message = s.IdleMessage
 	}
@@ -156,6 +179,7 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 		}
 	} else {
 		in.Background = s.IdleBackground != ""
+		in.BackgroundV = pictureVersion(s.IdleBackground)
 	}
 	if ap.Enabled {
 		in.AirPlay = ap.Name
