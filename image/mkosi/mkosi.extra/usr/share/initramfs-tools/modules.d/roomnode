@@ -1,4 +1,4 @@
-# Loaded early by the initramfs: root (EROFS on Pi, squashfs on x86-64),
+# Loaded early by the initramfs: root (squashfs),
 # /etc and /var overlays.
 erofs
 squashfs

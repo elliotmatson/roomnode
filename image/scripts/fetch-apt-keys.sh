@@ -36,6 +36,3 @@ fetch https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg \
   "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" \
   2596A99EAAB33821893C0A79458CA832957F5868
 
-fetch https://archive.raspberrypi.com/debian/raspberrypi.gpg.key \
-  "$here/mkosi/mkosi.conf.d/20-pi/mkosi.sandbox/etc/apt/keyrings/raspberrypi.gpg" \
-  CF8A1AF502A2AA2D763BAE7E82B129927FA3303E

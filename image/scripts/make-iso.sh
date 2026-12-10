@@ -5,7 +5,7 @@
 #
 # DISK.raw is the full disk image and ROOT.raw its root partition (mkosi's
 # split roomnode-nuc*.root.raw). The ISO is a hybrid: it can be written to a
-# USB stick byte for byte (Etcher, Raspberry Pi Imager, dd), copied as a file
+# USB stick byte for byte (Etcher, dd), copied as a file
 # onto a Ventoy stick, or burned to a CD. It starts on UEFI only.
 #
 # What's on it:

@@ -1,7 +1,7 @@
 # roomnode
 
 An open-source, flashable OS for room displays and AV utility boxes. Flash it to
-an old Intel NUC or a Raspberry Pi, open its web dashboard, and it becomes an
+an old Intel NUC or another x86-64 PC, open its web dashboard, and it becomes an
 NDI decoder, AirPlay receiver, web kiosk or slide player, plus a home for
 Companion Satellite, USB/IP, network serial, NUT and more. A Docker-hosted
 orchestrator manages a whole fleet.
@@ -11,7 +11,7 @@ orchestrator manages a whole fleet.
 ## Guides
 
 Setting up or looking after roomnode devices? Start with the
-[guides](docs/guide/README.md): installing on a NUC or Raspberry Pi, first
+[guides](docs/guide/README.md): installing on a NUC, first
 setup, add-ons, managing many rooms, and troubleshooting.
 
 ## Goals
@@ -26,7 +26,9 @@ USB/IP · network serial (ser2net) · NUT server · Tailscale · Beszel agent.
 Bitfocus Companion *BirdDog Converters* module can switch sources. See
 [docs/birddog-api.md](docs/birddog-api.md).
 
-**Platforms (v1):** Intel NUC / x86-64, Raspberry Pi 4, Raspberry Pi 5.
+**Platforms (v1):** Intel NUC / x86-64. Raspberry Pi images were dropped:
+none had been tried on hardware, and a Pi is short on CPU for NDI and on
+memory for Chromium, Companion and containers together.
 
 ## Layout
 
@@ -53,7 +55,7 @@ Then add the device in Companion with the **BirdDog: Converters** module.
 
 1. Prototype on Debian: sway mode switching, AirPlay / web / slides / NDI, AirPlay override
 2. Agent + web dashboard: config, add-on manager, Identify
-3. Image pipeline: mkosi builds for NUC, Pi 4, Pi 5; read-only root; RAUC A/B updates
+3. Image pipeline: mkosi builds for the NUC; read-only root; RAUC A/B updates
 4. Orchestrator (Docker): inventory, enrollment, config push, content, staged rollouts
 
 ## Licensing notes

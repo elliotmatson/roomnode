@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build a roomnode disk image for one target.
 #
-#   image/build.sh nuc|pi4|pi5
+#   image/build.sh nuc
 #
 # Env:
 #   VERSION        image version (default: git describe)
@@ -22,8 +22,7 @@ target=${1:-}
 
 case "$target" in
   nuc) goarch=amd64 ;;
-  pi4|pi5) goarch=arm64 ;;
-  *) echo "usage: $0 nuc|pi4|pi5" >&2; exit 2 ;;
+  *) echo "usage: $0 nuc" >&2; exit 2 ;;
 esac
 
 VERSION=${VERSION:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)}
@@ -74,7 +73,6 @@ fetch() { # url sha256 -> prints the cached file's path
 BESZEL_VERSION=0.21.2
 case "$goarch" in
   amd64) beszel_sum=0359a4c3b9d800ba865b2be4081c7f0df8ba29a8c5c0ac76e72f490f28496909 ;;
-  arm64) beszel_sum=4f5dcea27c3f9e2ba30218e7d7039f4df548ded1c470df9eefe00975722aad13 ;;
 esac
 echo "==> beszel-agent $BESZEL_VERSION linux/$goarch"
 beszel_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL_VERSION/beszel-agent_linux_$goarch.tar.gz" "$beszel_sum")
@@ -84,7 +82,6 @@ chmod 0755 "$stage/usr/bin/beszel-agent"
 # Beszel hub (beszel-hub.service, off until enabled), same release.
 case "$goarch" in
   amd64) beszel_hub_sum=7d0b8d9547e36aa05230763fed3d9b75fb5a72e37b9d813712ba1c0c21fed045 ;;
-  arm64) beszel_hub_sum=884f8b16b80032f2782ceead2cae8aaab020232d7277e724cd17bca2b8ef8327 ;;
 esac
 echo "==> beszel hub $BESZEL_VERSION linux/$goarch"
 beszel_hub_tgz=$(fetch "https://github.com/henrygd/beszel/releases/download/v$BESZEL_VERSION/beszel_linux_$goarch.tar.gz" "$beszel_hub_sum")
@@ -115,8 +112,7 @@ fi
 install -m 0644 "$keyring" "$stage/etc/rauc/keyring.pem"
 
 # Third-party apt repo keys (not committed).
-if [ ! -s "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" ] ||
-   { [ "$goarch" = arm64 ] && [ ! -s "$here/mkosi/mkosi.conf.d/20-pi/mkosi.sandbox/etc/apt/keyrings/raspberrypi.gpg" ]; }; then
+if [ ! -s "$here/mkosi/mkosi.sandbox/etc/apt/keyrings/tailscale.gpg" ]; then
   "$here/scripts/fetch-apt-keys.sh"
 fi
 

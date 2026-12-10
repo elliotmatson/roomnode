@@ -2,7 +2,7 @@
 # Build a signed RAUC update bundle from the split partition images that
 # image/build.sh (mkosi SplitArtifacts=partitions) produced.
 #
-#   image/rauc/make-bundle.sh nuc|pi4|pi5
+#   image/rauc/make-bundle.sh nuc
 #
 # Env:
 #   VERSION       bundle version (default: git describe, must match the image)
@@ -16,8 +16,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 target=${1:-}
 case "$target" in
-  nuc|pi4|pi5) ;;
-  *) echo "usage: $0 nuc|pi4|pi5" >&2; exit 2 ;;
+  nuc) ;;
+  *) echo "usage: $0 nuc" >&2; exit 2 ;;
 esac
 
 VERSION=${VERSION:-$(git -C "$repo" describe --tags --always --dirty 2>/dev/null || echo dev)}
@@ -57,22 +57,6 @@ ln "$root_img" "$dir/rootfs.img" 2>/dev/null || cp "$root_img" "$dir/rootfs.img"
   echo
 } >"$dir/manifest.raucm"
 
-case "$target" in
-  pi4|pi5)
-    boot_img=$(find_split boot)
-    ln "$boot_img" "$dir/boot.vfat" 2>/dev/null || cp "$boot_img" "$dir/boot.vfat"
-    install -m 0755 "$here/hook-pi.sh" "$dir/hook.sh"
-    cat >>"$dir/manifest.raucm" <<'EOF'
-[hooks]
-filename=hook.sh
-
-[image.boot]
-filename=boot.vfat
-hooks=post-install
-
-EOF
-    ;;
-esac
 
 cat >>"$dir/manifest.raucm" <<'EOF'
 [image.rootfs]

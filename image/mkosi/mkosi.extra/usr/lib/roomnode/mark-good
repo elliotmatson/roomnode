@@ -4,7 +4,7 @@
 # Trial boot = first boot of this (slot, image version) pair. On a trial
 # boot we only mark-good after roomnoded answers its API; if it doesn't
 # within HEALTH_TIMEOUT we reboot, and the bootloader falls back to the
-# previous slot (GRUB: <slot>_TRY=1 is skipped; Pi: tryboot is one-shot).
+# previous slot (GRUB: <slot>_TRY=1 is skipped).
 #
 # On an already-confirmed slot we always mark-good: an unhealthy agent there
 # is a config/runtime problem, not a bad image, and rebooting would loop.

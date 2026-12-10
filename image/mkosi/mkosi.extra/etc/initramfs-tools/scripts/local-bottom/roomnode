@@ -1,5 +1,5 @@
 #!/bin/sh
-# roomnode read-only root setup, run by initramfs-tools after the EROFS root
+# roomnode read-only root setup, run by initramfs-tools after the squashfs root
 # is mounted at ${rootmnt} and before switch_root.
 #
 #   data partition (PARTLABEL roomnode-data, ext4) -> ${rootmnt}/data

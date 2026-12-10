@@ -5,10 +5,9 @@
 #  - mount points, users, service presets
 #  - strip per-machine state that must never be baked into an image
 #  - regenerate the initramfs with the roomnode overlay hook
-#  - stage boot files for mkosi.repart to copy into ESP / Pi boot partitions:
-#      x86-64: /usr/lib/roomnode/esp/   (GRUB + grub.cfg + grubenv)
-#      arm64:  /usr/lib/roomnode/boot/  (Pi firmware, kernel, DTBs, config)
-#    The root partition definitions exclude these staging dirs.
+#  - stage boot files for mkosi.repart to copy into the ESP:
+#    /usr/lib/roomnode/esp/ (GRUB + grub.cfg + grubenv). The root partition
+#    definitions exclude this staging dir.
 set -euo pipefail
 
 log() { echo "roomnode-postinst: $*" >&2; }
@@ -16,7 +15,7 @@ log() { echo "roomnode-postinst: $*" >&2; }
 # --- mount points on the read-only root ----------------------------------
 # Mount points live at the top level: repart leaves /boot out of the root
 # partition, and the root is read-only, so nothing can be created there later.
-mkdir -p /data /efi /autoboot /boot/firmware
+mkdir -p /data /efi
 # Home directories must be writable: /home -> /var/home (data partition).
 if [ ! -L /home ]; then
   rmdir /home 2>/dev/null || { log "/home is not empty"; ls -la /home; exit 1; }
@@ -102,44 +101,5 @@ amd64)
   grub-editenv "$esp/grubenv" create
   grub-editenv "$esp/grubenv" set ORDER="A B" A_OK=1 A_TRY=0 B_OK=0 B_TRY=0
   log "staged ESP for kernel $kv"
-  ;;
-arm64)
-  boot=/usr/lib/roomnode/boot
-  rm -rf "$boot"; mkdir -p "$boot/overlays"
-
-  # GPU firmware (Pi 4 needs start4/fixup4; Pi 5 boots from EEPROM).
-  fw=/usr/lib/raspi-firmware
-  [ -d "$fw" ] || { log "raspi-firmware not installed"; exit 1; }
-  cp "$fw"/*.elf "$fw"/*.dat "$boot"/ 2>/dev/null || true
-  [ -f "$fw/bootcode.bin" ] && cp "$fw/bootcode.bin" "$boot"/
-
-  staged=0
-  for kv in "${kvers[@]}"; do
-    case "$kv" in
-      *-rpi-v8)   kimg=kernel8.img;     iimg=initramfs8 ;;
-      *-rpi-2712) kimg=kernel_2712.img; iimg=initramfs_2712 ;;
-      *) log "skipping non-Pi kernel $kv"; continue ;;
-    esac
-    cp "/boot/vmlinuz-$kv" "$boot/$kimg"
-    cp "/boot/initrd.img-$kv" "$boot/$iimg"
-    # DTBs and overlays ship with the Raspberry Pi kernel package: under
-    # /usr/lib/modules/<kv>/dtb/ from 6.18, /usr/lib/linux-image-<kv>/
-    # before that.
-    dtbdir=
-    for d in "/usr/lib/modules/$kv/dtb/broadcom" "/usr/lib/linux-image-$kv/broadcom"; do
-      [ -d "$d" ] && { dtbdir=$d; break; }
-    done
-    [ -n "$dtbdir" ] || { log "no DTBs for $kv"; exit 1; }
-    cp "$dtbdir"/bcm271*-rpi-*.dtb "$boot"/
-    cp -R "$(dirname "$dtbdir")/overlays/." "$boot/overlays/"
-    staged=$((staged + 1))
-    log "staged Pi boot files for kernel $kv ($kimg)"
-  done
-  [ "$staged" -gt 0 ] || { log "no Raspberry Pi kernel found"; exit 1; }
-
-  cp /usr/lib/roomnode/config.txt "$boot/config.txt"
-  # Slot A cmdline; the RAUC bundle hook rewrites this for slot B.
-  echo "console=tty1 root=/dev/disk/by-partlabel/roomnode-root-a rootfstype=erofs ro rootwait rauc.slot=A systemd.gpt_auto=0 quiet loglevel=3 splash vt.global_cursor_default=0" \
-    >"$boot/cmdline.txt"
   ;;
 esac

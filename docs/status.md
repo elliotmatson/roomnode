@@ -30,9 +30,9 @@ is green.
   module makes were checked by hand with curl and a WebSocket client only.
 - **AirPlay mirroring from a real device**, and AirPlay overriding Web in practice.
 - **NDI:** no runtime installed and no viewer configured.
-- **Images:** the NUC, Pi 4 and Pi 5 images and signed RAUC bundles build in
+- **Images:** the NUC image and signed RAUC bundles build in
   CI (image.yml run 48102567140), but none has been flashed or booted. GRUB
-  squashfs boot, Pi tryboot, the initramfs overlays, RAUC install and rollback,
+  squashfs boot, the initramfs overlays, RAUC install and rollback,
   data-partition growth and first boot are all unverified.
 - **Orchestrator:** tested in-process, including end to end with the device
   client. CI builds its Docker image and checks `/healthz` in a container;
