@@ -14,13 +14,14 @@ func TestFormFieldsOnlyRenderable(t *testing.T) {
 		{Key: "f", Type: "table"}, // no columns
 		{Key: "g", Type: "table", Columns: []config.Field{{Key: "x", Type: "matrix"}}},
 		{Key: "h", Type: "matrix"}, {Type: "string"}, // unknown type, no key
+		{Key: "i", Type: "chips"},
 	}
 	var got string
 	for _, f := range formFields(fields) {
 		got += f.Key
 	}
-	if got != "abcde" {
-		t.Fatalf("formFields kept %q, want abcde", got)
+	if got != "abcdei" {
+		t.Fatalf("formFields kept %q, want abcdei", got)
 	}
 }
 

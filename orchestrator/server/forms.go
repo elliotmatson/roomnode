@@ -27,7 +27,7 @@ import (
 // renderableTypes are the config.Field types ui.Views and ui.Parse handle.
 var renderableTypes = map[string]bool{
 	"": true, "string": true, "text": true, "int": true, "bool": true,
-	"select": true, "password": true, "list": true, "checklist": true, "table": true,
+	"select": true, "password": true, "list": true, "checklist": true, "chips": true, "table": true,
 }
 
 func renderable(f config.Field) bool {
@@ -39,7 +39,7 @@ func renderable(f config.Field) bool {
 			return false
 		}
 		for _, c := range f.Columns {
-			if c.Type == "table" || c.Type == "checklist" || c.Type == "list" || !renderable(c) {
+			if c.Type == "table" || c.Type == "checklist" || c.Type == "chips" || c.Type == "list" || !renderable(c) {
 				return false
 			}
 		}
