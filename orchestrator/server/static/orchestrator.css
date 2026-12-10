@@ -97,3 +97,12 @@ button.rn-busy { opacity:.6; cursor:progress; }
 .rn-slide-row .rn-short { width:5rem; }
 .rn-thumb-cell { width:72px; padding-right:0; }
 .rn-thumb { display:block; width:64px; height:36px; object-fit:cover; border-radius:var(--radius-sm); background:var(--bg); }
+/* Presentation schedule: one bordered line per entry. */
+.rn-sched { display:grid; gap:.5rem; margin:.25rem 0 .5rem; }
+fieldset.rn-sched-row { border:1px solid var(--border); border-radius:var(--radius-sm); padding:.5rem .75rem .65rem; margin:0; display:grid; gap:.5rem; }
+fieldset.rn-sched-row > legend { font:500 11px/1.4 var(--mono); text-transform:uppercase; letter-spacing:.12em; color:var(--muted); padding:0 .25rem; margin:0; }
+fieldset.rn-sched-new { border-style:dashed; }
+.rn-sched .rn-row { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.rn-sched select { width:auto; min-width:9rem; }
+.rn-sched input[type=time], .rn-sched input[type=date] { min-height:40px; padding:.45rem .65rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--fg); font:inherit; color-scheme:light dark; }
+.js .rn-sched-row[data-kind=weekly] [data-sched-dates], .js .rn-sched-row[data-kind=dates] [data-sched-weekly] { display:none; }

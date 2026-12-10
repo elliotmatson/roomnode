@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
+
+	roompres "github.com/elliotmatson/roomnode/internal/presentation"
 )
 
 // A presentation is made and edited on its page, chosen in fleet settings,
@@ -101,6 +103,48 @@ func TestPresentationFlow(t *testing.T) {
 		t.Fatalf("not set here: %v", sec)
 	}
 
+	// A room's schedule: Sundays the second presentation, Christmas Eve
+	// nothing, Lobby any other time. Rooms get both presentations.
+	resp, _ = h.ui("POST", "/ui/presentations", url.Values{"name": {"Worship"}}, true)
+	worship := strings.TrimPrefix(resp.Header.Get("Location"), "/ui/presentations/")
+	layer := "/ui/devices/" + er.DeviceID + "/layer"
+	resp, body = h.ui("POST", layer, url.Values{"presentation": {id}, "sched_rows": {"3"},
+		"s0.kind": {"weekly"}, "s0.days": {"sun"}, "s0.start": {"08:00"}, "s0.end": {"12:30"}, "s0.playing": {worship},
+		"s1.kind": {"dates"}, "s1.from": {"2026-12-24"}, "s1.to": {"2026-12-24"}, "s1.start": {"00:00"}, "s1.end": {"00:00"}, "s1.playing": {""},
+		"s2.kind": {"weekly"}, "s2.playing": {""}, // the empty line
+	}, true)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("schedule save: %d %s", resp.StatusCode, body)
+	}
+	sec = config()
+	sched, _ := sec["schedule"].([]any)
+	if sec["playing"] != id || len(sched) != 2 || len(sec["presentations"].([]any)) != 2 {
+		t.Fatalf("scheduled: %v", sec)
+	}
+	if e := sched[1].(map[string]any); e["from"] != "2026-12-24" || e["to"] != nil || e["playing"] != "" {
+		t.Fatalf("dated line = %v", e)
+	}
+	if _, err := roompres.Parse(mustJSON(t, sec)); err != nil {
+		t.Fatalf("rooms refuse it: %v", err)
+	}
+	_, body = h.ui("GET", layer, nil, false)
+	for _, want := range []string{"Any other time", "Line 2", `value="2026-12-24"`, "New line"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings page lacks %q", want)
+		}
+	}
+	// A bad line saves nothing.
+	resp, body = h.ui("POST", layer, url.Values{"presentation": {id}, "sched_rows": {"1"},
+		"s0.kind": {"weekly"}, "s0.start": {"08:00"}, "s0.end": {"09:00"}}, true)
+	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "Schedule line 1 has no days or dates") {
+		t.Fatalf("bad line: %d", resp.StatusCode)
+	}
+	// Removing the lines and "Not set here" clears the room's choice.
+	h.ui("POST", layer, url.Values{"presentation": {presNotSet}, "sched_rows": {"2"}, "s0.remove": {"1"}, "s1.remove": {"1"}}, true)
+	if sec := config(); sec["playing"] != id || sec["schedule"] != nil {
+		t.Fatalf("cleared: %v", sec)
+	}
+
 	// Deleting it stops every room.
 	h.ui("POST", at, url.Values{"do": {"delete"}}, true)
 	if sec := config(); sec["playing"] != "" || len(sec["presentations"].([]any)) != 0 {
@@ -143,4 +187,13 @@ func TestGroupsMigrateToProfiles(t *testing.T) {
 		t.Fatalf("group still has settings: %s", cfg)
 	}
 	db.Close()
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

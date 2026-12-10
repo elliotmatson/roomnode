@@ -31,13 +31,14 @@ var (
 
 func (e Entry) dated() bool { return e.From != "" }
 
-// check validates an entry; ids are the presentations sent.
-func (e Entry) check(ids map[string]bool) error {
+// Check validates an entry; ids are the presentations it may play. The
+// error reads after "entry N", as in "entry 2 has no days or dates".
+func (e Entry) Check(ids map[string]bool) error {
 	if !hhmmRE.MatchString(e.Start) || !hhmmRE.MatchString(e.End) {
-		return fmt.Errorf("times must be HH:MM")
+		return fmt.Errorf("needs a start and end time (HH:MM)")
 	}
 	if e.Playing != "" && !ids[e.Playing] {
-		return fmt.Errorf("plays %q, which isn't one of the presentations sent", e.Playing)
+		return fmt.Errorf("plays a presentation that no longer exists")
 	}
 	if e.dated() {
 		if len(e.Days) > 0 {
@@ -45,12 +46,12 @@ func (e Entry) check(ids map[string]bool) error {
 		}
 		from, err := time.Parse(time.DateOnly, e.From)
 		if err != nil {
-			return fmt.Errorf("bad date %q", e.From)
+			return fmt.Errorf("has a bad date %q", e.From)
 		}
 		if e.To != "" {
 			to, err := time.Parse(time.DateOnly, e.To)
 			if err != nil {
-				return fmt.Errorf("bad date %q", e.To)
+				return fmt.Errorf("has a bad date %q", e.To)
 			}
 			if to.Before(from) {
 				return fmt.Errorf("ends before it starts")
@@ -66,7 +67,7 @@ func (e Entry) check(ids map[string]bool) error {
 	}
 	for _, d := range e.Days {
 		if !slices.Contains(dayNames, d) {
-			return fmt.Errorf("bad day %q", d)
+			return fmt.Errorf("has a bad day %q", d)
 		}
 	}
 	return nil

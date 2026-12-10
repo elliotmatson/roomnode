@@ -44,18 +44,55 @@
 <div class="rn-card">
   <h2>Presentation</h2>
   {{- if .D.Pres}}
-  <form method="post" action="{{$t.Action}}" class="rn-field">
+  <form method="post" action="{{$t.Action}}">
     <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label for="presentation">Plays</label>
-    <div class="rn-row">
+    <input type="hidden" name="sched_rows" value="{{len .D.Sched}}">
+    <div class="rn-field">
+      <label for="presentation">{{if gt (len .D.Sched) 1}}Any other time{{else}}Plays{{end}}</label>
       <select id="presentation" name="presentation" aria-describedby="presentation-help">
         <option value="-"{{if not .D.PresSet}} selected{{end}}>Not set here</option>
         <option value=""{{if and .D.PresSet (eq .D.PresID "")}} selected{{end}}>Nothing</option>
         {{- range .D.Pres}}<option value="{{.ID}}"{{if and $.D.PresSet (eq $.D.PresID .ID)}} selected{{end}}>{{.Name}}</option>{{end}}
       </select>
-      <button type="submit" class="secondary small">Save</button>
+      <small id="presentation-help">{{if eq $t.Kind "device"}}The room switches{{else}}Rooms switch{{end}} to it when it's chosen.{{if eq $t.Kind "global"}} A profile's or room's own choice wins.{{else if eq $t.Kind "profile"}} A higher profile's or the room's own choice wins.{{end}}</small>
     </div>
-    <small id="presentation-help">{{if eq $t.Kind "device"}}The room switches{{else}}Rooms switch{{end}} to it when it's chosen.{{if eq $t.Kind "global"}} A profile's or room's own choice wins.{{else if eq $t.Kind "profile"}} A higher profile's or the room's own choice wins.{{end}}</small>
+    <h3>Schedule</h3>
+    <div class="rn-sched">
+      {{- range .D.Sched}}
+      {{- $n := printf "s%d." .N}}
+      <fieldset class="rn-sched-row{{if .Blank}} rn-sched-new{{end}}" data-sched-row>
+        <legend>{{if .Blank}}New line{{else}}Line {{add .N 1}}{{end}}</legend>
+        <div class="rn-row">
+          <select name="{{$n}}kind" aria-label="Repeats" data-sched-kind>
+            <option value="weekly"{{if not .Dated}} selected{{end}}>Weekly</option>
+            <option value="dates"{{if .Dated}} selected{{end}}>Dates</option>
+          </select>
+          <span class="rn-chips" data-sched-weekly>
+            {{- $row := .}}
+            {{- range $.D.Days}}<label class="rn-chip"><input type="checkbox" name="{{$n}}days" value="{{.Key}}"{{if index $row.Day .Key}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
+          </span>
+          <span class="rn-row" data-sched-dates>
+            <input type="date" name="{{$n}}from" value="{{.From}}" aria-label="From">
+            <span>to</span>
+            <input type="date" name="{{$n}}to" value="{{.To}}" aria-label="To">
+          </span>
+        </div>
+        <div class="rn-row">
+          <input type="time" name="{{$n}}start" value="{{.Start}}" aria-label="Start">
+          <span>to</span>
+          <input type="time" name="{{$n}}end" value="{{.End}}" aria-label="End">
+          <select name="{{$n}}playing" aria-label="Plays">
+            <option value=""{{if eq .Playing ""}} selected{{end}}>Nothing</option>
+            {{- $p := .Playing}}
+            {{- range $.D.Pres}}<option value="{{.ID}}"{{if eq $p .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+          {{- if not .Blank}}<label class="rn-check"><input type="checkbox" name="{{$n}}remove" value="1"> Remove</label>{{end}}
+        </div>
+      </fieldset>
+      {{- end}}
+    </div>
+    <small class="rn-help">In each room's time zone. Dated lines win over weekly ones, and higher lines over lower ones. An end before the start runs past midnight; 00:00 to 00:00 is the whole day.</small>
+    <div class="rn-row"><button type="submit" class="secondary small">Save</button></div>
   </form>
   {{- else}}
   <p class="rn-muted">No presentations yet. Make one in <a href="/ui/presentations">Presentations</a>.</p>

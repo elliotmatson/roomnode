@@ -6,7 +6,8 @@
 //    a banner when the orchestrator can't be reached
 //  - a screen preview that reloads while the page is open ([data-preview])
 //  - Copy buttons ([data-copy]), Show/Hide for passwords ([data-showpw]),
-//    the narrow-screen Menu, and the fleet-settings "Set for ..." boxes
+//    the narrow-screen Menu, the fleet-settings "Set for ..." boxes, and
+//    the presentation schedule's days or dates
 (function () {
   "use strict";
   document.documentElement.classList.add("js");
@@ -208,5 +209,12 @@
       probe.src = url + "?t=" + Date.now();
     }
     setInterval(load, 4000);
+  });
+  // Schedule lines show the days or the dates, whichever they repeat by.
+  document.querySelectorAll("[data-sched-row]").forEach(function (row) {
+    var kind = row.querySelector("[data-sched-kind]");
+    function show() { row.setAttribute("data-kind", kind.value); }
+    kind.addEventListener("change", show);
+    show();
   });
 })();

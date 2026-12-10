@@ -28,6 +28,8 @@ import (
 
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 	"github.com/elliotmatson/roomnode/internal/ui"
+
+	roompres "github.com/elliotmatson/roomnode/internal/presentation"
 )
 
 //go:embed templates/*.html
@@ -91,6 +93,7 @@ var funcs = template.FuncMap{
 	"kind":       sourceKind,
 	"inc":        func(n int) int { return n + 1 },
 	"hasPrefix":  strings.HasPrefix,
+	"add":        func(a, b int) int { return a + b },
 	"tagDeleteQ": tagDeleteQuestion,
 	// navItem says whether a sidebar link is the current page.
 	"navItem": func(cur, want string) struct{ On bool } { return struct{ On bool }{cur == want} },
@@ -908,10 +911,14 @@ func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, s
 	d := map[string]any{"T": t, "Sections": secs, "JSON": string(b), "NoSchema": len(known) == 0}
 	d["Pres"], _ = s.listPresentations(r.Context())
 	d["PresSet"], d["PresID"] = false, ""
+	var sched []roompres.Entry
 	if sec, ok := layer["presentation"]; ok {
 		d["PresSet"] = true
 		d["PresID"], _ = sec["playing"].(string)
+		sched = layerChoice(map[string]any{"presentation": sec}).Schedule
 	}
+	d["Sched"] = schedRows(sched)
+	d["Days"] = weekDays
 	if t.Kind == "profile" {
 		d["Targets"] = s.profileTargets(r.Context(), t.Profile)
 	}
@@ -939,17 +946,15 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 			doc = map[string]any{}
 		}
 		if r.PostForm.Has("presentation") {
-			switch v := r.PostForm.Get("presentation"); v {
-			case presNotSet:
+			sec, msg := s.presentationForm(r)
+			if msg != "" {
+				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, msg)
+				return
+			}
+			if sec == nil {
 				delete(doc, "presentation")
-			case "":
-				doc["presentation"] = map[string]any{"playing": ""}
-			default:
-				if _, err := s.loadPresentation(r.Context(), v); err != nil {
-					s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "That presentation no longer exists.")
-					return
-				}
-				doc["presentation"] = map[string]any{"playing": v}
+			} else {
+				doc["presentation"] = sec
 			}
 		}
 		retry := &layerRetry{vals: map[string]map[string]any{}, on: map[string]map[string]bool{}, errs: map[string]ui.FieldErrors{}}

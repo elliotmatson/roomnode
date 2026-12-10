@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	roompres "github.com/elliotmatson/roomnode/internal/presentation"
 )
 
 // Presentations are ordered slides that rooms play on their own: pictures
@@ -147,21 +149,11 @@ func mediaKind(contentType string) string {
 // stops playing when its presentation is unassigned or deleted. Slides
 // whose file is missing or can't be shown are left out.
 func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) error {
-	playing := ""
-	if sec, ok := doc["presentation"].(map[string]any); ok {
-		playing, _ = sec["playing"].(string)
-	}
+	choice := layerChoice(doc)
 	out := map[string]any{"playing": "", "presentations": []any{}}
 	doc["presentation"] = out
-	if playing == "" {
+	if choice.Playing == "" && len(choice.Schedule) == 0 {
 		return nil
-	}
-	p, err := s.loadPresentation(ctx, playing)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
 	}
 	files, err := s.listContent(ctx)
 	if err != nil {
@@ -171,6 +163,156 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 	for _, f := range files {
 		byName[f.Name] = f
 	}
+	sent := map[string]bool{}
+	var pres []any
+	// send adds a presentation to the section once, and says whether it
+	// exists (a deleted one plays as if it wasn't chosen).
+	send := func(id string) (bool, error) {
+		if id == "" || sent[id] {
+			return sent[id], nil
+		}
+		p, err := s.loadPresentation(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		sent[id] = true
+		pres = append(pres, map[string]any{"id": p.ID, "name": p.Name, "slides": deviceSlides(p, byName)})
+		return true, nil
+	}
+	if ok, err := send(choice.Playing); err != nil {
+		return err
+	} else if ok {
+		out["playing"] = choice.Playing
+	}
+	var sched []roompres.Entry
+	for _, e := range choice.Schedule {
+		ok, err := send(e.Playing)
+		if err != nil {
+			return err
+		}
+		if ok || e.Playing == "" {
+			sched = append(sched, e)
+		}
+	}
+	if len(sched) > 0 {
+		out["schedule"] = sched
+	}
+	if pres != nil {
+		out["presentations"] = pres
+	}
+	return nil
+}
+
+// presChoice is what a settings layer chooses: a presentation for any
+// other time, and a schedule.
+type presChoice struct {
+	Playing  string           `json:"playing"`
+	Schedule []roompres.Entry `json:"schedule,omitempty"`
+}
+
+// layerChoice reads the presentation choice from a config document.
+func layerChoice(doc map[string]any) presChoice {
+	var c presChoice
+	if sec, ok := doc["presentation"]; ok {
+		b, _ := json.Marshal(sec)
+		json.Unmarshal(b, &c)
+	}
+	return c
+}
+
+// uses says whether the choice plays presentation id at some time.
+func (c presChoice) uses(id string) bool {
+	if c.Playing == id {
+		return true
+	}
+	for _, e := range c.Schedule {
+		if e.Playing == id {
+			return true
+		}
+	}
+	return false
+}
+
+// weekDays are the schedule's days, Monday first, as the form shows them.
+var weekDays = []struct{ Key, Label string }{
+	{"mon", "Mon"}, {"tue", "Tue"}, {"wed", "Wed"}, {"thu", "Thu"}, {"fri", "Fri"}, {"sat", "Sat"}, {"sun", "Sun"},
+}
+
+// schedRow is one line of the schedule form.
+type schedRow struct {
+	roompres.Entry
+	N     int
+	Dated bool
+	Day   map[string]bool
+	Blank bool // the empty line for adding one
+}
+
+func schedRows(entries []roompres.Entry) []schedRow {
+	rows := make([]schedRow, 0, len(entries)+1)
+	for i, e := range entries {
+		r := schedRow{Entry: e, N: i, Dated: e.From != "", Day: map[string]bool{}}
+		for _, d := range e.Days {
+			r.Day[d] = true
+		}
+		rows = append(rows, r)
+	}
+	return append(rows, schedRow{N: len(entries), Day: map[string]bool{}, Blank: true})
+}
+
+// presentationForm reads the Presentation card: what plays at any other
+// time and the schedule. A nil section means "not set here". The section
+// always carries a schedule (empty when there is none), so a lower
+// level's schedule doesn't show through.
+func (s *Server) presentationForm(r *http.Request) (map[string]any, string) {
+	f := r.PostForm
+	playing := f.Get("presentation")
+	known := map[string]bool{}
+	if list, err := s.listPresentations(r.Context()); err == nil {
+		for _, p := range list {
+			known[p.ID] = true
+		}
+	}
+	if playing != presNotSet && playing != "" && !known[playing] {
+		return nil, "That presentation no longer exists."
+	}
+	rows, _ := strconv.Atoi(f.Get("sched_rows"))
+	sched := []roompres.Entry{}
+	for i := 0; i < rows && i <= 200; i++ {
+		k := func(name string) string { return fmt.Sprintf("s%d.%s", i, name) }
+		if f.Get(k("remove")) != "" {
+			continue
+		}
+		e := roompres.Entry{Start: f.Get(k("start")), End: f.Get(k("end")), Playing: f.Get(k("playing"))}
+		if f.Get(k("kind")) == "dates" {
+			e.From, e.To = f.Get(k("from")), f.Get(k("to"))
+			if e.To == e.From {
+				e.To = ""
+			}
+		} else {
+			e.Days = f[k("days")]
+		}
+		if e.Start == "" && e.End == "" && e.From == "" && len(e.Days) == 0 {
+			continue // the empty line
+		}
+		if err := e.Check(known); err != nil {
+			return nil, fmt.Sprintf("Nothing was saved. Schedule line %d %v.", len(sched)+1, err)
+		}
+		sched = append(sched, e)
+	}
+	if playing == presNotSet {
+		if len(sched) == 0 {
+			return nil, ""
+		}
+		playing = ""
+	}
+	return map[string]any{"playing": playing, "schedule": sched}, ""
+}
+
+// deviceSlides is a presentation's slides as rooms take them.
+func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 	slides := []any{}
 	for _, sl := range p.Slides {
 		m := map[string]any{}
@@ -197,9 +339,7 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 		}
 		slides = append(slides, m)
 	}
-	out["playing"] = p.ID
-	out["presentations"] = []any{map[string]any{"id": p.ID, "name": p.Name, "slides": slides}}
-	return nil
+	return slides
 }
 
 // presentationUsers names the places that assign presentation id: "every
@@ -207,12 +347,8 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 func (s *Server) presentationUsers(ctx context.Context, id string) []string {
 	var out []string
 	uses := func(raw string) bool {
-		var m struct {
-			P struct {
-				Playing string `json:"playing"`
-			} `json:"presentation"`
-		}
-		return json.Unmarshal([]byte(raw), &m) == nil && m.P.Playing == id
+		var doc map[string]any
+		return json.Unmarshal([]byte(raw), &doc) == nil && layerChoice(doc).uses(id)
 	}
 	if g, err := s.globalConfig(ctx); err == nil && uses(string(g)) {
 		out = append(out, "every room")

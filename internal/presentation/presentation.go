@@ -217,7 +217,7 @@ func Parse(raw json.RawMessage) (Settings, error) {
 		return Settings{}, fmt.Errorf("presentation: a schedule can have %d entries at most", maxEntries)
 	}
 	for i, e := range s.Schedule {
-		if err := e.check(ids); err != nil {
+		if err := e.Check(ids); err != nil {
 			return Settings{}, fmt.Errorf("presentation: schedule entry %d %v", i+1, err)
 		}
 	}
