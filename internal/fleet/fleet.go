@@ -729,6 +729,40 @@ func (c *Client) saveCred(cr *Credential) error {
 	return os.Rename(tmp, c.opts.CredentialPath)
 }
 
+// ErrNotEnrolled is returned by Download before the device has enrolled.
+var ErrNotEnrolled = errors.New("fleet: not enrolled with an orchestrator")
+
+// Download writes a file from the orchestrator's content store to w, using
+// this device's credential. Presentations fetch their media with it.
+func (c *Client) Download(ctx context.Context, name string, w io.Writer) error {
+	c.mu.Lock()
+	cred := c.cred
+	c.mu.Unlock()
+	if cred == nil {
+		return ErrNotEnrolled
+	}
+	hc, err := httpClient(c.snapshot())
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cred.URL+"/content/"+url.PathEscape(name), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+cred.APIKey)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("GET /content/%s: %s: %s", name, resp.Status, bytes.TrimSpace(msg))
+	}
+	_, err = io.Copy(w, resp.Body)
+	return err
+}
+
 func (c *Client) call(ctx context.Context, hc *http.Client, cred *Credential, method, path string, body, out any) error {
 	if body == nil {
 		return c.send(ctx, hc, cred, method, path, "", nil, out)

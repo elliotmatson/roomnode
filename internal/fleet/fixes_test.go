@@ -116,6 +116,12 @@ func (o *fakeOrch) serve(w http.ResponseWriter, r *http.Request) {
 		o.cmdResults[id] = res
 		o.events = append(o.events, fmt.Sprintf("result %d", id))
 		w.WriteHeader(204)
+	case r.URL.Path == "/content/a.jpg":
+		if r.Header.Get("Authorization") != "Bearer key1" {
+			w.WriteHeader(401)
+			return
+		}
+		io.WriteString(w, "picture")
 	case r.URL.Path == "/api/v1/device/preview":
 		w.WriteHeader(204)
 	default:
@@ -588,5 +594,24 @@ func TestEnrollNonceStablePerToken(t *testing.T) {
 	}
 	if c.enrollNonceFor("tok2") == a {
 		t.Fatal("a new token kept the old nonce")
+	}
+}
+
+func TestDownloadContent(t *testing.T) {
+	o := newFakeOrch(t)
+	c := New(Options{Logger: quiet(), CredentialPath: filepath.Join(t.TempDir(), "cred.json"), IPs: func() []string { return nil }})
+	var buf strings.Builder
+	if err := c.Download(context.Background(), "a.jpg", &buf); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("before enrolling: %v", err)
+	}
+	enabled(t, c, o.ts.URL, "tok")
+	if _, err := c.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Download(context.Background(), "a.jpg", &buf); err != nil || buf.String() != "picture" {
+		t.Fatalf("%q %v", buf.String(), err)
+	}
+	if err := c.Download(context.Background(), "missing.jpg", &buf); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("missing file: %v", err)
 	}
 }
