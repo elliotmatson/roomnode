@@ -33,3 +33,19 @@ document.querySelectorAll('.rn-rows').forEach(function (box) {
     wire(tr);
   };
 });
+
+// Fields shown only for one value of another field (Field.ShowIf).
+document.querySelectorAll('[data-show-if]').forEach(function (field) {
+  var m = /^([^=]+)=(.*)$/.exec(field.getAttribute('data-show-if'));
+  var form = field.closest('form');
+  if (!m || !form) return;
+  var want = m[2].split('|');
+  var ctl = form.elements[m[1]];
+  if (!ctl) return;
+  function sync() {
+    var v = ctl.type === 'checkbox' ? (ctl.checked ? 'on' : '') : ctl.value;
+    field.hidden = want.indexOf(v) < 0;
+  }
+  (ctl.length && !ctl.tagName ? Array.prototype.slice.call(ctl) : [ctl]).forEach(function (c) { c.addEventListener('change', sync); });
+  sync();
+});

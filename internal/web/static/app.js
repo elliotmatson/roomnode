@@ -27,6 +27,18 @@
     wrap.appendChild(b);
   });
 
+  // Light/dark switch: remembered in this browser.
+  document.querySelectorAll('[data-theme-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var root = document.documentElement;
+      var cur = root.getAttribute('data-theme') ||
+        (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      var next = cur === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      try { localStorage.setItem('rn-theme', next); } catch (e) {}
+    });
+  });
+
   // Confirm dangerous buttons.
   document.querySelectorAll('[data-confirm]').forEach(function (el) {
     el.addEventListener('click', function (e) {
@@ -145,7 +157,7 @@
   function tick() {
     if (document.visibilityState !== 'visible') return;
     // Service status runs systemctl; ask for it every 5th poll only.
-    var q = (n++ % 5 === 0) ? '' : '?services=0';
+    var q = (url.indexOf('?') >= 0 || n++ % 5 === 0) ? '' : '?services=0';
     fetch(url + q, { credentials: 'same-origin' })
       .then(function (r) { if (r.status === 401) location.reload(); return r.ok ? r.json() : null; })
       .then(function (d) { setStale(!d); if (d) update(d); })

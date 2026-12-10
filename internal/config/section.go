@@ -71,6 +71,9 @@ type Field struct {
 	// Upload, on a "select" of pictures, adds an Upload button next to it
 	// that saves a picture to this media area and picks it.
 	Upload string `json:"upload,omitempty"`
+	// ShowIf, "key=value" or "key=v1|v2", shows the field only while
+	// another field of the same form has one of those values.
+	ShowIf string `json:"show_if,omitempty"`
 }
 
 // Option is one labelled choice of a "select" field.

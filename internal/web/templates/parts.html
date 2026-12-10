@@ -4,9 +4,21 @@
   {{if .ActionURL}}<a class="rn-btn small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{.ActionLabel}}</a>{{end}}</p>
   {{if .Error}}<div class="rn-msg bad">{{.Error}}</div>{{end}}
   {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
-  {{if .Raw}}<details class="rn-more"><summary>Technical details</summary><pre>{{.Raw}}</pre></details>{{end}}
+  {{if .Raw}}<p class="rn-muted"><small>More detail is on the <a href="/diagnostics">Diagnostics</a> tab.</small></p>{{end}}
 </div>
 {{end}}{{end}}
+
+{{define "svc-card"}}{{$v := .View}}
+<article class="rn-card rn-svc{{if ne .Text "Off"}} on{{end}}">
+  <div class="rn-card-head"><h3>{{.Title}}</h3><span class="rn-pill {{.Dot}}" data-dot="svc.{{.Name}}"><span data-k="svc.{{.Name}}">{{.Text}}</span></span></div>
+  {{with $v}}{{if .Error}}<p class="rn-svc-err">{{.Error}}</p>{{end}}
+  {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}{{end}}
+  <div class="rn-card-actions">
+    <a class="rn-icon-btn" href="{{.Href}}" title="{{.Title}} settings" aria-label="{{.Title}} settings">{{template "icon-gear"}}</a>
+    {{with $v}}{{if .ActionURL}}<a class="rn-btn secondary small" href="{{.ActionURL}}" target="_blank" rel="noopener noreferrer">{{template "icon-open"}} {{.ActionLabel}}</a>{{end}}{{end}}
+  </div>
+</article>
+{{end}}
 
 {{define "airplay-state"}}{{if not .Enabled}}Off{{else if .Code}}Waiting for code{{else if .Connected}}{{if .Client}}{{.Client}}{{else}}Connected{{end}}{{else if .Running}}Ready{{else}}Starting…{{end}}{{end}}
 
@@ -16,7 +28,7 @@
   {{if .Enabled}}
   <dt>Name on phones</dt><dd>{{.Name}}</dd>
   <dt>Interrupts what's on screen</dt><dd>{{if .Override}}Yes{{else}}No, only when selected{{end}}</dd>
-  <dt>Asks for a code</dt><dd>{{if .RequireCode}}Yes{{else}}No{{end}}</dd>
+  <dt>Who can connect</dt><dd>{{.Access}}</dd>
   {{end}}
 </dl>
 <div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>

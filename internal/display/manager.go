@@ -931,11 +931,21 @@ type AirPlayInfo struct {
 	Name        string `json:"name"`
 	Override    bool   `json:"override"`
 	RequireCode bool   `json:"require_code"`
-	Running     bool   `json:"running"`
-	Connected   bool   `json:"connected"`
-	Code        string `json:"code,omitempty"`   // waiting for a phone to type it
-	Client      string `json:"client,omitempty"` // e.g. "Anna's iPhone"
-	Showing     bool   `json:"showing"`          // AirPlay is on screen now
+	// Access says in words who can connect.
+	Access    string `json:"access"`
+	Running   bool   `json:"running"`
+	Connected bool   `json:"connected"`
+	Code      string `json:"code,omitempty"`   // waiting for a phone to type it
+	Client    string `json:"client,omitempty"` // e.g. "Anna's iPhone"
+	Showing   bool   `json:"showing"`          // AirPlay is on screen now
+}
+
+var accessLabel = map[string]string{
+	AccessOpen:     "Anyone on the network",
+	AccessFirst:    "Code on screen, first time",
+	AccessEvery:    "Code on screen, every time",
+	AccessFixed:    "Fixed code",
+	AccessPassword: "Password",
 }
 
 // AirPlay reports the AirPlay receiver's state.
@@ -943,7 +953,7 @@ func (m *Manager) AirPlay() AirPlayInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	in := AirPlayInfo{Enabled: m.set.AirPlayEnabled, Name: m.set.AirPlayName, Override: m.set.AirPlayOverride,
-		RequireCode: m.set.AirPlayAccess != AccessOpen, Showing: m.shown.Kind == sources.KindAirPlay}
+		RequireCode: m.set.AirPlayAccess != AccessOpen, Access: accessLabel[m.set.AirPlayAccess], Showing: m.shown.Kind == sources.KindAirPlay}
 	if in.Name == "" {
 		in.Name, _ = os.Hostname()
 	}

@@ -428,13 +428,27 @@ func TestNavigationGroups(t *testing.T) {
 	e.setupAndLogin()
 	_, body := e.do("GET", "/", nil, nil)
 	for _, want := range []string{
-		`<h6>Display</h6>`, `href="/display/sources"`, `href="/settings/display"`,
-		`<h6>Services</h6>`, `href="/settings/nut">NUT<span class="rn-dot" data-dot="svc.nut"`,
-		`<h6>System</h6>`, `href="/system">Device</a>`, `href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`,
-		`href="/ui-static/roomnode.css"`, `src="/static/app.js"`, `<body class="rn">`,
+		`href="/" class="active" aria-current="page">Status</a>`, `href="/display/sources">Screen</a>`,
+		`href="/services">Services</a>`, `href="/system">Device</a>`, `href="/diagnostics">Diagnostics</a>`,
+		`href="/ui-static/roomnode.css"`, `src="/static/app.js"`, `src="/static/theme.js"`, `<body class="rn rn-tabbed">`,
+		`class="rn-statusbar"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("overview missing %q", want)
+		}
+	}
+	// Each tab's pages are a second row of tabs on its pages.
+	for page, wants := range map[string][]string{
+		"/display/sources": {`href="/settings/display"`},
+		"/system":          {`href="/system/password">Password</a>`, `href="/system/restart">Restart</a>`},
+		"/services":        {`href="/settings/nut">NUT</a>`, `NUT`},
+		"/diagnostics":     {`Services and settings`, `frames a second`},
+	} {
+		_, b := e.do("GET", page, nil, nil)
+		for _, want := range wants {
+			if !strings.Contains(b, want) {
+				t.Errorf("%s missing %q", page, want)
+			}
 		}
 	}
 	if strings.Contains(body, "oidc") || strings.Contains(body, "single sign-on") {
@@ -531,7 +545,7 @@ func TestOverview(t *testing.T) {
 	e := newEnv(t)
 	csrf := e.setupAndLogin()
 	_, body := e.do("GET", "/", nil, nil)
-	for _, want := range []string{`class="rn-preview" src="/api/screen.jpg"`, `data-source="Idle"`, `Source status:`, `NUT`} {
+	for _, want := range []string{`class="rn-preview" src="/api/screen.jpg"`, `data-source="Idle"`, `On screen`, `Running here`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("overview missing %q", want)
 		}
@@ -622,7 +636,7 @@ func TestDisplayGroupPages(t *testing.T) {
 	e.client = &http.Client{Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	e.setupAndLogin()
 
-	_, body := e.do("GET", "/", nil, nil)
+	_, body := e.do("GET", "/display/airplay", nil, nil)
 	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/idle", "/display/output"} {
 		if !strings.Contains(body, `href="`+p+`"`) {
 			t.Errorf("nav lacks %s", p)

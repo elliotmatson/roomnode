@@ -167,10 +167,8 @@
 <section class="rn-card">
   <h2>Network</h2>
   {{if .Device.System.Interfaces}}
-  <table class="rn-table">
-    <thead><tr><th>Connection</th><th>Address</th><th>Speed</th><th>Hardware address</th></tr></thead>
-    <tbody>{{range .Device.System.Interfaces}}<tr><td>{{.Name}}</td><td>{{join .IPs ", "}}</td><td>{{if .Speed}}{{.Speed}}{{else}}<span class="rn-muted">—</span>{{end}}</td><td class="rn-code">{{.MAC}}</td></tr>{{end}}</tbody>
-  </table>
+  <dl class="rn-kv">{{range .Device.System.Interfaces}}<dt>{{.Name}}</dt><dd>{{join .IPs ", "}}</dd>{{end}}</dl>
+  <p class="rn-muted"><small>Speeds and hardware addresses are on the <a href="/diagnostics">Diagnostics</a> tab.</small></p>
   {{else}}<p class="rn-muted">No network connections found.</p>{{end}}
   <p class="rn-muted"><small>The dashboard is at http://&lt;address&gt;/ from any computer on the same network.</small></p>
 </section>

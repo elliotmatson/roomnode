@@ -1,63 +1,80 @@
-{{define "content"}}{{$o := .Over}}
-<div class="rn-bar" data-poll="/api/overview">
-  <span>On screen: <b data-k="showing">{{$o.Showing}}</b></span>
-  <span>Source status: <span class="rn-dot {{if $o.Connected}}ok{{else}}warn{{end}}" data-dot="connected"></span><b data-k="signal">{{$o.SignalText}}</b></span>
-  <span data-show="resolution"{{if not $o.Resolution}} hidden{{end}}>Format: <b data-k="resolution">{{$o.Resolution}}</b>{{if $o.FrameRate}} <b>@ <span data-k="frame_rate">{{$o.FrameRate}}</span></b>{{end}}</span>
-  {{if $o.AirPlay}}<span>AirPlay: <b data-k="airplay.state">{{template "airplay-state" $o.AirPlay}}</b></span>{{end}}
-</div>
+{{define "head-actions"}}{{if .CanIdentify}}
+<form method="post" action="/identify" class="inline">
+  <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+  <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">{{template "icon-bulb"}} Identify</button>
+</form>
+{{end}}{{end}}
 
+{{define "content"}}{{$o := .Over}}
 {{range .LoadErrors}}<div class="rn-msg warn">Saved settings for “{{.Label}}” could not be used, so defaults are in effect: {{.Value}}</div>{{end}}
 
-<div class="rn-grid two">
-  <section class="rn-card">
-    <h2>What's on screen</h2>
+<section class="rn-card rn-hero" data-poll="/api/overview">
+  <div class="rn-hero-pic">
     {{if .HasScreen}}<img class="rn-preview" src="/api/screen.jpg" alt="Picture of what the screen is showing" data-refresh="3000">
-    {{else}}<p class="rn-muted">A live picture isn't available on this device.</p>{{end}}
+    {{else}}<div class="rn-preview rn-preview-none"><span class="rn-muted">No live picture on this device</span></div>{{end}}
+  </div>
+  <div class="rn-hero-info">
+    <div class="rn-card-head">
+      <h2>On screen</h2>
+      <span class="rn-pill {{if $o.Connected}}ok{{else}}warn{{end}}" data-dot="connected"><span data-k="signal">{{$o.SignalText}}</span></span>
+    </div>
+    <p class="rn-hero-now" data-k="showing">{{$o.Showing}}</p>
     <p class="rn-muted" data-k="reason">{{$o.Reason}}</p>
-    {{if ne $o.Showing $o.Selected}}<p class="rn-muted">Selected source: <b data-k="selected">{{$o.Selected}}</b></p>{{end}}
-    {{template "tiles" .}}
-  </section>
-
-  {{with $o.AirPlay}}
-  <section class="rn-card">
-    <h2>AirPlay <a class="rn-actions rn-btn secondary small" href="/display/airplay">Settings</a></h2>
-    {{template "airplay-card" .}}
-  </section>
-  {{end}}
-
-  <section class="rn-card">
-    <h2>Network <a class="rn-actions rn-btn secondary small" href="/system">Details</a></h2>
     <dl class="rn-kv">
-      <dt>Device name</dt><dd>{{$o.Hostname}}</dd>
-      {{range $o.Interfaces}}<dt>{{.Name}}</dt><dd>{{join .IPs ", "}}</dd>{{end}}
-      {{with $o.Tailscale}}<dt>Tailscale</dt><dd><span class="rn-dot {{.Dot}}"></span> {{.Text}}{{range .Rows}}{{if eq .Label "Name"}} · {{.Value}}{{end}}{{end}}</dd>{{end}}
+      {{if ne $o.Showing $o.Selected}}<dt>Chosen</dt><dd data-k="selected">{{$o.Selected}}</dd>{{end}}
+      <dt>Picture</dt><dd><span data-k="resolution">{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</span>{{if $o.FrameRate}} at <span data-k="frame_rate">{{$o.FrameRate}}</span> fps{{end}}</dd>
     </dl>
-  </section>
-
-  {{with $o.Fleet}}
-  <section class="rn-card">
-    <h2>Orchestrator <a class="rn-actions rn-btn secondary small" href="/settings/fleet">Settings</a></h2>
-    <p><span class="rn-pill {{.Dot}}" data-dot="fleet.dot"><span class="rn-dot {{.Dot}}"></span><span data-k="fleet.text">{{.Text}}</span></span></p>
-    {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
-    {{if .Error}}<p class="rn-muted"><small>{{.Error}}</small></p>{{end}}
-  </section>
-  {{end}}
-
-  <section class="rn-card">
-    <h2>System</h2>
-    <dl class="rn-kv">
-      {{if $o.Version}}<dt>Software</dt><dd>roomnode {{$o.Version}}</dd>{{end}}
-      {{if $o.Uptime}}<dt>Running for</dt><dd data-k="uptime">{{$o.Uptime}}</dd>{{end}}
-      {{if $o.Load}}<dt>Load</dt><dd data-k="load">{{$o.Load}}</dd>{{end}}
-      {{if $o.Memory}}<dt>Memory</dt><dd data-k="memory">{{$o.Memory}}</dd>{{end}}
-    </dl>
-    {{if .CanIdentify}}
-    <form method="post" action="/identify" class="rn-row rn-mt-s">
-      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-      <button type="submit" class="secondary" title="Shows this device's name and address large on its screen for 15 seconds, so you can tell which TV it is.">Identify</button>
-      <small class="rn-muted">Shows this device's name on its screen for 15 seconds, so you can find it.</small>
-    </form>
+    {{with $o.AirPlay}}
+    <div class="rn-code-box" data-show="airplay.code"{{if not .Code}} hidden{{end}}>
+      <span class="rn-muted">AirPlay code for <span data-k="airplay.client">{{if .Client}}{{.Client}}{{else}}the phone{{end}}</span></span>
+      <span class="rn-big" data-k="airplay.code">{{.Code}}</span>
+    </div>
     {{end}}
-  </section>
-</div>
+  </div>
+</section>
+
+<section class="rn-section">
+  <h2 class="rn-section-title">Show on screen</h2>
+  {{template "tiles" .}}
+</section>
+
+<section class="rn-section">
+  <h2 class="rn-section-title">Running here</h2>
+  <div class="rn-cards">
+    {{with $o.AirPlay}}
+    <article class="rn-card rn-svc{{if .Enabled}} on{{end}}">
+      <div class="rn-card-head"><h3>AirPlay</h3><span class="rn-pill {{if .Connected}}ok{{else if .Enabled}}info{{end}}" data-k="airplay.state">{{template "airplay-state" .}}</span></div>
+      <dl class="rn-kv">
+        {{if .Enabled}}
+        <dt>Name on phones</dt><dd>{{.Name}}</dd>
+        <dt>Who can connect</dt><dd>{{.Access}}</dd>
+        <dt>Takes over</dt><dd>{{if .Override}}Yes, while someone mirrors{{else}}Only when chosen{{end}}</dd>
+        {{else}}<dt>Phones</dt><dd>Can't see this screen</dd>{{end}}
+      </dl>
+      <div class="rn-card-actions"><a class="rn-icon-btn" href="/display/airplay" title="AirPlay settings" aria-label="AirPlay settings">{{template "icon-gear"}}</a></div>
+    </article>
+    {{end}}
+    {{range $o.Services}}{{if and .View (ne .Text "Off")}}{{template "svc-card" .}}{{end}}{{end}}
+    {{with $o.Fleet}}{{if .Dot}}
+    <article class="rn-card rn-svc on">
+      <div class="rn-card-head"><h3>Orchestrator</h3><span class="rn-pill {{.Dot}}">{{.Text}}</span></div>
+      {{if .Rows}}<dl class="rn-kv">{{range .Rows}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>{{end}}
+      <div class="rn-card-actions"><a class="rn-icon-btn" href="/settings/fleet" title="Orchestrator settings" aria-label="Orchestrator settings">{{template "icon-gear"}}</a></div>
+    </article>
+    {{end}}{{end}}
+    <article class="rn-card rn-svc">
+      <div class="rn-card-head"><h3>This device</h3></div>
+      <dl class="rn-kv">
+        {{range $o.Interfaces}}{{if .IPs}}<dt>{{.Name}}</dt><dd>{{index .IPs 0}}</dd>{{end}}{{end}}
+        {{if $o.Uptime}}<dt>Running for</dt><dd data-k="uptime">{{$o.Uptime}}</dd>{{end}}
+        {{if $o.Version}}<dt>Software</dt><dd>{{$o.Version}}</dd>{{end}}
+      </dl>
+      <div class="rn-card-actions">
+        <a class="rn-icon-btn" href="/system" title="Device settings" aria-label="Device settings">{{template "icon-gear"}}</a>
+        <a class="rn-icon-btn" href="/diagnostics" title="Diagnostics" aria-label="Diagnostics">{{template "icon-info"}}</a>
+      </div>
+    </article>
+  </div>
+  <p class="rn-muted rn-mt-s"><small><a href="/services">All services</a>, including the ones that are off.</small></p>
+</section>
 {{end}}

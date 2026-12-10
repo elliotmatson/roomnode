@@ -149,8 +149,8 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare}
-	for _, p := range []string{"login", "setup", "overview", "page", "error"} {
+	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa}
+	for _, p := range []string{"login", "setup", "overview", "page", "error", "services", "diagnostics"} {
 		t, err := ui.Templates(template.New("").Funcs(funcs))
 		if err == nil {
 			t, err = t.ParseFS(templateFS, "templates/layout.html", "templates/parts.html", "templates/"+p+".html")
@@ -178,6 +178,8 @@ func (s *Server) Handler() http.Handler {
 	prot := http.NewServeMux()
 	prot.HandleFunc("POST /logout", s.logout)
 	prot.HandleFunc("GET /{$}", s.overview)
+	prot.HandleFunc("GET /services", s.servicesPage)
+	prot.HandleFunc("GET /diagnostics", s.diagnosticsPage)
 	for _, p := range []string{"/display/{group}", "/settings/{name}", "/system", "/system/password", "/system/restart"} {
 		prot.HandleFunc("GET "+p, s.specPage)
 		prot.HandleFunc("POST "+p, s.specSubmit)
@@ -233,9 +235,12 @@ type navItem struct {
 	Svc         string // service section: show its status dot
 }
 
-type navGroup struct {
-	Title string
-	Items []navItem
+// tab is one of the dashboard's top tabs; Sub are its pages, shown as a
+// second row of tabs while it is open.
+type tab struct {
+	Href, Label string
+	Active      bool
+	Sub         []navItem
 }
 
 // pageSpec describes one settings page: some forms (blocks) plus an
@@ -261,12 +266,15 @@ type block struct {
 
 type page struct {
 	Title, Intro, Path string
-	Nav                []navGroup
-	Device             DeviceInfo
-	Session            *auth.Session
-	CSRF               string
-	Error, Notice      string
-	MinPassword        int
+	Tabs               []tab
+	Sub                []navItem
+	// Bar is the live state in the bottom status bar.
+	Bar           *overviewJSON
+	Device        DeviceInfo
+	Session       *auth.Session
+	CSRF          string
+	Error, Notice string
+	MinPassword   int
 
 	Extra   string
 	Blocks  []*block
@@ -280,6 +288,7 @@ type page struct {
 	SetupName bool
 	Zones     []string
 	Media     *mediaPage
+	Diag      *diagView
 	Update    *osupdate.Info
 	BootLog   bool
 	// NetPending: new network settings must be confirmed by this time.
@@ -385,23 +394,45 @@ func (s *Server) spec(path string) (pageSpec, bool) {
 	return pageSpec{}, false
 }
 
-func (s *Server) nav(active string) []navGroup {
-	groups := []navGroup{{Items: []navItem{{Href: "/", Label: "Overview", Active: active == "/"}}}}
-	idx := map[string]int{}
+// tabs returns the top tabs with the one holding path open. Pages are
+// grouped by pageSpec.Nav: Display under Screen, add-ons under Services,
+// System under Device.
+func (s *Server) tabs(path string) []tab {
+	screen := tab{Label: "Screen"}
+	services := tab{Href: "/services", Label: "Services", Sub: []navItem{{Href: "/services", Label: "All services"}}}
+	device := tab{Href: "/system", Label: "Device"}
 	for _, p := range s.specs() {
-		i, ok := idx[p.Nav]
-		if !ok {
-			groups = append(groups, navGroup{Title: p.Nav})
-			i = len(groups) - 1
-			idx[p.Nav] = i
-		}
-		it := navItem{Href: p.Path, Label: p.Title, Active: p.Path == active}
-		if p.Nav == "Services" {
+		it := navItem{Href: p.Path, Label: p.Title}
+		switch p.Nav {
+		case "Display":
+			if screen.Href == "" {
+				screen.Href = p.Path
+			}
+			screen.Sub = append(screen.Sub, it)
+		case "Services":
 			it.Svc = strings.TrimPrefix(p.Path, "/settings/")
+			services.Sub = append(services.Sub, it)
+		case "System":
+			device.Sub = append(device.Sub, it)
 		}
-		groups[i].Items = append(groups[i].Items, it)
 	}
-	return groups
+	out := []tab{{Href: "/", Label: "Status"}, screen, services, device, {Href: "/diagnostics", Label: "Diagnostics"}}
+	if path == "/settings/display" || path == "/settings/ndi" {
+		path = "/display/"
+	}
+	for i := range out {
+		t := &out[i]
+		t.Active = t.Href == path
+		for j := range t.Sub {
+			if t.Sub[j].Href == path {
+				t.Sub[j].Active, t.Active = true, true
+			}
+		}
+		if path == "/display/" && t.Label == "Screen" {
+			t.Active = true
+		}
+	}
+	return out
 }
 
 func (s *Server) device() DeviceInfo {
@@ -417,7 +448,13 @@ func (s *Server) newPage(r *http.Request, title string) *page {
 		CanReboot: s.o.Reboot != nil, CanRefresh: s.o.RefreshSources != nil}
 	if sess, ok := auth.FromContext(r); ok {
 		p.Session, p.CSRF = sess, sess.CSRF
-		p.Nav = s.nav(r.URL.Path)
+		p.Tabs = s.tabs(r.URL.Path)
+		for _, t := range p.Tabs {
+			if t.Active && len(t.Sub) > 1 {
+				p.Sub = t.Sub
+			}
+		}
+		p.Bar = s.overviewData(r.Context(), false)
 		if s.o.NetworkPending != nil {
 			if until, ok := s.o.NetworkPending(); ok {
 				p.NetPending = until.Local().Format("3:04:05 PM")
@@ -691,7 +728,10 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		fields := groupFields(sec, bs.Group)
 		b.Fields = ui.Views("", fields, vals, errs)
 		b.NoForm = len(fields) == 0
-		if bs.Group == "" {
+		// Add-ons, the orchestrator and NDI say whether they're running;
+		// the device's own settings have nothing to say here (their state
+		// is on the Diagnostics tab).
+		if bs.Group == "" && !plainSettings[bs.Section] {
 			b.Status = friendlyStatus(sec.Status())
 			b.Status.onThisDevice(r)
 		}
@@ -710,6 +750,9 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	}
 	return p
 }
+
+// plainSettings are sections whose settings page shows no status.
+var plainSettings = map[string]bool{"auth": true, "system": true, "updates": true, "display": true}
 
 func groupFields(sec config.Section, group string) []config.Field {
 	sch, ok := sec.(config.Schema)
@@ -908,8 +951,11 @@ func toMap(v any) map[string]any {
 // ---- overview ----
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
-	p := s.newPage(r, "Overview")
+	p := s.newPage(r, "Status")
 	p.Over = s.overviewData(r.Context(), true)
+	for _, sv := range p.Over.Services {
+		sv.View.onThisDevice(r)
+	}
 	p.Sources = s.o.Sources.List()
 	sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 	switch r.URL.Query().Get("msg") {
@@ -929,6 +975,8 @@ type serviceJSON struct {
 	Href  string `json:"href"`
 	Dot   string `json:"dot"`
 	Text  string `json:"text"`
+	// View is the full status, for the service cards (not sent).
+	View *statusView `json:"-"`
 }
 
 type overviewJSON struct {
@@ -1009,7 +1057,7 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 			mu.Lock()
 			defer mu.Unlock()
 			if v != nil {
-				o.Services[i].Dot, o.Services[i].Text = v.Dot, v.Text
+				o.Services[i].Dot, o.Services[i].Text, o.Services[i].View = v.Dot, v.Text, v
 				if sec.Name() == "tailscale" {
 					o.Tailscale = v
 				}

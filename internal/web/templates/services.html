@@ -1,0 +1,6 @@
+{{define "content"}}
+<div class="rn-cards" data-poll="/api/overview">
+  {{range .Over.Services}}{{template "svc-card" .}}{{end}}
+</div>
+{{if not .Over.Services}}<p class="rn-muted">No services are available on this device.</p>{{end}}
+{{end}}

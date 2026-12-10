@@ -376,7 +376,7 @@ const FormTemplates = `
 {{define "rn-fields"}}{{$adv := false}}{{range .}}{{if not .Advanced}}{{template "rn-field" .}}{{else}}{{$adv = true}}{{end}}{{end}}
 {{if $adv}}<details class="rn-more"><summary>More settings</summary>{{range .}}{{if .Advanced}}{{template "rn-field" .}}{{end}}{{end}}</details>{{end}}{{end}}
 
-{{define "rn-field"}}<div class="rn-field{{if .Error}} rn-invalid{{end}}">
+{{define "rn-field"}}<div class="rn-field{{if .Error}} rn-invalid{{end}}"{{if .ShowIf}} data-show-if="{{.ShowIf}}"{{end}}>
 {{- if eq .Type "bool"}}
 <label class="rn-switch"><input type="checkbox" id="{{.ID}}" name="{{.Name}}" value="on"{{if .Checked}} checked{{end}}><span></span> {{.Label}}</label>
 {{- else if or (eq .Type "table") (eq .Type "checklist")}}
