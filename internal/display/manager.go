@@ -1265,7 +1265,16 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		cfg := chromium(string(kind))
 		if kind == sources.KindWeb && s.WebZoom > 0 && s.WebZoom != 100 {
-			cfg.ExtraArgs = append(cfg.ExtraArgs, "--force-device-scale-factor="+strconv.FormatFloat(float64(s.WebZoom)/100, 'f', -1, 64))
+			// The Web page's zoom; the test pattern, shown by the same
+			// player, always opens at 100%.
+			zoom := "--force-device-scale-factor=" + strconv.FormatFloat(float64(s.WebZoom)/100, 'f', -1, 64)
+			test := "http://" + m.opt.PagesAddr + "/test/"
+			cfg.ArgsFor = func(url string) []string {
+				if url == test {
+					return nil
+				}
+				return []string{zoom}
+			}
 		}
 		return players.NewChromium(kind, cfg, common)
 	case sources.KindNDI:

@@ -33,6 +33,9 @@ func (m *Manager) Handler() http.Handler {
 	// The design system's fonts, shared with the dashboard.
 	brand, _ := fs.Sub(ui.Static, "brand")
 	mux.Handle("GET /brand/", http.StripPrefix("/brand/", http.FileServerFS(brand)))
+	// Built-in background patterns, also the dashboard's thumbnails.
+	patterns, _ := fs.Sub(ui.Static, "patterns")
+	mux.Handle("GET /patterns/", http.StripPrefix("/patterns/", http.FileServerFS(patterns)))
 	mux.HandleFunc("GET /idle/info", m.idleInfo)
 	mux.HandleFunc("GET /idle/qr.svg", m.idleQR)
 	mux.HandleFunc("GET /idle/logo", func(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +122,8 @@ type IdleInfo struct {
 	Background    bool        `json:"background,omitempty"`
 	// Ground is a built-in background colour, e.g. "#2A301F".
 	Ground string `json:"ground,omitempty"`
+	// Pattern is a built-in pattern drawn over Ground, e.g. "/patterns/dots.svg".
+	Pattern string `json:"pattern,omitempty"`
 	// Notice is shown full screen (an update in progress).
 	Notice *Notice `json:"notice,omitempty"`
 }
@@ -145,6 +150,9 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 	}
 	if c, preset := BackgroundPreset(s.IdleBackground); preset {
 		in.Ground = c
+		if pt := BackgroundPattern(s.IdleBackground); pt != "" {
+			in.Pattern = "/patterns/" + pt + ".svg"
+		}
 	} else {
 		in.Background = s.IdleBackground != ""
 	}

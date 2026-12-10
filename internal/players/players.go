@@ -459,6 +459,9 @@ type ChromiumConfig struct {
 	ProfileDir string // dedicated --user-data-dir
 	AppID      string // passed as --class (Wayland app_id on recent Chromium)
 	ExtraArgs  []string
+	// ArgsFor, if set, adds arguments for the URL being opened (the Web
+	// page's zoom, which the test pattern on the same player must not get).
+	ArgsFor func(url string) []string
 }
 
 // Chromium shows a URL full screen.
@@ -518,6 +521,9 @@ func (c *Chromium) Args(url string) []string {
 		a = append(a, "--class="+c.cfg.AppID)
 	}
 	a = append(a, c.cfg.ExtraArgs...)
+	if c.cfg.ArgsFor != nil {
+		a = append(a, c.cfg.ArgsFor(url)...)
+	}
 	return append(a, url)
 }
 

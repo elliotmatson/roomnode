@@ -278,12 +278,33 @@ func (m *Manager) CalendarURL() string {
 
 // backgroundPresets are the idle screen's built-in grounds: the design
 // system's dark surfaces, all dark enough for caliche text.
-var backgroundPresets = []struct{ Value, Label, Colour string }{
-	{"preset:mesquite", "Mesquite", "#2A301F"},
-	{"preset:slate", "Slate", "#232D34"},
-	{"preset:clay", "Clay", "#3E241C"},
-	{"preset:ochre", "Ochre", "#423822"},
-	{"preset:stone", "Stone", "#2A2925"},
+// Patterns are faint line work on one of those grounds (Pattern names an
+// SVG in internal/ui/static/patterns, served to the idle page at /patterns/).
+var backgroundPresets = []struct{ Value, Label, Colour, Pattern string }{
+	{"preset:mesquite", "Mesquite", "#2A301F", ""},
+	{"preset:slate", "Slate", "#232D34", ""},
+	{"preset:clay", "Clay", "#3E241C", ""},
+	{"preset:ochre", "Ochre", "#423822", ""},
+	{"preset:stone", "Stone", "#2A2925", ""},
+	// The design system's trace pattern (brand kit 11_Patterns), its dark
+	// and PCB colourways and two recolourings of the dark one.
+	{"preset:traces", "Traces", "#1D1C18", "traces"},
+	{"preset:traces-mesquite", "Mesquite traces", "#2A301F", "traces-mesquite"},
+	{"preset:traces-slate", "Slate traces", "#232D34", "traces-slate"},
+	{"preset:circuit", "Circuit board", "#1C4A31", "circuit"},
+	{"preset:dots", "Dots", "#1D1C18", "dots"},
+	{"preset:grid", "Grid", "#232D34", "grid"},
+}
+
+// BackgroundPattern returns the pattern of a built-in background value
+// ("" for a plain colour or a picture).
+func BackgroundPattern(v string) string {
+	for _, p := range backgroundPresets {
+		if p.Value == v {
+			return p.Pattern
+		}
+	}
+	return ""
 }
 
 // BackgroundPreset returns the colour of a built-in background value.
@@ -340,7 +361,11 @@ func (m *Manager) pictureField(key, label, help string) config.Field {
 	if key == "idle_background" {
 		f.Choices[0] = config.Option{Value: "", Label: "Charcoal", Swatch: "#1D1C18"}
 		for _, p := range backgroundPresets {
-			f.Choices = append(f.Choices, config.Option{Value: p.Value, Label: p.Label, Swatch: p.Colour})
+			o := config.Option{Value: p.Value, Label: p.Label, Swatch: p.Colour}
+			if p.Pattern != "" {
+				o.Image = "/ui-static/patterns/" + p.Pattern + ".svg"
+			}
+			f.Choices = append(f.Choices, o)
 		}
 	}
 	if m.opt.Pictures != nil {

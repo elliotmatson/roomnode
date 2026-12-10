@@ -203,3 +203,7 @@ input.rn-changed, select.rn-changed, textarea.rn-changed { border-color:var(--st
 
 /* hidden always hides, whatever display a component sets. */
 [hidden] { display:none !important; }
+.rn-picture-remove { position:absolute; top:.3rem; right:.3rem; width:1.6rem; height:1.6rem; min-height:0; padding:0; border-radius:999px;
+  background:var(--bg); color:var(--fg); border:1px solid var(--border); font-size:1rem; line-height:1; display:none; align-items:center; justify-content:center; }
+.rn-picture:hover .rn-picture-remove, .rn-picture-remove:focus-visible { display:inline-flex; }
+@media (hover:none) { .rn-picture-remove { display:inline-flex; } }

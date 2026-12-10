@@ -298,3 +298,45 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
   setTimeout(function () { b.classList.remove('rn-on'); }, 1000 * parseInt(b.getAttribute('data-identifying'), 10));
   if (location.search.indexOf('msg=identify') >= 0) history.replaceState(null, '', location.pathname);
 });
+
+// Remove an uploaded picture from a picture choice (logo, background).
+(function () {
+  document.querySelectorAll('.rn-pictures .rn-picture').forEach(addRemove);
+  new MutationObserver(function (ms) {
+    ms.forEach(function (m) { m.addedNodes.forEach(function (n) { if (n.classList && n.classList.contains('rn-picture')) addRemove(n); }); });
+  }).observe(document.body, { childList: true, subtree: true });
+  function addRemove(tile) {
+    var img = tile.querySelector('img');
+    var m = img && /^\/media\/([a-z]+)\/([^\/]+)$/.exec(img.getAttribute('src'));
+    if (!m || tile.querySelector('.rn-picture-remove')) return;
+    var area = m[1], name = decodeURIComponent(m[2]);
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'rn-picture-remove'; b.textContent = '×';
+    b.title = 'Delete ' + name; b.setAttribute('aria-label', 'Delete ' + name);
+    b.addEventListener('click', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      if (!confirm('Delete ' + name + ' from this device?')) return;
+      var tok = document.querySelector('input[name=csrf_token]');
+      var body = new URLSearchParams({ csrf_token: tok ? tok.value : '', area: area, name: name });
+      fetch('/media/delete', { method: 'POST', body: body, credentials: 'same-origin' }).then(function (r) {
+        if (!r.ok || r.url.indexOf('error=') >= 0) throw new Error();
+        var radio = tile.querySelector('input[type=radio]');
+        var grid = tile.closest('.rn-pictures');
+        // Deleting the picked one picks the first choice (None, or Charcoal).
+        if (radio && radio.checked) {
+          var first = grid.querySelector('input[type=radio]');
+          if (first) { first.checked = true; first.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        // The same picture is offered in the other picture choices too.
+        document.querySelectorAll('.rn-pictures img').forEach(function (other) {
+          if (other.getAttribute('src') === img.getAttribute('src')) {
+            var t = other.closest('.rn-picture'), r2 = t.querySelector('input[type=radio]');
+            if (r2 && r2.checked) { var f = t.closest('.rn-pictures').querySelector('input[type=radio]'); f.checked = true; f.dispatchEvent(new Event('change', { bubbles: true })); }
+            t.remove();
+          }
+        });
+      }).catch(function () { alert("Couldn't delete " + name + '.'); });
+    });
+    tile.appendChild(b);
+  }
+})();
