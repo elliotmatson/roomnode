@@ -109,6 +109,8 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 	// sender" from "connected but no frames".
 	counts := map[int32]int{}
 	lastReport := time.Now()
+	// Frames received, to report a source arriving slower than it says.
+	rate := rateMeter{start: time.Now()}
 	var v ndiVideoFrame
 	var a ndiAudioFrame
 	var buf []byte
@@ -123,6 +125,9 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 		switch kind {
 		case frameVideo:
 			lastVideo = time.Now()
+			if msg := rate.frame(lastVideo, int(v.frN), int(v.frD)); msg != "" {
+				log.Print(msg)
+			}
 			format, bpp, ok := videoFormat(v.fourCC)
 			if ok && v.xres > 0 && v.yres > 0 && v.data != nil {
 				w, h := int(v.xres), int(v.yres)
@@ -160,6 +165,33 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 		}
 	}
 	return nil
+}
+
+// rateMeter counts video frames received over 10-second windows.
+type rateMeter struct {
+	start time.Time
+	n     int
+}
+
+// frame counts one frame at now. At the end of each window it returns a
+// line saying the rate when it is under 90% of the declared frN/frD,
+// otherwise "" (a healthy source logs nothing).
+func (r *rateMeter) frame(now time.Time, frN, frD int) string {
+	r.n++
+	d := now.Sub(r.start)
+	if d < 10*time.Second {
+		return ""
+	}
+	got := float64(r.n) / d.Seconds()
+	r.start, r.n = now, 0
+	if frN <= 0 || frD <= 0 {
+		return ""
+	}
+	want := float64(frN) / float64(frD)
+	if got >= .9*want {
+		return ""
+	}
+	return fmt.Sprintf("receiving %.1f frames a second of %.1f", got, want)
 }
 
 // findSender returns "ip:port" of the NDI sender called source, or "".

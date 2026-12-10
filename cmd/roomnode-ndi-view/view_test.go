@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 )
 
@@ -104,5 +105,24 @@ func TestFormatsAndPipelines(t *testing.T) {
 	a := strings.Join(audioArgs(48000, 2), " ")
 	if !strings.Contains(a, "sample-rate=48000 num-channels=2 interleaved=true") {
 		t.Error(a)
+	}
+}
+
+func TestRateMeter(t *testing.T) {
+	t0 := time.Now()
+	r := rateMeter{start: t0}
+	msg := ""
+	for i := 1; i <= 150; i++ { // 15 fps for 10 s
+		msg = r.frame(t0.Add(time.Duration(i)*time.Second/15), 30, 1)
+	}
+	if msg != "receiving 15.0 frames a second of 30.0" {
+		t.Errorf("slow source: %q", msg)
+	}
+	r = rateMeter{start: t0}
+	for i := 1; i <= 300; i++ {
+		msg = r.frame(t0.Add(time.Duration(i)*time.Second/30), 30, 1)
+	}
+	if msg != "" {
+		t.Errorf("healthy source logged %q", msg)
 	}
 }

@@ -34,8 +34,12 @@ function draw(){const c=$('grid'),d=devicePixelRatio||1,w=innerWidth*d,h=innerHe
   x.strokeRect(1.5*d,1.5*d,w-3*d,h-3*d); // the edge: overscan cuts it off
   $('res').textContent=Math.round(screen.width*d)+' × '+Math.round(screen.height*d);}
 addEventListener('resize',draw);draw();
-let t0=performance.now();
+// The dot moves every frame; the caption counts frames drawn each second
+// and the longest gap between two, so a choppy screen shows up as numbers.
+let t0=performance.now(),last=t0,n=0,worst=0,since=t0,meter='';
 function frame(t){const p=((t-t0)/4000)%1;$('dot').style.left=(3+p*91)+'vw';
-  $('sub').textContent='roomnode test pattern · '+new Date().toLocaleTimeString();requestAnimationFrame(frame);}
+  n++;worst=Math.max(worst,t-last);last=t;
+  if(t-since>=1000){meter=' · '+(n*1000/(t-since)).toFixed(0)+' fps, longest frame '+worst.toFixed(0)+' ms';n=0;worst=0;since=t;}
+  $('sub').textContent='roomnode test pattern · '+new Date().toLocaleTimeString()+meter;requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
 </script></body></html>
