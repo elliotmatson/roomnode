@@ -22,20 +22,3 @@ DESTDIR="$DESTDIR" cmake --install "$build"
 # Only the program: no man pages or docs in the image.
 rm -rf "$DESTDIR/usr/local/share"
 "$DESTDIR/usr/local/bin/uxplay" -v >/dev/null 2>&1 || true
-
-# sway: Debian's 1.10.1 with the fix for sway#8580, so window opacity (fades
-# through black, windows hidden while a source loads) is drawn right away
-# (roomnode #1). build.sh downloads and patches it into $SRCDIR/sway. Only
-# the sway binary goes in, to /usr/local/bin; start-sway runs it in place of
-# Debian's, whose package stays for swaymsg, swaybg and the libraries.
-src="$SRCDIR/sway"
-[ -f "$src/meson.build" ] || { echo "mkosi.build: no sway source in $src (run image/build.sh)" >&2; exit 1; }
-build=$(mktemp -d)
-meson setup "$build" "$src" \
-  --prefix=/usr/local --buildtype=release \
-  -Ddefault-wallpaper=false -Dzsh-completions=false -Dbash-completions=false \
-  -Dfish-completions=false -Dswaybar=false -Dswaynag=false \
-  -Dtray=disabled -Dgdk-pixbuf=disabled -Dman-pages=disabled
-ninja -C "$build" sway/sway
-install -D -m 0755 "$build/sway/sway" "$DESTDIR/usr/local/bin/sway"
-"$DESTDIR/usr/local/bin/sway" --version

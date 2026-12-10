@@ -28,9 +28,6 @@ type Settings struct {
 	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic,
 	// glimagesink), "gl" (glimagesink) or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
-	// SwitchFade is how long, in milliseconds, switching sources takes:
-	// the old source fades to black and the new one fades in. 0 cuts.
-	SwitchFade int `json:"switch_fade"`
 
 	WebURL string `json:"web_url"`
 	// WebZoom is the Web page's zoom in percent (100 = as designed).
@@ -95,7 +92,6 @@ var MediaRoot = "/var/lib/roomnode"
 // DefaultSettings returns the settings used before any config is stored.
 func DefaultSettings() Settings {
 	return Settings{
-		SwitchFade:       600,
 		SlidesDir:        "/var/lib/roomnode/slides",
 		SlidesInterval:   10,
 		SlidesTransition: "fade",
@@ -130,9 +126,6 @@ func (s Settings) Validate() error {
 	}
 	if !slices.Contains([]int{0, 90, 180, 270}, s.Rotation) {
 		errs = append(errs, errors.New("rotation must be 0, 90, 180 or 270 degrees"))
-	}
-	if s.SwitchFade < 0 || s.SwitchFade > 3000 {
-		errs = append(errs, errors.New("switching fade must be between 0 and 3 seconds"))
 	}
 	if s.Output != "" && !outputRE.MatchString(s.Output) {
 		errs = append(errs, fmt.Errorf("video output %q isn't valid: use an output name like HDMI-A-1", s.Output))
@@ -211,6 +204,9 @@ type legacy struct {
 	ChromiumPath *string `json:"chromium_path"`
 	UxPlayPath   *string `json:"uxplay_path"`
 	NDIViewerCmd *string `json:"ndi_viewer_cmd"`
+	// SwitchFade was a fade through black between sources; sway didn't
+	// draw it (roomnode #1), so switches cut.
+	SwitchFade *int `json:"switch_fade"`
 }
 
 // parseSettings decodes raw over the defaults and validates. Settings from
@@ -449,9 +445,6 @@ func (m *Manager) Fields() []config.Field {
 			Help: "Left to right, for rear projection."},
 		{Group: GroupOutput, Key: "flip_vertical", Label: "Flip vertically", Type: "bool",
 			Help: "Top to bottom, for a projector mounted upside down without its own setting."},
-		{Group: GroupOutput, Key: "switch_fade", Label: "Switching between sources", Type: "select", Required: true,
-			Choices: []config.Option{{Value: "0", Label: "Cut"}, {Value: "300", Label: "Quick fade through black"}, {Value: "600", Label: "Fade through black"}, {Value: "1000", Label: "Slow fade through black"}},
-			Help:    "AirPlay taking over always uses the quick fade."},
 		// video_sink and output stay settable through the API and config
 		// file: OpenGL works on every device so far, and one screen is all
 		// a roomnode drives.

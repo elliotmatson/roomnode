@@ -158,9 +158,6 @@ type rig struct {
 func newRig(t *testing.T, settings string) *rig {
 	t.Helper()
 	r := &rig{comp: &fakeComp{}, p: map[sources.Kind]*fakePlayer{}}
-	oldSleep := sleep
-	sleep = func(time.Duration) {}
-	t.Cleanup(func() { sleep = oldSleep })
 	for i, k := range kinds {
 		r.p[k] = &fakePlayer{kind: k, pid: 1000 + i}
 	}
@@ -223,7 +220,7 @@ func TestStartRunsBackgroundPlayers(t *testing.T) {
 }
 
 func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","switch_fade":0}`)
+	r := newRig(t, `{"web_url":"https://example.com"}`)
 	if err := r.src.Select("Web"); err != nil {
 		t.Fatal(err)
 	}
@@ -262,61 +259,24 @@ func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
 	eventually(t, func() bool { return !web.isRunning() && strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
 }
 
-func TestSwitchFadesThroughBlack(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","switch_fade":300}`)
+// A switch cuts: no opacity commands, and an old config's fade setting
+// still loads.
+func TestSwitchCuts(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com","switch_fade":600}`)
 	old := settleTime
 	settleTime = time.Millisecond
 	t.Cleanup(func() { settleTime = old })
 	r.src.Select("Web")
 	r.comp.addWindow(Window{ID: 77, PID: r.p[sources.KindWeb].pid})
 	r.m.nudge()
-	eventually(t, func() bool { return strings.Contains(r.comp.all(), "workspace rn-web") })
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-web") })
 	r.src.Select("Slides")
 	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
 	time.Sleep(5 * time.Millisecond)
 	r.m.nudge()
-	eventually(t, func() bool { return r.comp.last() == "[con_id=78] opacity 1.00" })
-	all := r.comp.all()
-	// 300 ms: 5 steps of 30 ms out, then 5 in.
-	for _, want := range []string{
-		"[con_id=77] opacity 0.80",
-		"[con_id=77] opacity 0.00",
-		"[con_id=78] opacity 0.00; [con_id=78] fullscreen enable; workspace rn-slides",
-		"[con_id=77] opacity 1.00",
-		"[con_id=78] opacity 0.40",
-	} {
-		if !strings.Contains(all, want) {
-			t.Fatalf("missing %q in:\n%s", want, all)
-		}
-	}
-	if i, j := strings.Index(all, "[con_id=77] opacity 0.00"), strings.Index(all, "fullscreen enable; workspace rn-slides"); i < 0 || i > j {
-		t.Fatal("web should be faded out before the switch")
-	}
-}
-
-func TestFadeStopsWhenOldWindowCloses(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","switch_fade":1000}`)
-	old := settleTime
-	settleTime = time.Millisecond
-	t.Cleanup(func() { settleTime = old })
-	r.src.Select("Web")
-	r.comp.addWindow(Window{ID: 77, PID: r.p[sources.KindWeb].pid})
-	r.m.nudge()
-	eventually(t, func() bool { return strings.Contains(r.comp.all(), "workspace rn-web") })
-	r.comp.mu.Lock()
-	r.comp.gone = 77 // sway has already closed it
-	r.comp.mu.Unlock()
-	r.src.Select("Slides")
-	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
-	time.Sleep(5 * time.Millisecond)
-	r.m.nudge()
-	eventually(t, func() bool { return r.comp.last() == "[con_id=78] opacity 1.00" })
-	all := r.comp.all()
-	if !strings.Contains(all, "[con_id=78] opacity 0.00; [con_id=78] fullscreen enable; workspace rn-slides") {
-		t.Fatalf("no switch:\n%s", all)
-	}
-	if n := strings.Count(all, "[con_id=77] opacity 0."); n != 1 {
-		t.Fatalf("fade went on stepping a closed window (%d steps):\n%s", n, all)
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+	if all := r.comp.all(); strings.Contains(all, "opacity") {
+		t.Fatalf("switch should cut:\n%s", all)
 	}
 }
 
@@ -735,10 +695,9 @@ func TestAirPlayPasswordHidden(t *testing.T) {
 }
 
 // Switching between two sources of one player (Web, then the test
-// pattern) fades the old picture out before the player restarts, and the
-// new window in once it is up and settled.
-func TestSameKindSwitchFades(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","switch_fade":300}`)
+// pattern) restarts the player and places its new window.
+func TestSameKindSwitchRestarts(t *testing.T) {
+	r := newRig(t, `{"web_url":"https://example.com"}`)
 	old := settleTime
 	settleTime = time.Millisecond
 	t.Cleanup(func() { settleTime = old })
@@ -750,28 +709,24 @@ func TestSameKindSwitchFades(t *testing.T) {
 	if err := r.src.Select(sources.TestPattern.Name); err != nil {
 		t.Fatal(err)
 	}
-	all := r.comp.all()
-	if !strings.Contains(all, "[con_id=77] opacity 0.00") || web.starts != 2 {
-		t.Fatalf("old page should fade out before the restart (starts %d):\n%s", web.starts, all)
+	if web.starts != 2 {
+		t.Fatalf("web should restart (starts %d)", web.starts)
 	}
-	// The browser comes back with a new window: it is placed invisible,
-	// then fades in.
 	r.comp.removeWindow(77)
 	r.comp.addWindow(Window{ID: 79, PID: web.pid})
 	r.m.nudge()
-	eventually(t, func() bool { return r.comp.last() == "[con_id=79] opacity 1.00" })
-	all = r.comp.all()
-	for _, want := range []string{"[con_id=79] opacity 0; [con_id=79] move container to workspace rn-web", "[con_id=79] opacity 0.40"} {
-		if !strings.Contains(all, want) {
-			t.Fatalf("missing %q in:\n%s", want, all)
-		}
+	eventually(t, func() bool {
+		return strings.Contains(r.comp.all(), "[con_id=79] move container to workspace rn-web")
+	})
+	if all := r.comp.all(); strings.Contains(all, "opacity") {
+		t.Fatalf("no fades:\n%s", all)
 	}
 }
 
 // A web page still loading isn't switched to: the old source stays on
 // screen until the page says it has loaded.
 func TestSwitchWaitsForPageLoad(t *testing.T) {
-	r := newRig(t, `{"web_url":"https://example.com","switch_fade":0}`)
+	r := newRig(t, `{"web_url":"https://example.com"}`)
 	old := settleTime
 	settleTime = time.Millisecond
 	t.Cleanup(func() { settleTime = old })

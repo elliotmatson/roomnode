@@ -89,8 +89,7 @@ settings come back. So a typo can't leave the device unreachable.
 Switch between sources on **Status** or **Sources › Live**, from Bitfocus
 Companion, or from the orchestrator. When you switch, the screen keeps
 showing the old source until the new one has a picture, so viewers don't see
-a blank or half-drawn screen. Then the old source fades to black and the new
-one fades in.
+a blank or half-drawn screen.
 
 Each source has its own page under **Sources**:
 
@@ -123,10 +122,9 @@ Each source has its own page under **Sources**:
   colours.
 - **Output**: the **Resolution** (from the list of modes the TV reports, or
   Automatic), **Rotation** (including portrait), **Flip horizontally** (left to
-  right, for rear projection), **Flip vertically** (top to bottom), and **Switching between sources**
-  (how long the fade takes, or a cut). The old picture stays up until the new
-  one is ready: a web page is shown once it has loaded (or after 15
-  seconds), and switching between two NDI sources fades through black too.
+  right, for rear projection) and **Flip vertically** (top to bottom). The old
+  picture stays up until the new one is ready: a web page is shown once it has
+  loaded (or after 15 seconds).
 
 ## 5. AirPlay (screen mirroring from Apple devices)
 

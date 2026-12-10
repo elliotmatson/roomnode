@@ -319,19 +319,6 @@ ser2net, NUT, usbip, Tailscale (from pkgs.tailscale.com). NUC: Debian
 `linux-image-amd64`, microcode, Intel firmware + VA-API (non-free),
 GRUB EFI.
 
-### Built from source
-
-`mkosi.build.chroot` builds two programs into `/usr/local/bin`, ahead of
-Debian's; the Debian packages stay installed for their libraries and tools.
-
-- **UxPlay** at a pinned upstream commit (`UXPLAY_REF` in `build.sh`): the
-  latest release rejects every AirPlay code (#2).
-- **sway** 1.10.1 (Debian's version) with the three upstream commits in
-  `image/patches/sway`, from sway 1.11: without them sway doesn't draw a new
-  window opacity on a borderless window, so fades never show (#1).
-  `start-sway` runs `/usr/local/bin/sway`. Drop both once the image's Debian
-  has sway 1.11 or later.
-
 ### Third-party add-ons (downloaded on the device)
 
 The **Beszel agent** and **Beszel hub** are baked in by `build.sh` from a

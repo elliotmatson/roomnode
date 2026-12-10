@@ -672,12 +672,12 @@ func TestDisplayGroupPages(t *testing.T) {
 	// Rotation is a select of numbers and comes back as a number.
 	_, body = e.do("GET", "/display/output", nil, nil)
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
-		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}, "switch_fade": {"1000"}})
-	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror || g.SwitchFade != 1000 {
+		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}})
+	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror {
 		t.Fatalf("output: %d %s", resp.StatusCode, body)
 	}
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"output"},
-		"rotation": {"0"}, "resolution": {"big"}, "switch_fade": {"600"}})
+		"rotation": {"0"}, "resolution": {"big"}})
 	// Resolutions are a list of the screen's modes: anything else is refused.
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "pick one of the choices") {
 		t.Fatalf("bad resolution: %d", resp.StatusCode)
