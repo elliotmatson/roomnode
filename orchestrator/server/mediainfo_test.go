@@ -33,6 +33,27 @@ func fakeMP4(codec string, ms uint32, moovLast bool) []byte {
 	return bytes.Join([][]byte{ftyp, moov, mdat}, nil)
 }
 
+// fakeFragmented is a fragmented MP4: an empty movie header (length 0),
+// then two fragments of 10 samples of 0.5 s each for video track 1.
+func fakeFragmented() []byte {
+	mvhd := make([]byte, 20)
+	binary.BigEndian.PutUint32(mvhd[12:], 1000)
+	tkhd := make([]byte, 20)
+	binary.BigEndian.PutUint32(tkhd[12:], 1)
+	mdhd := make([]byte, 20)
+	binary.BigEndian.PutUint32(mdhd[12:], 1000)
+	hdlr := append(append(make([]byte, 8), "vide"...), make([]byte, 12)...)
+	stsd := append(make([]byte, 8), box("avc1", make([]byte, 8))...)
+	trak := box("trak", box("tkhd", tkhd), box("mdia", box("mdhd", mdhd), box("hdlr", hdlr), box("minf", box("stbl", box("stsd", stsd)))))
+	trex := make([]byte, 20)
+	binary.BigEndian.PutUint32(trex[4:], 1)
+	moov := box("moov", box("mvhd", mvhd), trak, box("mvex", box("trex", trex)))
+	tfhd := []byte{0, 0, 0, 0x08, 0, 0, 0, 1, 0, 0, 0x01, 0xf4} // default duration 500
+	trun := []byte{0, 0, 0, 0, 0, 0, 0, 10}
+	moof := box("moof", box("traf", box("tfhd", tfhd), box("trun", trun)))
+	return bytes.Join([][]byte{box("ftyp", []byte("isom")), moov, moof, box("mdat", make([]byte, 10)), moof, box("mdat", make([]byte, 10))}, nil)
+}
+
 func TestProbeMedia(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, b []byte) string {
@@ -51,6 +72,7 @@ func TestProbeMedia(t *testing.T) {
 		{"c.mov", "video/quicktime", fakeMP4("hvc1", 10_000, false), "0:10", true},
 		{"d.mp4", "video/mp4", []byte("not a video at all"), "", true},
 		{"e.webm", "video/webm", []byte("x"), "", false},
+		{"g.mp4", "video/mp4", fakeFragmented(), "0:10", false},
 		{"f.png", "image/png", []byte("x"), "", false},
 	}
 	for _, c := range cases {

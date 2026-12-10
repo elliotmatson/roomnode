@@ -947,10 +947,9 @@ func (s *Server) listContent(ctx context.Context) ([]contentInfo, error) {
 		}
 		c.UploadedAt = time.Unix(up, 0)
 		c.URL = contentURL(c.Name)
-		if media == "" {
+		json.Unmarshal([]byte(media), &c.Media)
+		if c.Media.V < mediaVersion {
 			unread = append(unread, len(out))
-		} else {
-			json.Unmarshal([]byte(media), &c.Media)
 		}
 		out = append(out, c)
 	}
@@ -958,7 +957,7 @@ func (s *Server) listContent(ctx context.Context) ([]contentInfo, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Files stored before the library read videos are read once, here.
+	// Files stored before this reader version are read once, here.
 	for _, i := range unread {
 		out[i].Media = s.saveMediaInfo(ctx, out[i].Name, out[i].ContentType)
 	}

@@ -19,7 +19,11 @@ type mediaInfo struct {
 	DurationMS int64  `json:"duration_ms,omitempty"`
 	Codec      string `json:"codec,omitempty"` // MP4 sample entry (e.g. avc1), or "webm"
 	Unreadable bool   `json:"unreadable,omitempty"`
+	V          int    `json:"v,omitempty"` // reader version; older details are read again
 }
+
+// mediaVersion is the reader's version: 2 reads fragmented MP4s.
+const mediaVersion = 2
 
 // MarshalJSON adds the problem, for API clients.
 func (m mediaInfo) MarshalJSON() ([]byte, error) {
@@ -59,6 +63,12 @@ func (m mediaInfo) Problem() string {
 // probeMedia reads a video file's details. Only MP4-family files are
 // read; WebM is taken as playable with an unknown length.
 func probeMedia(path, contentType string) mediaInfo {
+	m := probe(path, contentType)
+	m.V = mediaVersion
+	return m
+}
+
+func probe(path, contentType string) mediaInfo {
 	if !isVideo(path, contentType) {
 		return mediaInfo{}
 	}
@@ -86,15 +96,18 @@ func readMP4(r io.ReadSeeker) (mediaInfo, error) {
 	if err != nil {
 		return mediaInfo{}, err
 	}
+	var mv movie
+	found := false
+	var fragTicks uint64 // fragmented files: the video track's samples, summed
 	var pos int64
 	for pos+8 <= end {
 		typ, size, hdr, err := boxHeader(r, pos, end)
 		if err != nil {
 			return mediaInfo{}, err
 		}
-		if typ == "moov" {
+		if typ == "moov" || (typ == "moof" && found) {
 			if size-hdr > 64<<20 {
-				return mediaInfo{}, errors.New("movie header too large")
+				return mediaInfo{}, errors.New("header too large")
 			}
 			b := make([]byte, size-hdr)
 			if _, err := r.Seek(pos+hdr, io.SeekStart); err != nil {
@@ -103,11 +116,22 @@ func readMP4(r io.ReadSeeker) (mediaInfo, error) {
 			if _, err := io.ReadFull(r, b); err != nil {
 				return mediaInfo{}, err
 			}
-			return parseMoov(b)
+			if typ == "moov" {
+				mv, found = parseMoov(b), true
+			} else {
+				fragTicks += mv.fragmentTicks(b)
+			}
 		}
 		pos += size
 	}
-	return mediaInfo{}, errors.New("no movie header")
+	if !found {
+		return mediaInfo{}, errors.New("no movie header")
+	}
+	info := mv.info
+	if info.DurationMS == 0 && fragTicks > 0 && mv.videoScale > 0 {
+		info.DurationMS = int64(fragTicks * 1000 / mv.videoScale)
+	}
+	return info, nil
 }
 
 // boxHeader reads the box at pos: its type, whole size and header length.
@@ -155,24 +179,41 @@ func boxes(b []byte) map[string][][]byte {
 	return out
 }
 
-func parseMoov(moov []byte) (mediaInfo, error) {
-	var info mediaInfo
+// movie is what the movie header says, plus what reading the fragments of
+// a fragmented file needs.
+type movie struct {
+	info       mediaInfo
+	videoTrack uint32
+	videoScale uint64 // the video track's ticks per second
+	defaultDur uint32 // trex default sample duration for the video track
+}
+
+// u32 reads a big-endian uint32 at i, or 0 past the end.
+func u32(b []byte, i int) uint32 {
+	if i < 0 || i+4 > len(b) {
+		return 0
+	}
+	return binary.BigEndian.Uint32(b[i:])
+}
+
+func parseMoov(moov []byte) movie {
+	var mv movie
 	kids := boxes(moov)
-	if mv := kids["mvhd"]; len(mv) > 0 {
-		b := mv[0]
+	if h := first(kids["mvhd"]); len(h) > 0 {
 		var scale, dur uint64
 		switch {
-		case len(b) >= 20 && b[0] == 0:
-			scale, dur = uint64(binary.BigEndian.Uint32(b[12:16])), uint64(binary.BigEndian.Uint32(b[16:20]))
-		case len(b) >= 32 && b[0] == 1:
-			scale, dur = uint64(binary.BigEndian.Uint32(b[20:24])), binary.BigEndian.Uint64(b[24:32])
+		case len(h) >= 20 && h[0] == 0:
+			scale, dur = uint64(u32(h, 12)), uint64(u32(h, 16))
+		case len(h) >= 32 && h[0] == 1:
+			scale, dur = uint64(u32(h, 20)), binary.BigEndian.Uint64(h[24:32])
 		}
-		if scale > 0 {
-			info.DurationMS = int64(dur * 1000 / scale)
+		if scale > 0 && dur != 0xffffffff && dur != 1<<64-1 {
+			mv.info.DurationMS = int64(dur * 1000 / scale)
 		}
 	}
 	for _, trak := range kids["trak"] {
-		mdia := first(boxes(trak)["mdia"])
+		tk := boxes(trak)
+		mdia := first(tk["mdia"])
 		if mdia == nil {
 			continue
 		}
@@ -181,13 +222,79 @@ func parseMoov(moov []byte) (mediaInfo, error) {
 		if len(hdlr) < 12 || string(hdlr[8:12]) != "vide" {
 			continue
 		}
-		stbl := first(boxes(first(boxes(first(mk["minf"]))["stbl"]))["stsd"])
-		if len(stbl) >= 16 {
-			info.Codec = string(stbl[12:16])
+		stsd := first(boxes(first(boxes(first(mk["minf"]))["stbl"]))["stsd"])
+		if len(stsd) >= 16 {
+			mv.info.Codec = string(stsd[12:16])
+		}
+		if th := first(tk["tkhd"]); len(th) > 0 {
+			if th[0] == 1 {
+				mv.videoTrack = u32(th, 20)
+			} else {
+				mv.videoTrack = u32(th, 12)
+			}
+		}
+		if md := first(mk["mdhd"]); len(md) > 0 {
+			if md[0] == 1 {
+				mv.videoScale = uint64(u32(md, 20))
+			} else {
+				mv.videoScale = uint64(u32(md, 12))
+			}
 		}
 		break
 	}
-	return info, nil
+	for _, trex := range boxes(first(kids["mvex"]))["trex"] {
+		if u32(trex, 4) == mv.videoTrack {
+			mv.defaultDur = u32(trex, 12)
+		}
+	}
+	return mv
+}
+
+// fragmentTicks adds up the video track's sample durations in one moof.
+func (mv movie) fragmentTicks(moof []byte) uint64 {
+	var total uint64
+	for _, traf := range boxes(moof)["traf"] {
+		tb := boxes(traf)
+		tfhd := first(tb["tfhd"])
+		if u32(tfhd, 4) != mv.videoTrack {
+			continue
+		}
+		def := mv.defaultDur
+		flags, i := u32(tfhd, 0)&0xffffff, 8
+		if flags&0x01 != 0 {
+			i += 8
+		}
+		if flags&0x02 != 0 {
+			i += 4
+		}
+		if flags&0x08 != 0 {
+			def = u32(tfhd, i)
+		}
+		for _, trun := range tb["trun"] {
+			tf, n, j := u32(trun, 0)&0xffffff, u32(trun, 4), 8
+			if tf&0x01 != 0 {
+				j += 4
+			}
+			if tf&0x04 != 0 {
+				j += 4
+			}
+			if tf&0x100 == 0 {
+				total += uint64(n) * uint64(def)
+				continue
+			}
+			step := 4
+			for _, f := range []uint32{0x200, 0x400, 0x800} {
+				if tf&f != 0 {
+					step += 4
+				}
+			}
+			for k := uint32(0); k < n && j+4 <= len(trun); k++ {
+				total += uint64(u32(trun, j))
+				j += step
+			}
+		}
+	}
+	return total
 }
 
 func first(b [][]byte) []byte {
