@@ -88,7 +88,9 @@ img)
   mcopy -n -i "$esp" ::/EFI/BOOT/grub.cfg "$work/grub.cfg"
   # The whole journal goes to the serial log too, so a failing unit's own
   # messages are there to read.
-  sed -i 's/ quiet loglevel=3 console=tty1 / console=ttyS0,115200 systemd.journald.forward_to_console=1 /' "$work/grub.cfg"
+  # Each word on its own: the line also has the boot splash's words.
+  sed -i -e 's/ quiet / /' -e 's/ loglevel=3 / /' -e 's/ splash / /' \
+    -e 's/ console=tty1 / console=ttyS0,115200 systemd.journald.forward_to_console=1 /' "$work/grub.cfg"
   if ! grep -q 'console=ttyS0,115200 ' "$work/grub.cfg"; then
     log "could not add the serial console to grub.cfg"
     exit 1
