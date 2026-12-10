@@ -60,7 +60,7 @@
 </form>
 {{end}}
 
-{{define "kind"}}{{if eq (print .) "ndi"}}NDI video{{else if eq (print .) "airplay"}}Phones and Macs{{else if eq (print .) "web"}}Web page{{else if eq (print .) "slides"}}Pictures{{else if eq (print .) "idle"}}Clock and message{{else}}{{.}}{{end}}{{end}}
+{{define "kind"}}{{if eq (print .) "ndi"}}NDI video{{else if eq (print .) "airplay"}}Phones and Macs{{else if eq (print .) "web"}}Web page{{else if eq (print .) "slides"}}Pictures{{else if eq (print .) "idle"}}Clock and message{{else if eq (print .) "presentation"}}From the orchestrator{{else}}{{.}}{{end}}{{end}}
 
 {{define "live"}}{{$o := .Over}}
 <section class="rn-card rn-hero" data-poll="/api/overview">

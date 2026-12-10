@@ -96,7 +96,7 @@ type Screen struct {
 // Source is one thing the display can show.
 type Source struct {
 	Name string `json:"name"`
-	Kind string `json:"kind"` // "ndi", "airplay", "web", "slides", "idle"
+	Kind string `json:"kind"` // "ndi", "airplay", "web", "slides", "idle", "presentation"
 }
 
 // Heartbeat is sent periodically by the device.

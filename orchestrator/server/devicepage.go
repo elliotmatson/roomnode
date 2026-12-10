@@ -27,6 +27,8 @@ func sourceKind(kind string) string {
 		return "Pictures"
 	case "idle":
 		return "Clock and message"
+	case "presentation":
+		return "From the orchestrator"
 	case "hdmi":
 		return "HDMI input"
 	}

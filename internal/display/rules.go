@@ -96,7 +96,7 @@ func rulesFor(s Settings) []Rule {
 	)
 }
 
-var kinds = []sources.Kind{sources.KindNDI, sources.KindAirPlay, sources.KindWeb, sources.KindSlides, sources.KindIdle}
+var kinds = []sources.Kind{sources.KindNDI, sources.KindAirPlay, sources.KindWeb, sources.KindSlides, sources.KindIdle, sources.KindPresentation}
 
 func parseKind(s string) (sources.Kind, bool) {
 	k := sources.Kind(strings.ToLower(strings.TrimSpace(s)))

@@ -62,8 +62,11 @@ type Options struct {
 	// Pictures lists the uploaded pictures (paths) of a media area:
 	// "logos" or "backgrounds".
 	Pictures func(area string) []string
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Presentation is the assigned presentation, if the device has one
+	// (see internal/presentation).
+	Presentation Presentation
+	Log          *slog.Logger
+	Now          func() time.Time
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -378,11 +381,12 @@ func (m *Manager) stopPlayers() {
 
 // builtin local sources, as registered by sources.NewManager.
 var builtin = map[string]sources.Source{
-	"Idle":                   {Name: "Idle", Kind: sources.KindIdle},
-	"AirPlay":                {Name: "AirPlay", Kind: sources.KindAirPlay},
-	"Web":                    {Name: "Web", Kind: sources.KindWeb},
-	"Slides":                 {Name: "Slides", Kind: sources.KindSlides},
-	sources.TestPattern.Name: sources.TestPattern,
+	"Idle":                    {Name: "Idle", Kind: sources.KindIdle},
+	"AirPlay":                 {Name: "AirPlay", Kind: sources.KindAirPlay},
+	"Web":                     {Name: "Web", Kind: sources.KindWeb},
+	"Slides":                  {Name: "Slides", Kind: sources.KindSlides},
+	sources.TestPattern.Name:  sources.TestPattern,
+	sources.Presentation.Name: sources.Presentation,
 }
 
 func (m *Manager) lookup(name string) (sources.Source, bool) {
@@ -436,6 +440,8 @@ func (m *Manager) target(src sources.Source) string {
 		return m.set.WebURL
 	case sources.KindSlides:
 		return base + "/slides/"
+	case sources.KindPresentation:
+		return base + "/presentation/"
 	case sources.KindIdle:
 		return base + "/idle/"
 	case sources.KindNDI:
@@ -504,8 +510,10 @@ func (m *Manager) reconcile() error {
 	}
 	// The selected source's player always runs, even while a rule shows
 	// something else: a lost NDI signal can come back, and Web doesn't
-	// reload after an AirPlay session ends.
-	if err := m.startPlayer(m.selected); err != nil {
+	// reload after an AirPlay session ends. A presentation runs the
+	// player of the slide on screen now.
+	sel, slideLeft := m.resolve(m.selected, now)
+	if err := m.startPlayer(sel); err != nil {
 		return err
 	}
 	m.updateSignals(now)
@@ -537,7 +545,13 @@ func (m *Manager) reconcile() error {
 		m.log.Warn("rule names an unknown source; showing selection", "source", d.Show, "rule", d.Reason)
 		src, d = m.selected, Decision{Show: m.selected.Name, Rule: -1, Reason: "rule target unknown: " + d.Show}
 	}
-	if src.Kind != m.selected.Kind {
+	if src.Kind == sources.KindPresentation {
+		src = sel
+		if slideLeft > 0 && (d.Recheck == 0 || slideLeft < d.Recheck) {
+			d.Recheck = slideLeft
+		}
+	}
+	if src.Kind != sel.Kind {
 		if err := m.startPlayer(src); err != nil {
 			m.log.Error("rule target cannot start; showing selection", "source", src.Name, "err", err)
 			src, d = m.selected, Decision{Show: m.selected.Name, Rule: -1, Reason: "rule target failed: " + err.Error()}
@@ -548,13 +562,13 @@ func (m *Manager) reconcile() error {
 	if swayUp {
 		show, wait = m.pickShown(src, present, now)
 	}
-	if show.Name != src.Name {
+	if !sameSource(show, src) {
 		d = Decision{Show: show.Name, Rule: -1, Reason: "waiting for " + src.Name + " to have a picture", Recheck: d.Recheck}
 		if d.Recheck == 0 || wait < d.Recheck {
 			d.Recheck = wait
 		}
 	}
-	if show.Name != m.shown.Name || d.Reason != m.decision.Reason {
+	if !sameSource(show, m.shown) || d.Reason != m.decision.Reason {
 		m.log.Info("showing", "source", show.Name, "selected", m.selected.Name, "why", d.Reason)
 	}
 	m.shown, m.decision, m.lastErr = show, d, nil
@@ -572,7 +586,9 @@ func (m *Manager) reconcile() error {
 	// Players no longer needed stop after the switch, so the window going
 	// away can fade out first.
 	for k, other := range m.players {
-		if k != src.Kind && k != show.Kind && k != m.selected.Kind && !m.alwaysOn(k) {
+		// A presentation's own page stays up between its other slides.
+		keep := k == sources.KindPresentation && m.selected.Kind == sources.KindPresentation
+		if k != src.Kind && k != show.Kind && k != sel.Kind && !keep && !m.alwaysOn(k) {
 			other.Stop()
 			delete(m.playing, k)
 		}
@@ -629,8 +645,8 @@ func (m *Manager) pickShown(src sources.Source, present map[sources.Kind]bool, n
 		m.waitFor = ""
 		return src, 0
 	}
-	if m.waitFor != src.Name {
-		m.waitFor, m.waitSince = src.Name, now
+	if key := sourceKey(src); m.waitFor != key {
+		m.waitFor, m.waitSince = key, now
 	}
 	left := switchTimeout - now.Sub(m.waitSince)
 	if left <= 0 {
@@ -1243,7 +1259,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		stdbuf, _ := exec.LookPath("stdbuf")
 		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, Access: s.AirPlayAccess, PIN: s.AirPlayPIN, Password: s.AirPlayPassword, Stdbuf: stdbuf,
 			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
-	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
+	case sources.KindWeb, sources.KindSlides, sources.KindIdle, sources.KindPresentation:
 		cfg := chromium(string(kind))
 		// The Web page can be reloaded in place (Refresh).
 		cfg.DevTools = kind == sources.KindWeb

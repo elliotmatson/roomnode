@@ -157,17 +157,27 @@ type rig struct {
 
 func newRig(t *testing.T, settings string) *rig {
 	t.Helper()
+	return newRigWith(t, settings, nil)
+}
+
+// newRigWith is newRig with extra options set by opt.
+func newRigWith(t *testing.T, settings string, opt func(*Options)) *rig {
+	t.Helper()
 	r := &rig{comp: &fakeComp{}, p: map[sources.Kind]*fakePlayer{}}
 	for i, k := range kinds {
 		r.p[k] = &fakePlayer{kind: k, pid: 1000 + i}
 	}
 	r.p[sources.KindNDI].fail = nil
-	r.m = New(Options{
+	o := Options{
 		Compositor: r.comp,
 		Players:    func(k sources.Kind, _ Settings) players.Player { return r.p[k] },
 		PagesAddr:  "127.0.0.1:0",
 		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	}
+	if opt != nil {
+		opt(&o)
+	}
+	r.m = New(o)
 	if settings != "" {
 		if err := r.m.Set(json.RawMessage(settings)); err != nil {
 			t.Fatal(err)

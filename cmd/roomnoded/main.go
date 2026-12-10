@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/osupdate"
+	"github.com/elliotmatson/roomnode/internal/presentation"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -101,8 +103,30 @@ func main() {
 		}
 		return sysSec.Zone()
 	}
+	// Presentations from the orchestrator: media comes through the fleet
+	// client (created below), and the display plays them.
+	var fc *fleet.Client
+	var pres *presentation.Player
+	pres = presentation.New(presentation.Options{
+		Dir: filepath.Join(*stateDir, "presentations"),
+		Fetch: fetchFunc(func(ctx context.Context, name string, w io.Writer) error {
+			if fc == nil {
+				return fleet.ErrNotEnrolled
+			}
+			return fc.Download(ctx, name, w)
+		}),
+		Log: log,
+		OnChange: func() {
+			if mgr != nil {
+				mgr.SetPresentation(pres.Assigned())
+			}
+			if dm != nil {
+				dm.PresentationChanged()
+			}
+		},
+	})
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents})
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
@@ -189,7 +213,7 @@ func main() {
 		}
 	}
 
-	fc := fleet.New(fleet.Options{
+	fc = fleet.New(fleet.Options{
 		CredentialPath: filepath.Join(*stateDir, "fleet-credential.json"),
 		Store:          fleetStore{cfg},
 		Version:        version,
@@ -287,7 +311,7 @@ func main() {
 		}
 	}
 
-	sections := []config.Section{authn, fc, ndiRuntime, sysSec, updMgr}
+	sections := []config.Section{authn, fc, ndiRuntime, sysSec, updMgr, pres}
 	if dm != nil {
 		sections = append(sections, dm)
 	}
@@ -375,6 +399,7 @@ func main() {
 		}
 	}
 	go fc.Run(ctx)
+	go pres.Run(ctx)
 	go disc.Run(ctx)
 	go updMgr.Run(ctx)
 	if dm != nil {
@@ -576,4 +601,11 @@ func splitPictures(cfg *store.Store, oldDir, logosDir, backgroundsDir string, lo
 	if err := cfg.Set("display", b); err != nil {
 		log.Warn("pointing the logo and background at their new folders", "err", err)
 	}
+}
+
+// fetchFunc adapts a function to presentation.Fetcher.
+type fetchFunc func(ctx context.Context, name string, w io.Writer) error
+
+func (f fetchFunc) Download(ctx context.Context, name string, w io.Writer) error {
+	return f(ctx, name, w)
 }

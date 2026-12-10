@@ -19,7 +19,14 @@ const (
 	KindWeb     Kind = "web"
 	KindSlides  Kind = "slides"
 	KindIdle    Kind = "idle"
+	// KindPresentation plays the presentation the orchestrator assigned:
+	// its slides show in other players (web, NDI) or its own page.
+	KindPresentation Kind = "presentation"
 )
+
+// Presentation is the source that plays the assigned presentation. It is
+// listed only while one is assigned (SetPresentation).
+var Presentation = Source{Name: "Presentation", Kind: KindPresentation}
 
 // Source is one thing the display can show.
 type Source struct {
@@ -125,6 +132,17 @@ func (m *Manager) SetNDISources(names []string) {
 			m.sources[n] = Source{Name: n, Kind: KindNDI, Target: n}
 			added++
 		}
+	}
+}
+
+// SetPresentation lists or removes the Presentation source.
+func (m *Manager) SetPresentation(on bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if on {
+		m.sources[Presentation.Name] = Presentation
+	} else {
+		delete(m.sources, Presentation.Name)
 	}
 }
 

@@ -1,0 +1,83 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>roomnode presentation</title>
+<style>
+html,body{margin:0;height:100%;background:#000;cursor:none;overflow:hidden}
+.layer{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .4s ease-in-out}
+.layer.on{opacity:1}
+</style></head>
+<body>
+<script>
+// Shows the presentation's pictures and videos. roomnoded says which slide
+// is on screen (/presentation/now); web and NDI slides are shown by other
+// players, and this page waits behind them. Two layers per kind cross-fade
+// between slides; the next slide is loaded ahead.
+let key = '', front = null;
+const preload = new Map();
+
+function make(item) {
+  const el = document.createElement(item.type === 'video' ? 'video' : 'img');
+  el.className = 'layer';
+  if (item.type === 'video') { el.preload = 'auto'; el.playsInline = true; }
+  el.src = item.media;
+  return el;
+}
+
+function take(item) {
+  const el = preload.get(item.media) || make(item);
+  preload.delete(item.media);
+  return el;
+}
+
+function show(now) {
+  const el = take(now);
+  document.body.appendChild(el);
+  const old = front;
+  front = el;
+  const reveal = () => {
+    requestAnimationFrame(() => el.classList.add('on'));
+    if (old) {
+      old.classList.remove('on');
+      setTimeout(() => { if (old.tagName === 'VIDEO') old.pause(); old.remove(); }, 500);
+    }
+  };
+  if (now.type === 'video') {
+    el.currentTime = now.elapsed_ms / 1000;
+    el.play().catch(() => {});
+    if (el.readyState >= 2) reveal(); else el.addEventListener('loadeddata', reveal, {once: true});
+  } else if (el.complete && el.naturalWidth) {
+    reveal();
+  } else {
+    el.addEventListener('load', reveal, {once: true});
+    el.addEventListener('error', reveal, {once: true});
+  }
+}
+
+function clear() {
+  if (front) {
+    if (front.tagName === 'VIDEO') front.pause();
+    front.remove();
+    front = null;
+  }
+}
+
+async function tick() {
+  try {
+    const now = await (await fetch('/presentation/now', {cache: 'no-store'})).json();
+    if (!now.key) { key = ''; clear(); return; }
+    if (now.next && now.next.media && !preload.has(now.next.media)) {
+      preload.clear();
+      preload.set(now.next.media, make(now.next));
+    }
+    if (now.key === key) return;
+    key = now.key;
+    if (now.media) show(now);
+    else if (front && front.tagName === 'VIDEO') front.pause(); // a web or NDI slide is on screen
+  } catch (e) {
+    // roomnoded restarting: try again
+  } finally {
+    setTimeout(tick, 250);
+  }
+}
+tick();
+</script>
+</body></html>
