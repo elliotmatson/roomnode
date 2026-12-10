@@ -33,6 +33,8 @@ type Settings struct {
 	WebURL string `json:"web_url"`
 	// WebZoom is the Web page's zoom in percent (100 = as designed).
 	WebZoom int `json:"web_zoom"`
+	// WebRefresh reloads the Web page every this many minutes (0 = never).
+	WebRefresh int `json:"web_refresh"`
 
 	SlidesDir        string `json:"slides_dir"`
 	SlidesInterval   int    `json:"slides_interval"`   // seconds
@@ -144,6 +146,9 @@ func (s Settings) Validate() error {
 	}
 	if s.IdleLogo != "" && (!underMediaRoot(s.IdleLogo) || !imageExtRE.MatchString(s.IdleLogo)) {
 		errs = append(errs, fmt.Errorf("logo must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
+	}
+	if s.WebRefresh < 0 || s.WebRefresh > 1440 {
+		return fmt.Errorf("web refresh must be 0 to 1440 minutes")
 	}
 	if s.WebZoom < 25 || s.WebZoom > 300 {
 		errs = append(errs, errors.New("zoom must be between 25% and 300%"))
@@ -411,6 +416,9 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupWeb, Key: "web_zoom", Label: "Zoom", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "50", Label: "50%"}, {Value: "67", Label: "67%"}, {Value: "75", Label: "75%"}, {Value: "90", Label: "90%"}, {Value: "100", Label: "100%"},
 				{Value: "110", Label: "110%"}, {Value: "125", Label: "125%"}, {Value: "150", Label: "150%"}, {Value: "175", Label: "175%"}, {Value: "200", Label: "200%"}}},
+		{Group: GroupWeb, Key: "web_refresh", Label: "Refresh", Type: "select", Required: true,
+			Choices: []config.Option{{Value: "0", Label: "Never"}, {Value: "1", Label: "Every minute"}, {Value: "5", Label: "Every 5 minutes"}, {Value: "15", Label: "Every 15 minutes"},
+				{Value: "30", Label: "Every 30 minutes"}, {Value: "60", Label: "Every hour"}, {Value: "360", Label: "Every 6 hours"}, {Value: "1440", Label: "Every day"}}},
 
 		{Group: GroupSlides, Key: "slides_interval", Label: "Seconds per slide", Type: "int", Min: config.Int(1), Max: config.Int(86400)},
 		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,

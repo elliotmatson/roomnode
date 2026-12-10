@@ -21,6 +21,9 @@ type Cmd struct {
 	Env  []string // appended to the parent environment
 	// Before, if set, runs before each start (and restart).
 	Before func() `json:"-"`
+	// Files, if set, gives the child's extra file descriptors (3, 4, …)
+	// for each start; ExecStart closes them in the parent once started.
+	Files func() ([]*os.File, error) `json:"-"`
 }
 
 func (c Cmd) String() string { return fmt.Sprint(append([]string{c.Path}, c.Args...)) }
@@ -45,6 +48,18 @@ func ExecStart(cmd Cmd, out io.Writer) (Proc, error) {
 	// A child left holding the output pipe (Chromium helpers) must not
 	// keep Wait from returning after the process itself exits.
 	c.WaitDelay = 5 * time.Second
+	if cmd.Files != nil {
+		fs, err := cmd.Files()
+		if err != nil {
+			return nil, err
+		}
+		c.ExtraFiles = fs
+		defer func() {
+			for _, f := range fs {
+				f.Close()
+			}
+		}()
+	}
 	if err := c.Start(); err != nil {
 		return nil, err
 	}

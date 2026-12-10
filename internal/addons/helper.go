@@ -76,7 +76,7 @@ type helperResponse struct {
 // managedUnits are the units the helper will run systemctl on.
 var managedUnits = map[string]bool{
 	CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true, Ser2netUnit: true,
-	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true,
+	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true, BeszelHubUnit: true,
 }
 
 // generatedUnits are the unit files the helper will write into UnitDir.

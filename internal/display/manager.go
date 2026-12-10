@@ -219,6 +219,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	go m.comp.Watch(ctx, m.nudge)
 	go m.loop(ctx)
 	go m.statusLoop(ctx)
+	go m.refreshLoop(ctx)
 	m.nudge()
 	return nil
 }
@@ -899,6 +900,42 @@ func (m *Manager) currentLive() liveStatus {
 // statusLoop pushes live status to the sink. It compares against the
 // sink's own status (rather than remembering what it sent) because
 // sources.Manager.Select resets Connected after every Show.
+// refreshLoop reloads the Web page every WebRefresh minutes while it is on
+// screen. The test pattern, shown by the same player, is never reloaded.
+func (m *Manager) refreshLoop(ctx context.Context) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	var since time.Time // when the page on screen was opened or last reloaded
+	var showing sources.Source
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		every := time.Duration(m.settings().WebRefresh) * time.Minute
+		m.mu.Lock()
+		shown, p := m.shown, m.players[m.shown.Kind]
+		m.mu.Unlock()
+		if shown != showing {
+			showing, since = shown, time.Now()
+		}
+		if every <= 0 || shown.Kind != sources.KindWeb || shown.Target == sources.TestPatternTarget || time.Since(since) < every {
+			continue
+		}
+		since = time.Now()
+		r, ok := p.(interface{ Reload() error })
+		if !ok {
+			continue
+		}
+		if err := r.Reload(); err != nil {
+			m.log.Warn("web page refresh failed", "err", err)
+		} else {
+			m.log.Info("web page refreshed")
+		}
+	}
+}
+
 func (m *Manager) statusLoop(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -1264,6 +1301,8 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
 	case sources.KindWeb, sources.KindSlides, sources.KindIdle:
 		cfg := chromium(string(kind))
+		// The Web page can be reloaded in place (Refresh).
+		cfg.DevTools = kind == sources.KindWeb
 		if kind == sources.KindWeb && s.WebZoom > 0 && s.WebZoom != 100 {
 			// The Web page's zoom; the test pattern, shown by the same
 			// player, always opens at 100%.

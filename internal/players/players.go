@@ -462,12 +462,24 @@ type ChromiumConfig struct {
 	// ArgsFor, if set, adds arguments for the URL being opened (the Web
 	// page's zoom, which the test pattern on the same player must not get).
 	ArgsFor func(url string) []string
+	// DevTools lets Reload reload the page (over --remote-debugging-pipe).
+	DevTools bool
 }
 
 // Chromium shows a URL full screen.
 type Chromium struct {
 	*proc
 	cfg ChromiumConfig
+	dt  devtools
+}
+
+// Reload reloads the page being shown, without restarting the browser.
+// It needs ChromiumConfig.DevTools.
+func (c *Chromium) Reload() error {
+	if !c.cfg.DevTools {
+		return errors.New("chromium: started without DevTools")
+	}
+	return c.dt.reload()
 }
 
 // NewChromium returns a kiosk browser player for kind (web, slides, idle).
@@ -478,8 +490,12 @@ func NewChromium(kind sources.Kind, cfg ChromiumConfig, c Common) *Chromium {
 		if url == "" {
 			return Cmd{}, fmt.Errorf("%s: no URL configured: %w", kind, ErrNotConfigured)
 		}
-		return Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.env(),
-			Before: func() { clearProfileLock(cfg.ProfileDir) }}, nil
+		cmd := Cmd{Path: or(cfg.Binary, "chromium"), Args: ch.Args(url), Env: c.env(),
+			Before: func() { clearProfileLock(cfg.ProfileDir) }}
+		if cfg.DevTools {
+			cmd.Files = ch.dt.files
+		}
+		return cmd, nil
 	}
 	return ch
 }
@@ -516,6 +532,9 @@ func (c *Chromium) Args(url string) []string {
 	}
 	if c.cfg.ProfileDir != "" {
 		a = append(a, "--user-data-dir="+c.cfg.ProfileDir)
+	}
+	if c.cfg.DevTools {
+		a = append(a, "--remote-debugging-pipe")
 	}
 	if c.cfg.AppID != "" {
 		a = append(a, "--class="+c.cfg.AppID)
