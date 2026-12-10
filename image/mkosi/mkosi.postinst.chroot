@@ -51,6 +51,14 @@ unit_exists() { [ -e "/usr/lib/systemd/system/$1" ] || [ -e "/lib/systemd/system
 for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service beszel-agent.service beszel-hub.service uptime-kuma.service; do
   if unit_exists "$u"; then systemctl disable "$u" || true; fi
 done
+# Podman's per-user services (API socket, auto-update, restart, cleanup)
+# start for every login, so the kiosk user's session ran rootless Podman,
+# which has no subuid range here and failed. Containers here (Uptime Kuma)
+# run as root, so mask them for all users.
+for u in podman.socket podman.service podman-auto-update.timer podman-auto-update.service \
+    podman-restart.service podman-clean-transient.service; do
+  systemctl --global mask "$u" || true
+done
 # Display stack from deploy/display (see image/deploy-map.txt): greetd owns
 # tty1 and autologins the roomnode user into sway; roomnoded drives it.
 if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
