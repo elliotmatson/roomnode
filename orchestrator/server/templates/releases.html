@@ -13,7 +13,7 @@
     {{- range .D.Rollouts}}
     <tr>
       <td><b>{{.Version}}</b></td>
-      <td>{{if .Group}}Group: {{.Group}}{{else}}Every room{{end}}{{if lt (len .Stages) 2}}{{else}}<br><small class="rn-muted">Step {{inc .Stage}} of {{len .Stages}}: up to {{stage .}} of the rooms</small>{{end}}</td>
+      <td>{{if .Group}}Tag: {{.Group}}{{else}}Every room{{end}}{{if lt (len .Stages) 2}}{{else}}<br><small class="rn-muted">Step {{inc .Stage}} of {{len .Stages}}: up to {{stage .}} of the rooms</small>{{end}}</td>
       <td>
         <b>{{.Done}} of {{.Target}} rooms updated</b>
         {{- if .Waiting}}<br><small>{{.Waiting}} updating now</small>{{end}}
@@ -50,7 +50,7 @@
       <div class="rn-field"><label for="release_id">Update</label>
         <select id="release_id" name="release_id">{{range .D.Releases}}<option value="{{.ID}}">{{.Version}}</option>{{end}}</select></div>
       <div class="rn-field"><label for="group">Rooms</label>
-        <select id="group" name="group"><option value="" data-rooms="{{.D.AllRooms}}">Every room ({{.D.AllRooms}})</option>{{range .D.Groups}}<option value="{{.Name}}" data-rooms="{{.Rooms}}">Group: {{.Name}} ({{.Rooms}})</option>{{end}}</select></div>
+        <select id="group" name="group"><option value="" data-rooms="{{.D.AllRooms}}">Every room ({{.D.AllRooms}})</option>{{range .D.Groups}}<option value="{{.Name}}" data-rooms="{{.Rooms}}">Tag: {{.Name}} ({{.Rooms}})</option>{{end}}</select></div>
       <fieldset class="rn-field rn-plainset">
         <legend>How</legend>
         <label class="rn-check"><input type="radio" name="plan" value="staged" checked> A few rooms first, then the rest (recommended)</label>

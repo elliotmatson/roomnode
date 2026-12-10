@@ -3,7 +3,7 @@
   <label class="rn-check rn-sethere" for="{{.OnID}}"><input type="checkbox" id="{{.OnID}}" name="{{.OnName}}" value="1"{{if .On}} checked{{end}} aria-describedby="{{.ID}}-what"> Set for {{.Scope}}</label>
   <span id="{{.ID}}-what" hidden>{{.Label}}</span>
   <fieldset class="rn-layer-value">{{template "rn-field" .FieldView}}</fieldset>
-  <p class="rn-help rn-layer-off">Not set here, so {{if eq .Scope "every room"}}each room keeps its own value{{else}}it comes from {{if eq .Scope "this room"}}a group, every-room settings{{else}}every-room settings{{end}} or the room itself{{end}}.</p>
+  <p class="rn-help rn-layer-off">Not set here, so {{if eq .Scope "every room"}}each room keeps its own value{{else}}it comes from {{if eq .Scope "this room"}}a profile, every-room settings{{else}}every-room settings, another profile{{end}} or the room itself{{end}}.</p>
 </div>
 {{- end}}
 
@@ -14,24 +14,30 @@
   <p>{{$t.Intro}}</p>
 </div>
 
-{{- if eq $t.Kind "group"}}
+{{- if eq $t.Kind "profile"}}{{$pr := $t.Profile}}
 <div class="rn-card">
-  <h2>Group</h2>
-  <form method="post" action="{{$t.Action}}" class="rn-field">
-    <input type="hidden" name="csrf" value="{{$csrf}}">
-    <label for="priority">Wins ties (higher number wins)</label>
-    <div class="rn-row">
-      <input type="number" id="priority" name="priority" value="{{$t.Priority}}" class="rn-short" aria-describedby="priority-help">
-      <button type="submit" class="secondary small">Save number</button>
-    </div>
-    <small id="priority-help">Used when a room is in more than one group and both set the same thing.</small>
+  <h2>Rooms</h2>
+  <form method="post" action="{{$t.Action}}/edit">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="targets">
+    <fieldset class="rn-plainset">
+      <legend>Rooms with any of these tags</legend>
+      {{- range .D.Targets.Tags}}
+      <label class="rn-check"><input type="checkbox" name="tag" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+      {{- end}}
+      <label for="new_tags" class="rn-sub">{{if .D.Targets.Tags}}New tags{{else}}Tags{{end}} (optional)</label>
+      <input type="text" id="new_tags" name="new_tags" placeholder="e.g. North campus, Classrooms" aria-describedby="new-tags-help">
+      <small id="new-tags-help">Separate several with commas. Put tags on rooms from each room's page.</small>
+    </fieldset>
+    {{- if .D.Targets.Rooms}}
+    <fieldset class="rn-plainset">
+      <legend>And these rooms</legend>
+      {{- range .D.Targets.Rooms}}
+      <label class="rn-check"><input type="checkbox" name="room" value="{{.Value}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+      {{- end}}
+    </fieldset>
+    {{- end}}
+    <button type="submit" class="secondary">Save rooms</button>
   </form>
-  {{- if $t.Exists}}
-  <form method="post" action="{{$t.Action}}/delete" data-confirm="{{.D.DeleteQ}}">
-    <input type="hidden" name="csrf" value="{{$csrf}}">
-    <button type="submit" class="danger small">Delete group</button>
-  </form>
-  {{- end}}
 </div>
 {{- end}}
 
@@ -49,7 +55,7 @@
       </select>
       <button type="submit" class="secondary small">Save</button>
     </div>
-    <small id="presentation-help">{{if eq $t.Kind "device"}}The room switches{{else}}Rooms switch{{end}} to it when it's chosen.{{if ne $t.Kind "device"}} A group's or room's own choice wins.{{end}}</small>
+    <small id="presentation-help">{{if eq $t.Kind "device"}}The room switches{{else}}Rooms switch{{end}} to it when it's chosen.{{if eq $t.Kind "global"}} A profile's or room's own choice wins.{{else if eq $t.Kind "profile"}} A higher profile's or the room's own choice wins.{{end}}</small>
   </form>
   {{- else}}
   <p class="rn-muted">No presentations yet. Make one in <a href="/ui/presentations">Presentations</a>.</p>
@@ -57,11 +63,11 @@
 </div>
 
 {{- if .D.NoSchema}}
-<div class="rn-msg info">Connect a room first, then come back here to set things for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}.</div>
+<div class="rn-msg info">Connect a room first, then come back here to set things for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "profile"}}this profile{{else}}every room{{end}}.</div>
 {{- else}}
-<form method="post" action="{{$t.Action}}" autocomplete="off" data-warn-off="L.tailscale.enabled" data-warn-on="on.tailscale.enabled" data-warn-text="Turn off Tailscale for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}every room in this group{{else}}every room{{end}}? If you reach rooms through Tailscale, you lose access to them until someone turns Tailscale back on in each room.">
+<form method="post" action="{{$t.Action}}" autocomplete="off" data-warn-off="L.tailscale.enabled" data-warn-on="on.tailscale.enabled" data-warn-text="Turn off Tailscale for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "profile"}}every room this profile is for{{else}}every room{{end}}? If you reach rooms through Tailscale, you lose access to them until someone turns Tailscale back on in each room.">
   <input type="hidden" name="csrf" value="{{$csrf}}">
-  <p class="rn-help">Tick "Set for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "group"}}this group{{else}}every room{{end}}" next to a setting to control it from here. Unticked settings are left as {{if eq $t.Kind "global"}}each room has them{{else if eq $t.Kind "group"}}every-room settings or each room has them{{else}}groups, every-room settings or the room itself have them{{end}}.</p>
+  <p class="rn-help">Tick "Set for {{if eq $t.Kind "device"}}this room{{else if eq $t.Kind "profile"}}this profile{{else}}every room{{end}}" next to a setting to control it from here. Unticked settings are left as {{if eq $t.Kind "global"}}each room has them{{else if eq $t.Kind "profile"}}every-room settings, other profiles or each room has them{{else}}profiles, every-room settings or the room itself have them{{end}}.</p>
   {{- range .D.Sections}}
   <details class="rn-card rn-layer"{{if .Open}} open{{end}}>
     <summary><h2>{{.Title}}{{if .SetCount}} <span class="rn-pill info">{{.SetCount}} controlled from here</span>{{end}}</h2></summary>
@@ -78,6 +84,21 @@
   {{- end}}
   <div class="rn-row"><button type="submit">Save</button><a class="rn-btn secondary" href="{{$t.Back}}">Back</a></div>
 </form>
+{{- end}}
+
+{{- if eq $t.Kind "profile"}}
+<div class="rn-card narrow">
+  <h2>Profile</h2>
+  <form method="post" action="{{$t.Action}}/edit" class="rn-field">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="rename">
+    <label for="pname">Name</label>
+    <div class="rn-row"><input type="text" id="pname" name="name" value="{{$t.Profile.Name}}" required maxlength="100"><button type="submit" class="secondary small">Rename</button></div>
+  </form>
+  <form method="post" action="{{$t.Action}}/edit" data-confirm="Delete the profile {{$t.Profile.Name}}? Its rooms stop getting these settings.">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="delete">
+    <button type="submit" class="danger small">Delete profile</button>
+  </form>
+</div>
 {{- end}}
 
 <details class="rn-card">

@@ -143,11 +143,14 @@
     {{- else}}
     <p class="rn-muted">This room hasn't reported its settings yet.</p>
     {{- end}}
-    <p class="rn-help">Changes here go straight to the room. To control something from the orchestrator so it stays that way, use <a href="/ui/devices/{{$d.ID}}/layer">settings for this room</a>, a <a href="/ui/groups">group</a> or <a href="/ui/config">settings for every room</a>.</p>
+    <p class="rn-help">Changes here go straight to the room. To control something from the orchestrator so it stays that way, use <a href="/ui/devices/{{$d.ID}}/layer">settings for this room</a>, a <a href="/ui/profiles">profile</a> or <a href="/ui/config">settings for every room</a>.</p>
+    {{- if .D.Profiles}}
+    <p class="rn-help">Profiles for this room, first wins: {{range $i, $p := .D.Profiles}}{{if $i}}, {{end}}<a href="/ui/profiles/{{$p.ID}}">{{$p.Name}}</a>{{end}}.</p>
+    {{- end}}
   </div>
 
   <div class="rn-card">
-    <h2>Name and groups</h2>
+    <h2>Name and tags</h2>
     <form method="post" action="/ui/devices/{{$d.ID}}/info">
       <input type="hidden" name="csrf" value="{{$csrf}}">
       <div class="rn-field">
@@ -156,13 +159,13 @@
         <small id="label-help">What this room is called here, for example Fellowship Hall. Leave it empty to use the computer's name.</small>
       </div>
       <fieldset class="rn-field rn-plainset">
-        <legend>Groups</legend>
-        {{- range .D.Groups}}
-        <label class="rn-check"><input type="checkbox" name="group" value="{{.Name}}"{{if .Member}} checked{{end}}> {{.Name}}</label>
+        <legend>Tags</legend>
+        {{- range .D.Tags}}
+        <label class="rn-check"><input type="checkbox" name="tag" value="{{.Name}}"{{if .Member}} checked{{end}}> {{.Name}}</label>
         {{- end}}
-        <label for="new_groups" class="rn-sub">Add to new groups</label>
-        <input type="text" id="new_groups" name="new_groups" placeholder="e.g. North campus, Classrooms" aria-describedby="new-groups-help">
-        <small id="new-groups-help">Separate several with commas.</small>
+        <label for="new_tags" class="rn-sub">New tags</label>
+        <input type="text" id="new_tags" name="new_tags" placeholder="e.g. North campus, Classrooms" aria-describedby="new-tags-help">
+        <small id="new-tags-help">Separate several with commas.</small>
       </fieldset>
       <button type="submit">Save</button>
     </form>

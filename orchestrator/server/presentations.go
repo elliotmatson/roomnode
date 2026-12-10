@@ -200,7 +200,7 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 }
 
 // presentationUsers names the places that assign presentation id: "every
-// room", groups and rooms.
+// room", profiles and rooms.
 func (s *Server) presentationUsers(ctx context.Context, id string) []string {
 	var out []string
 	uses := func(raw string) bool {
@@ -214,14 +214,12 @@ func (s *Server) presentationUsers(ctx context.Context, id string) []string {
 	if g, err := s.globalConfig(ctx); err == nil && uses(string(g)) {
 		out = append(out, "every room")
 	}
-	if rows, err := s.db.QueryContext(ctx, `SELECT name,config_json FROM groups ORDER BY name`); err == nil {
-		for rows.Next() {
-			var n, c string
-			if rows.Scan(&n, &c) == nil && uses(c) {
-				out = append(out, "group "+n)
+	if ps, err := s.listProfiles(ctx); err == nil {
+		for _, p := range ps {
+			if uses(string(p.Config)) {
+				out = append(out, "profile "+p.Name)
 			}
 		}
-		rows.Close()
 	}
 	if devs, err := s.listDevices(ctx); err == nil {
 		for _, d := range devs {

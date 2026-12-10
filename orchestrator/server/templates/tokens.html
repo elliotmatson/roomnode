@@ -24,13 +24,13 @@
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <div class="rn-field"><label for="label">Note (e.g. Room 204)</label><input type="text" id="label" name="label" maxlength="100" aria-describedby="label-help"><small id="label-help">Only for you, to tell codes apart.</small></div>
       <fieldset class="rn-field rn-plainset">
-        <legend>Put the room in these groups</legend>
-        {{- range .D.Groups}}
-        <label class="rn-check"><input type="checkbox" name="group" value="{{.Name}}"> {{.Name}}</label>
+        <legend>Tags for the room</legend>
+        {{- range .D.Tags}}
+        <label class="rn-check"><input type="checkbox" name="tag" value="{{.}}"> {{.}}</label>
         {{- end}}
-        <label for="new_groups" class="rn-sub">{{if .D.Groups}}Other groups{{else}}Groups{{end}} (optional)</label>
-        <input type="text" id="new_groups" name="new_groups" placeholder="e.g. North campus, Classrooms" aria-describedby="tok-groups-help">
-        <small id="tok-groups-help">Separate several with commas.</small>
+        <label for="new_tags" class="rn-sub">{{if .D.Tags}}New tags{{else}}Tags{{end}} (optional)</label>
+        <input type="text" id="new_tags" name="new_tags" placeholder="e.g. North campus, Classrooms" aria-describedby="tok-tags-help">
+        <small id="tok-tags-help">Separate several with commas.</small>
       </fieldset>
       <div class="rn-field">
         <label for="expires_in">Stops working</label>
@@ -50,7 +50,7 @@
     {{- if .D.Tokens}}
     <div class="rn-scroll">
     <table class="rn-table">
-      <thead><tr><th>Note</th><th>Groups</th><th>Used</th><th>Stops working</th><th></th></tr></thead>
+      <thead><tr><th>Note</th><th>Tags</th><th>Used</th><th>Stops working</th><th></th></tr></thead>
       <tbody>
       {{- range .D.Tokens}}
       <tr>

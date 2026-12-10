@@ -24,17 +24,17 @@ func TestUXPages(t *testing.T) {
 	_, body := h.ui("GET", "/ui/", nil, false)
 	contains("rooms", body, `href="/ui/" class="active" aria-current="page"`, "Sign out everywhere", `action="/ui/logout-all"`,
 		"rn-menu-btn", `aria-controls="rn-nav"`, `id="rn-stale"`, "Add a room</a>: make a joining code", "Orchestrator</span>")
-	if strings.Contains(body, `href="/ui/groups" class="active"`) {
+	if strings.Contains(body, `href="/ui/tags" class="active"`) {
 		t.Error("nav marks the wrong page")
 	}
 
 	// Add a room: numbered steps with Copy buttons, plain names, revoke.
-	resp, body := h.ui("POST", "/ui/tokens", url.Values{"label": {"Room 204"}, "new_groups": {"North"}}, true)
+	resp, body := h.ui("POST", "/ui/tokens", url.Values{"label": {"Room 204"}, "new_tags": {"North"}}, true)
 	if resp.StatusCode != 200 {
 		t.Fatalf("make code: %d", resp.StatusCode)
 	}
 	contains("new code", body, "Device → Orchestrator", "Orchestrator address", "Joining code", `data-copy="copy-code"`, `id="copy-code"`,
-		"Note (e.g. Room 204)", `<label for="new_groups"`, "<legend>Put the room in these groups</legend>",
+		"Note (e.g. Room 204)", `<label for="new_tags"`, "<legend>Tags for the room</legend>",
 		`/delete" data-confirm="Remove the joining code Room 204?`)
 
 	// Login: Show/Hide and a forgot hint.
@@ -47,10 +47,13 @@ func TestUXPages(t *testing.T) {
 	r.Body.Close()
 	contains("login", string(b), `data-showpw="password"`, "Forgot the password?", "ROOMNODE_ADMIN_PASSWORD")
 
-	// Groups and content wording; names with spaces are escaped in links.
-	h.ui("POST", "/ui/groups", url.Values{"name": {"North campus"}}, true)
-	_, body = h.ui("GET", "/ui/groups", nil, false)
-	contains("groups", body, "<th>Controls</th>", "Wins ties", `href="/ui/groups/North%20campus"`, `class="rn-scroll"`)
+	// Tags, profiles and content wording; names with spaces are escaped in links.
+	h.ui("POST", "/ui/tags", url.Values{"name": {"North campus"}}, true)
+	_, body = h.ui("GET", "/ui/tags", nil, false)
+	contains("tags", body, "<th>Profiles</th>", `action="/ui/tags/North%20campus/delete"`, `class="rn-scroll"`)
+	h.ui("POST", "/ui/profiles", url.Values{"name": {"Lobby"}}, true)
+	_, body = h.ui("GET", "/ui/profiles", nil, false)
+	contains("profiles", body, "<th>Controls</th>", "the one higher in this list wins", "no rooms chosen")
 	h.upload("hold me.png", "image/png", tinyPNG())
 	_, body = h.ui("GET", "/ui/content", nil, false)
 	contains("content", body, "slides and pictures", "A file with the same name is replaced.", `action="/ui/content/hold%20me.png/delete"`)

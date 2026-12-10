@@ -1,0 +1,36 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Tags</h1>
+  <p>Tags group rooms, like every room in one building. A room can have several. Put tags on a room from its page, and choose them in a <a href="/ui/profiles">profile</a> to give those rooms its settings.</p>
+</div>
+<div class="rn-card">
+  {{- if .D}}
+  <div class="rn-scroll">
+  <table class="rn-table">
+    <thead><tr><th>Tag</th><th>Rooms</th><th>Profiles</th><th></th></tr></thead>
+    <tbody>
+    {{- range .D}}
+    <tr>
+      <td><b>{{.Name}}</b></td>
+      <td>{{.Rooms}}</td>
+      <td>{{if .Profiles}}{{join .Profiles ", "}}{{else}}<span class="rn-muted">none</span>{{end}}</td>
+      <td><form class="inline" method="post" action="/ui/tags/{{pathesc .Name}}/delete" data-confirm="{{tagDeleteQ .}}">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger small">Delete</button></form></td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{- else}}
+  <p class="rn-muted">No tags yet.</p>
+  {{- end}}
+</div>
+<div class="rn-card narrow">
+  <h2>New tag</h2>
+  <form method="post" action="/ui/tags">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" required maxlength="64" placeholder="e.g. North campus"></div>
+    <button type="submit">Add</button>
+  </form>
+</div>
+{{end}}

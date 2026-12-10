@@ -161,13 +161,13 @@ func TestOIDCLoginFlow(t *testing.T) {
 
 	c := browser()
 	// Not signed in: the UI sends us to the login page, which offers SSO and no password.
-	resp, body := get(t, c, ts.URL+"/ui/groups")
+	resp, body := get(t, c, ts.URL+"/ui/tags")
 	if resp.Request.URL.Path != "/ui/login" || !strings.Contains(body, "Sign in with Example") || strings.Contains(body, `name="password"`) {
 		t.Fatalf("login page: %s %s", resp.Request.URL, body)
 	}
 	// Start -> provider -> callback -> back to where we were going.
-	resp, body = get(t, c, ts.URL+"/ui/auth/start?next=/ui/groups")
-	if resp.StatusCode != 200 || resp.Request.URL.Path != "/ui/groups" {
+	resp, body = get(t, c, ts.URL+"/ui/auth/start?next=/ui/tags")
+	if resp.StatusCode != 200 || resp.Request.URL.Path != "/ui/tags" {
 		t.Fatalf("after sign-in: %d %s", resp.StatusCode, resp.Request.URL)
 	}
 	if !strings.Contains(body, "Signed in as ana@example.org") {

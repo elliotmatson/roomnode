@@ -250,7 +250,7 @@ type SchemaReport struct {
 	Sections []SectionSchema `json:"sections"`
 }
 
-// DesiredConfig is the merged (global < groups < device) config document,
+// DesiredConfig is the merged (global < profiles < device) config document,
 // keyed by config.Section name.
 type DesiredConfig struct {
 	Version string          `json:"version"`

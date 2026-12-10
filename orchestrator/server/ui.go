@@ -21,7 +21,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,9 +87,10 @@ var funcs = template.FuncMap{
 		}
 		return s
 	},
-	"asset": assetURL,
-	"kind":  sourceKind,
-	"inc":   func(n int) int { return n + 1 },
+	"asset":      assetURL,
+	"kind":       sourceKind,
+	"inc":        func(n int) int { return n + 1 },
+	"tagDeleteQ": tagDeleteQuestion,
 	// navItem says whether a sidebar link is the current page.
 	"navItem": func(cur, want string) struct{ On bool } { return struct{ On bool }{cur == want} },
 	"pathesc": url.PathEscape,
@@ -429,11 +429,16 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/devices/{id}/layer", s.uiLayerSave)
 	h("GET /ui/config", s.uiLayer)
 	h("POST /ui/config", s.uiLayerSave)
-	h("GET /ui/groups", s.uiGroups)
-	h("POST /ui/groups", s.uiGroupCreate)
-	h("GET /ui/groups/{name}", s.uiLayer)
-	h("POST /ui/groups/{name}", s.uiLayerSave)
-	h("POST /ui/groups/{name}/delete", s.uiGroupDelete)
+	h("GET /ui/tags", s.uiTags)
+	h("POST /ui/tags", s.uiTagCreate)
+	h("POST /ui/tags/{name}/delete", s.uiTagDelete)
+	h("GET /ui/profiles", s.uiProfiles)
+	h("POST /ui/profiles", s.uiProfileCreate)
+	h("GET /ui/profiles/{pid}", s.uiLayer)
+	h("POST /ui/profiles/{pid}", s.uiLayerSave)
+	h("POST /ui/profiles/{pid}/edit", s.uiProfileEdit)
+	h("GET /ui/groups", s.oldGroupPage)
+	h("GET /ui/groups/{name}", s.oldGroupPage)
 	h("GET /ui/tokens", s.uiTokens)
 	h("POST /ui/tokens", s.uiTokenCreate)
 	h("POST /ui/tokens/{id}/delete", s.uiTokenDelete)
@@ -508,24 +513,20 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 		titles[sec.Name] = sec.Title
 	}
 	cmds, _ := s.recentCommands(r.Context(), id, 8)
-	groups, _ := s.listGroups(r.Context())
 	member := map[string]bool{}
 	for _, g := range d.Groups {
 		member[g] = true
 	}
-	type groupBox struct {
+	type tagBox struct {
 		Name   string
 		Member bool
 	}
-	var boxes []groupBox
-	for _, g := range groups {
-		boxes = append(boxes, groupBox{g.Name, member[g.Name]})
-		delete(member, g.Name)
+	var boxes []tagBox
+	for _, t := range s.tagNames(r.Context()) {
+		boxes = append(boxes, tagBox{t, member[t]})
 	}
-	for g := range member { // member of a group that has no config yet
-		boxes = append(boxes, groupBox{g, true})
-	}
-	sort.Slice(boxes, func(i, j int) bool { return boxes[i].Name < boxes[j].Name })
+	allProfiles, _ := s.listProfiles(r.Context())
+	mine := profilesFor(allProfiles, d)
 	v := s.view(d)
 	x := s.deviceExtra(r.Context(), id)
 	v.NoScreen = x.Display == displayNone
@@ -537,7 +538,7 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 	p.Live = 3
 	pv, hasPreview := s.hub.preview(id)
 	p.D = map[string]any{
-		"Dev": v, "SettingsGroups": settingsGroups(secs), "Commands": commandRows(cmds, titles), "Groups": boxes,
+		"Dev": v, "SettingsGroups": settingsGroups(secs), "Commands": commandRows(cmds, titles), "Tags": boxes, "Profiles": mine,
 		"HasPreview": hasPreview && !v.NoScreen, "PictureAge": pictureAge(pv.at),
 		"Settable": v.Can[fleetapi.CmdSetSection] && len(secs) > 0,
 		"Addons":   addonRows(d.Addons, titles), "Dashboard": dashboardLinks(d.IPs),
@@ -624,11 +625,15 @@ func (s *Server) uiDeviceInfo(w http.ResponseWriter, r *http.Request, ss session
 		back(w, r, "/ui/devices/"+id, "", err.Error())
 		return
 	}
-	groups := r.Form["group"]
-	groups = append(groups, splitList(r.FormValue("new_groups"))...)
-	if err := s.setDeviceGroups(r.Context(), id, groups); err != nil {
-		back(w, r, "/ui/devices/"+id, "", err.Error())
+	tags := append(r.Form["tag"], splitTags(r.FormValue("new_tags"))...)
+	if err := s.setDeviceGroups(r.Context(), id, tags); err != nil {
+		back(w, r, "/ui/devices/"+id, "", capitalize(err.Error())+".")
 		return
+	}
+	for _, t := range tags {
+		if validTagName(strings.TrimSpace(t)) {
+			s.ensureTag(r.Context(), strings.TrimSpace(t))
+		}
 	}
 	back(w, r, "/ui/devices/"+id, "Saved.", "")
 }
@@ -746,88 +751,6 @@ func (s *Server) uiSettingsSave(w http.ResponseWriter, r *http.Request, ss sessi
 
 // ---- groups ----
 
-type groupRow struct {
-	group
-	Members int
-	Keys    []string
-}
-
-func (s *Server) uiGroups(w http.ResponseWriter, r *http.Request, ss session) {
-	gs, err := s.listGroups(r.Context())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	devs, _ := s.listDevices(r.Context())
-	count := map[string]int{}
-	for _, d := range devs {
-		for _, g := range d.Groups {
-			count[g]++
-		}
-	}
-	var rows []groupRow
-	seen := map[string]bool{}
-	for _, g := range gs {
-		var m map[string]any
-		json.Unmarshal(g.Config, &m)
-		rows = append(rows, groupRow{group: g, Members: count[g.Name], Keys: sortedKeysAny(m)})
-		seen[g.Name] = true
-	}
-	for name, n := range count {
-		if !seen[name] {
-			rows = append(rows, groupRow{group: group{Name: name}, Members: n})
-		}
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].Priority != rows[j].Priority {
-			return rows[i].Priority < rows[j].Priority
-		}
-		return rows[i].Name < rows[j].Name
-	})
-	p := s.page(r, ss, "Groups", "groups")
-	p.D = rows
-	s.render(w, http.StatusOK, "groups", p)
-}
-
-func (s *Server) uiGroupCreate(w http.ResponseWriter, r *http.Request, ss session) {
-	name := strings.TrimSpace(r.FormValue("name"))
-	prio, _ := strconv.Atoi(r.FormValue("priority"))
-	var exists int
-	if s.db.QueryRowContext(r.Context(), `SELECT 1 FROM groups WHERE name=?`, name).Scan(&exists) == nil {
-		back(w, r, "/ui/groups", "", "A group called "+name+" already exists.")
-		return
-	}
-	if err := s.saveGroup(r.Context(), group{Name: name, Priority: prio}); err != nil {
-		back(w, r, "/ui/groups", "", err.Error())
-		return
-	}
-	back(w, r, "/ui/groups/"+url.PathEscape(name), "Group created. Choose the settings it applies, then add rooms to it from each room's page.", "")
-}
-
-func (s *Server) uiGroupDelete(w http.ResponseWriter, r *http.Request, ss session) {
-	name := r.PathValue("name")
-	s.db.ExecContext(r.Context(), `DELETE FROM groups WHERE name=?`, name)
-	back(w, r, "/ui/groups", "Deleted the group "+name+". Rooms keep the name in their list until you remove it.", "")
-}
-
-// groupDeleteQuestion is the confirmation for deleting a group.
-func (s *Server) groupDeleteQuestion(ctx context.Context, name string) string {
-	devs, _ := s.listDevices(ctx)
-	n := 0
-	for _, d := range devs {
-		if slices.Contains(d.Groups, name) {
-			n++
-		}
-	}
-	switch n {
-	case 0:
-		return "Delete the group " + name + "? No rooms are in it."
-	case 1:
-		return "Delete the group " + name + "? Its 1 room stops getting these settings."
-	}
-	return fmt.Sprintf("Delete the group %s? Its %d rooms stop getting these settings.", name, n)
-}
-
 // ---- config layers (global, group, device) ----
 
 type layerSection struct {
@@ -846,32 +769,28 @@ type layerRetry struct {
 }
 
 type layerTarget struct {
-	Kind     string // global, group, device
-	Title    string
-	Intro    string
-	Action   string
-	Back     string
-	Nav      string
-	Priority int
-	Exists   bool
-	Raw      json.RawMessage
+	Kind    string // global, profile, device
+	Title   string
+	Intro   string
+	Action  string
+	Back    string
+	Nav     string
+	Exists  bool
+	Raw     json.RawMessage
+	Profile profile // Kind profile
 }
 
 func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 	ctx := r.Context()
 	switch {
-	case r.PathValue("name") != "":
-		name := r.PathValue("name")
-		t := layerTarget{Kind: "group", Title: "Group: " + name, Action: "/ui/groups/" + url.PathEscape(name), Back: "/ui/groups", Nav: "groups",
-			Intro: "These settings apply to every room in the group and take priority over every-room settings. If a room is in several groups, the group with the higher number wins. A room's own settings win over all groups.",
-			Raw:   json.RawMessage("{}")}
-		var c string
-		if err := s.db.QueryRowContext(ctx, `SELECT priority,config_json FROM groups WHERE name=?`, name).Scan(&t.Priority, &c); err == nil {
-			t.Exists, t.Raw = true, json.RawMessage(c)
-		} else if !validGroupName(name) {
-			return t, errors.New("no such group")
+	case r.PathValue("pid") != "":
+		p, err := s.loadProfile(ctx, r.PathValue("pid"))
+		if err != nil {
+			return layerTarget{}, err
 		}
-		return t, nil
+		return layerTarget{Kind: "profile", Title: "Profile: " + p.Name, Action: "/ui/profiles/" + p.ID, Back: "/ui/profiles", Nav: "profiles",
+			Intro:  "These settings apply to the rooms below and win over every-room settings. A room's own settings win over its profiles.",
+			Exists: true, Raw: p.Config, Profile: p}, nil
 	case r.PathValue("id") != "":
 		d, err := s.loadDevice(ctx, r.PathValue("id"))
 		if err != nil {
@@ -879,11 +798,11 @@ func (s *Server) layerTarget(r *http.Request) (layerTarget, error) {
 		}
 		return layerTarget{Kind: "device", Title: deviceName(d) + ": fleet settings", Action: "/ui/devices/" + d.ID + "/layer", Back: "/ui/devices/" + d.ID,
 			Nav: "device:" + d.ID, Exists: true, Raw: d.Config,
-			Intro: "These apply to this room only and take priority over group and every-room settings. The room picks up changes within a minute."}, nil
+			Intro: "These apply to this room only and take priority over profiles and every-room settings. The room picks up changes within a minute."}, nil
 	}
 	g, err := s.globalConfig(ctx)
 	return layerTarget{Kind: "global", Title: "Settings for every room", Action: "/ui/config", Back: "/ui/", Nav: "config", Exists: true, Raw: g,
-		Intro: "Settings here apply to every room. Groups and a room's own settings here can override them. The rooms pick up changes within a minute."}, err
+		Intro: "Settings here apply to every room. Profiles and a room's own settings can override them. The rooms pick up changes within a minute."}, err
 }
 
 func layerMap(raw json.RawMessage) map[string]map[string]any {
@@ -992,8 +911,8 @@ func (s *Server) layerPage(w http.ResponseWriter, r *http.Request, ss session, s
 		d["PresSet"] = true
 		d["PresID"], _ = sec["playing"].(string)
 	}
-	if t.Kind == "group" {
-		d["DeleteQ"] = s.groupDeleteQuestion(r.Context(), r.PathValue("name"))
+	if t.Kind == "profile" {
+		d["Targets"] = s.profileTargets(r.Context(), t.Profile)
 	}
 	p.D = d
 	s.render(w, status, "layer", p)
@@ -1065,15 +984,10 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 	switch t.Kind {
 	case "global":
 		err = s.saveGlobal(r.Context(), raw)
-	case "group":
-		prio := t.Priority
-		if p := r.FormValue("priority"); p != "" {
-			if prio, err = strconv.Atoi(p); err != nil {
-				s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, "The group's number must be a whole number.")
-				return
-			}
-		}
-		err = s.saveGroup(r.Context(), group{Name: r.PathValue("name"), Priority: prio, Config: raw})
+	case "profile":
+		p := t.Profile
+		p.Config = raw
+		_, err = s.saveProfile(r.Context(), p)
 	case "device":
 		_, err = s.db.ExecContext(r.Context(), `UPDATE devices SET config_json=? WHERE id=?`, string(raw), r.PathValue("id"))
 	}
@@ -1081,7 +995,7 @@ func (s *Server) uiLayerSave(w http.ResponseWriter, r *http.Request, ss session)
 		s.layerPage(w, r, ss, http.StatusBadRequest, t, t.Raw, nil, err.Error())
 		return
 	}
-	s.log.Info("fleet settings changed", "layer", t.Kind, "target", r.PathValue("name")+r.PathValue("id"), "by", ss.User)
+	s.log.Info("fleet settings changed", "layer", t.Kind, "target", r.PathValue("pid")+r.PathValue("id"), "by", ss.User)
 	back(w, r, t.Action, "Saved. Rooms pick up the change within a minute.", "")
 }
 
@@ -1097,7 +1011,7 @@ func (s *Server) tokensPage(w http.ResponseWriter, r *http.Request, ss session, 
 		s.internal(w, err)
 		return
 	}
-	gs, _ := s.listGroups(r.Context())
+	gs := s.tagNames(r.Context())
 	p := s.page(r, ss, "Add a room", "tokens")
 	if errMsg != "" {
 		p.Error = errMsg
@@ -1109,7 +1023,7 @@ func (s *Server) tokensPage(w http.ResponseWriter, r *http.Request, ss session, 
 			url = "https://" + r.Host
 		}
 	}
-	p.D = map[string]any{"Tokens": t, "New": newTok, "Groups": gs, "URL": url, "Now": time.Now()}
+	p.D = map[string]any{"Tokens": t, "New": newTok, "Tags": gs, "URL": url, "Now": time.Now()}
 	s.render(w, http.StatusOK, "tokens", p)
 }
 
@@ -1129,12 +1043,15 @@ func (s *Server) uiTokenDelete(w http.ResponseWriter, r *http.Request, ss sessio
 }
 
 func (s *Server) uiTokenCreate(w http.ResponseWriter, r *http.Request, ss session) {
-	groups := append(r.Form["group"], splitList(r.FormValue("new_groups"))...)
+	groups := append(r.Form["tag"], splitTags(r.FormValue("new_tags"))...)
 	for _, g := range groups {
-		if !validGroupName(g) {
-			s.tokensPage(w, r, ss, "", fmt.Sprintf("Group name %q: use letters, numbers, spaces, - _ or .", g))
+		if !validTagName(g) {
+			s.tokensPage(w, r, ss, "", fmt.Sprintf("Tag %q: use letters, numbers, spaces, - _ or . (64 at most).", g))
 			return
 		}
+	}
+	for _, g := range groups {
+		s.ensureTag(r.Context(), g)
 	}
 	exp := r.FormValue("expires_in")
 	if exp == "never" {

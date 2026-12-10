@@ -331,8 +331,8 @@ func TestOIDCManyStarts(t *testing.T) {
 			t.Fatalf("start: %d", resp.StatusCode)
 		}
 	}
-	resp, body := get(t, browser(), ts.URL+"/ui/auth/start?next=/ui/groups")
-	if resp.StatusCode != 200 || resp.Request.URL.Path != "/ui/groups" {
+	resp, body := get(t, browser(), ts.URL+"/ui/auth/start?next=/ui/tags")
+	if resp.StatusCode != 200 || resp.Request.URL.Path != "/ui/tags" {
 		t.Fatalf("sign-in after many starts: %d %s %s", resp.StatusCode, resp.Request.URL, body)
 	}
 }

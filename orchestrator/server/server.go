@@ -148,9 +148,13 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/v1/enrollment-tokens", s.createToken)
 	a("DELETE /api/v1/enrollment-tokens/{id}", s.deleteTokenH)
 	a("POST /api/v1/sessions/revoke-all", s.revokeAllH)
-	a("GET /api/v1/groups", s.listGroupsH)
-	a("PUT /api/v1/groups/{name}", s.putGroup)
-	a("DELETE /api/v1/groups/{name}", s.deleteGroup)
+	a("GET /api/v1/groups", s.groupsGone)
+	a("PUT /api/v1/groups/{name}", s.groupsGone)
+	a("DELETE /api/v1/groups/{name}", s.groupsGone)
+	a("GET /api/v1/tags", s.listTagsH)
+	a("GET /api/v1/profiles", s.listProfilesH)
+	a("PUT /api/v1/profiles/{id}", s.putProfile)
+	a("DELETE /api/v1/profiles/{id}", s.deleteProfileH)
 	a("GET /api/v1/global-config", s.getGlobal)
 	a("PUT /api/v1/global-config", s.putGlobal)
 	a("GET /api/v1/content", s.listContentH)
@@ -690,7 +694,7 @@ func (s *Server) setDeviceGroups(ctx context.Context, id string, groups []string
 			continue
 		}
 		if !validGroupName(g) {
-			return fmt.Errorf("group name %q: use letters, numbers, spaces, - _ or .", g)
+			return fmt.Errorf("tag %q: use letters, numbers, spaces, - _ or . (64 at most)", g)
 		}
 		seen[g] = true
 		clean = append(clean, g)
@@ -701,77 +705,7 @@ func (s *Server) setDeviceGroups(ctx context.Context, id string, groups []string
 	return err
 }
 
-// ---- groups & config layering ----
-
-type group struct {
-	Name     string          `json:"name"`
-	Priority int             `json:"priority"` // lower merges first; higher wins
-	Config   json.RawMessage `json:"config"`
-}
-
-func (s *Server) listGroups(ctx context.Context) ([]group, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name,priority,config_json FROM groups ORDER BY priority,name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []group{}
-	for rows.Next() {
-		var g group
-		var c string
-		if err := rows.Scan(&g.Name, &g.Priority, &c); err != nil {
-			return nil, err
-		}
-		g.Config = json.RawMessage(c)
-		out = append(out, g)
-	}
-	return out, rows.Err()
-}
-
-func (s *Server) listGroupsH(w http.ResponseWriter, r *http.Request) {
-	g, err := s.listGroups(r.Context())
-	if err != nil {
-		s.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, g)
-}
-
-func (s *Server) putGroup(w http.ResponseWriter, r *http.Request) {
-	var g group
-	if err := readJSON(r, &g); err != nil {
-		badBody(w, err)
-		return
-	}
-	if len(g.Config) == 0 {
-		g.Config = json.RawMessage("{}")
-	}
-	if !validObject(g.Config) {
-		httpErr(w, http.StatusBadRequest, "config must be a JSON object")
-		return
-	}
-	g.Name = r.PathValue("name")
-	if err := s.saveGroup(r.Context(), g); err != nil {
-		httpErr(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, g)
-}
-
-func (s *Server) saveGroup(ctx context.Context, g group) error {
-	if !validGroupName(g.Name) {
-		return fmt.Errorf("group name %q: use letters, numbers, spaces, - _ or . (64 at most)", g.Name)
-	}
-	if len(g.Config) == 0 {
-		g.Config = json.RawMessage("{}")
-	}
-	if !validObject(g.Config) {
-		return errors.New("config must be a JSON object")
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO groups(name,priority,config_json) VALUES(?,?,?)
-		ON CONFLICT(name) DO UPDATE SET priority=excluded.priority, config_json=excluded.config_json`, g.Name, g.Priority, string(g.Config))
-	return err
-}
+// ---- config layering ----
 
 func (s *Server) saveGlobal(ctx context.Context, raw json.RawMessage) error {
 	if !validObject(raw) {
@@ -780,11 +714,6 @@ func (s *Server) saveGlobal(ctx context.Context, raw json.RawMessage) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO settings(key,value) VALUES('global_config',?)
 		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(raw))
 	return err
-}
-
-func (s *Server) deleteGroup(w http.ResponseWriter, r *http.Request) {
-	s.db.ExecContext(r.Context(), `DELETE FROM groups WHERE name=?`, r.PathValue("name"))
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) globalConfig(ctx context.Context) (json.RawMessage, error) {
@@ -821,25 +750,21 @@ func (s *Server) putGlobal(w http.ResponseWriter, r *http.Request) {
 	w.Write(raw)
 }
 
-// desiredConfig merges global < groups (by priority, then name) < device.
+// desiredConfig merges every-room settings < the room's profiles (lower in
+// the list first, so higher wins) < the room's own settings.
 func (s *Server) desiredConfig(ctx context.Context, d fleetapi.Device) ([]byte, string, error) {
 	global, err := s.globalConfig(ctx)
 	if err != nil {
 		return nil, "", err
 	}
-	groups, err := s.listGroups(ctx)
+	all, err := s.listProfiles(ctx)
 	if err != nil {
 		return nil, "", err
 	}
-	member := map[string]bool{}
-	for _, g := range d.Groups {
-		member[g] = true
-	}
+	mine := profilesFor(all, d)
 	layers := []json.RawMessage{global}
-	for _, g := range groups { // already sorted by priority, name
-		if member[g.Name] {
-			layers = append(layers, g.Config)
-		}
+	for i := len(mine) - 1; i >= 0; i-- {
+		layers = append(layers, mine[i].Config)
 	}
 	layers = append(layers, d.Config)
 	doc, err := MergeLayers(layers...)

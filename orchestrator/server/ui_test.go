@@ -115,14 +115,14 @@ func TestUIDeviceControl(t *testing.T) {
 		t.Fatalf("list/table/unknown after save: %s", b)
 	}
 
-	// Name and groups.
-	resp, _ = h.ui("POST", "/ui/devices/"+d.id+"/info", url.Values{"label": {"Fellowship Hall"}, "new_groups": {"north, lobby"}}, true)
+	// Name and tags.
+	resp, _ = h.ui("POST", "/ui/devices/"+d.id+"/info", url.Values{"label": {"Fellowship Hall"}, "new_tags": {"north, lobby"}}, true)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("info: %d", resp.StatusCode)
 	}
 	dev, _ := h.srv.loadDevice(t.Context(), d.id)
 	if dev.Label != "Fellowship Hall" || strings.Join(dev.Groups, ",") != "lobby,north" {
-		t.Fatalf("label/groups: %q %v", dev.Label, dev.Groups)
+		t.Fatalf("label/tags: %q %v", dev.Label, dev.Groups)
 	}
 	if _, body := h.ui("GET", "/ui/", nil, false); !strings.Contains(body, "Fellowship Hall") {
 		t.Fatal("fleet page lacks the room name")
@@ -217,21 +217,33 @@ func TestUILayerForms(t *testing.T) {
 		t.Fatalf("global after json: %v", g)
 	}
 
-	// Groups: create, then the same form editor.
-	resp, _ = h.ui("POST", "/ui/groups", url.Values{"name": {"North campus"}, "priority": {"5"}}, true)
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("group create: %d", resp.StatusCode)
+	// Profiles: create, then the same form editor, plus its rooms.
+	resp, _ = h.ui("POST", "/ui/profiles", url.Values{"name": {"Classrooms"}}, true)
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/ui/profiles/") {
+		t.Fatalf("profile create: %d %s", resp.StatusCode, loc)
 	}
-	if resp, _ = h.ui("POST", "/ui/groups", url.Values{"name": {"../bad"}}, true); !strings.Contains(resp.Header.Get("Location"), "error=") {
-		t.Fatal("bad group name accepted")
+	prof := strings.SplitN(strings.TrimPrefix(loc, "/ui/profiles/"), "?", 2)[0]
+	if resp, _ = h.ui("POST", "/ui/profiles", url.Values{"name": {""}}, true); !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatal("empty profile name accepted")
 	}
-	for _, p := range []string{"/ui/groups/North%20campus", "/ui/groups", "/ui/tokens", "/ui/releases", "/ui/content"} {
+	if resp, _ = h.ui("POST", "/ui/profiles/"+prof+"/edit", url.Values{"do": {"targets"}, "new_tags": {"../bad"}}, true); !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatal("bad tag accepted")
+	}
+	h.ui("POST", "/ui/profiles/"+prof+"/edit", url.Values{"do": {"targets"}, "new_tags": {"North campus"}}, true)
+	for _, p := range []string{"/ui/profiles/" + prof, "/ui/profiles", "/ui/tags", "/ui/tokens", "/ui/releases", "/ui/content"} {
 		if resp, body := h.ui("GET", p, nil, false); resp.StatusCode != 200 {
 			t.Fatalf("%s: %d %s", p, resp.StatusCode, body)
 		}
 	}
-	_, body = h.ui("GET", "/ui/groups/North%20campus", nil, false)
-	if !strings.Contains(body, "Set for this group") || !strings.Contains(body, "Delete the group North campus? No rooms are in it.") {
-		t.Fatalf("group page: %s", body)
+	_, body = h.ui("GET", "/ui/profiles/"+prof, nil, false)
+	for _, want := range []string{"Set for this profile", `value="North campus" checked`, "Delete the profile Classrooms?"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("profile page lacks %q", want)
+		}
+	}
+	_, body = h.ui("GET", "/ui/tags", nil, false)
+	if !strings.Contains(body, "Delete the tag North campus? Profiles using it (Classrooms) stop applying to those rooms.") {
+		t.Error("tags page lacks the delete question")
 	}
 }

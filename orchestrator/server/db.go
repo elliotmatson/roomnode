@@ -115,6 +115,21 @@ var migrations = []string{
 		slides_json TEXT NOT NULL DEFAULT '[]',
 		updated_at INTEGER NOT NULL
 	);`,
+	// 4: profiles replace group settings. Groups become tags (the groups
+	// table only lists tag names now); a group with settings becomes a
+	// profile for its tag, in the same order (higher priority first).
+	`CREATE TABLE IF NOT EXISTS profiles (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		position INTEGER NOT NULL,
+		config_json TEXT NOT NULL DEFAULT '{}',
+		tags_json TEXT NOT NULL DEFAULT '[]',
+		rooms_json TEXT NOT NULL DEFAULT '[]'
+	);
+	INSERT INTO profiles(id,name,position,config_json,tags_json)
+		SELECT lower(hex(randomblob(6))), name, ROW_NUMBER() OVER (ORDER BY priority DESC, name DESC), config_json, json_array(name)
+		FROM groups WHERE config_json NOT IN ('', '{}');
+	UPDATE groups SET config_json='{}', priority=0;`,
 }
 
 func openDB(path string) (*sql.DB, error) {

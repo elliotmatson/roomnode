@@ -94,8 +94,8 @@ func errorSummary(errs ui.FieldErrors) string {
 // layerScope is the "Set for ..." wording of each layer.
 func layerScope(kind string) string {
 	switch kind {
-	case "group":
-		return "this group"
+	case "profile":
+		return "this profile"
 	case "device":
 		return "this room"
 	}
@@ -109,7 +109,7 @@ type layerField struct {
 	On     bool   // this layer sets the field
 	OnName string // name of the tick box
 	OnID   string
-	Scope  string // "every room", "this group", "this room"
+	Scope  string // "every room", "this profile", "this room"
 }
 
 func layerPrefix(section string) string { return "L." + section + "." }

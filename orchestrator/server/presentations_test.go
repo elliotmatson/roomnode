@@ -107,3 +107,39 @@ func TestPresentationFlow(t *testing.T) {
 		t.Fatalf("deleted: %v", sec)
 	}
 }
+
+// Groups with settings become profiles for their tag, in the same order
+// (higher priority first); empty groups stay as tags only.
+func TestGroupsMigrateToProfiles(t *testing.T) {
+	path := t.TempDir() + "/o.db"
+	db, err := openDB(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DELETE FROM profiles`,
+		`INSERT INTO groups(name,priority,config_json) VALUES('Low',1,'{"display":{"rotation":90}}'),('High',10,'{"display":{"rotation":270}}'),('Empty',5,'{}')`,
+		`PRAGMA user_version=3`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if err := migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{db: db}
+	ps, err := s.listProfiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps) != 2 || ps[0].Name != "High" || ps[0].Position != 1 || ps[1].Name != "Low" || ps[0].Tags[0] != "High" || string(ps[1].Config) != `{"display":{"rotation":90}}` {
+		t.Fatalf("profiles = %+v", ps)
+	}
+	var cfg string
+	db.QueryRow(`SELECT config_json FROM groups WHERE name='High'`).Scan(&cfg)
+	if cfg != "{}" {
+		t.Fatalf("group still has settings: %s", cfg)
+	}
+	db.Close()
+}

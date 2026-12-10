@@ -65,18 +65,23 @@ valid times.
 ## Using the UI
 
 - **Rooms** (`/ui/`): every device with a status dot (online, not responding,
-  offline), what it's showing, when it was last seen, groups, version and
+  offline), what it's showing, when it was last seen, tags, version and
   whether its settings are in sync. It refreshes itself every few seconds.
 - **A room** (`/ui/devices/{id}`): live status (signal, resolution, AirPlay,
   addresses, version, add-ons), a screen preview, tiles to switch the source,
-  identify / restart roomnode / reboot, the room's name and groups, recent
+  identify / restart roomnode / reboot, the room's name and tags, the profiles
+  it gets, recent
   commands, and links to each settings section. Settings sections open as
   forms built from the schema the device reports and are applied on the device
   right away (the device validates them; errors are shown on the form).
   Secrets are never sent to the browser; leave a password field empty to keep it.
-- **Every room / Groups / a room's fleet settings**: the config layers pushed
-  to devices (below), edited with the same forms. Each field has a "Set for
-  every room / this group / this room" tick box; unticked means the layer
+- **Tags** (`/ui/tags`): labels on rooms ("groups" in the API), with the
+  rooms and profiles using each.
+- **Profiles** (`/ui/profiles`): named settings layers for the rooms with
+  their tags or chosen rooms, in order (higher wins).
+- **Every room / Profiles / a room's fleet settings**: the config layers
+  pushed to devices (below), edited with the same forms. Each field has a "Set
+  for every room / this profile / this room" tick box; unticked means the layer
   doesn't set it (and its control is disabled). "Advanced: edit as text
   (JSON)" is there for keys no form covers (secrets show as `********`; leave
   them to keep them).
@@ -114,7 +119,9 @@ same origin and carry the page's `X-CSRF-Token`. Request bodies must be
 | `GET/POST /api/v1/enrollment-tokens` | `{"label","reusable":false,"groups":[],"expires_in":"72h"}`; plaintext token returned once |
 | `DELETE /api/v1/enrollment-tokens/{id}` | revoke a joining code (rooms that already joined keep working) |
 | `POST /api/v1/sessions/revoke-all` | sign out everywhere: ends every admin session and token, including this one |
-| `GET /api/v1/groups`, `PUT/DELETE /api/v1/groups/{name}` | `{"priority": 10, "config": {...}}` |
+| `GET /api/v1/tags` | every tag: `[{"name","rooms","profiles"}]`; a device's tags are its `groups` |
+| `GET /api/v1/profiles`, `PUT/DELETE /api/v1/profiles/{id}` | `{"name","position":1,"tags":[],"rooms":[device ids],"config":{...}}`; position 1 is the top and wins; leave it out to keep the place (new: bottom) |
+| `/api/v1/groups` | removed (410); group settings became profiles |
 | `GET/PUT /api/v1/global-config` | JSON object |
 | `GET/POST /api/v1/content`, `DELETE /api/v1/content/{name}` | multipart field `file` (optional `name`) |
 | `GET/POST /api/v1/releases` | `{"version","bundle_url","sha256","notes"}`; `bundle_url` must be `https://` |
@@ -128,8 +135,11 @@ do in its status (`capabilities`).
 
 ### Config layering
 
-The desired config for a device is a deep merge of **global < each group the
-device is in (ascending `priority`, then name) < the device's own layer**.
+The desired config for a device is a deep merge of **global < each profile for
+the device (one of its tags, or the device itself; lowest in the list first, so
+higher wins) < the device's own layer**. The orchestrator then replaces the
+`presentation` section's choice with the presentation itself (see
+docs/design/presentations.md).
 Objects merge key by key; anything else (incl. arrays) replaces; `null` deletes
 a key. The version is a hash of the merged document, so devices re-pull exactly
 when their effective config changes. Content is referenced from config by its
@@ -141,7 +151,7 @@ page warns about this).
 
 ### Rollouts
 
-A device is in a rollout if it's in the rollout's group (or the group is empty),
+A device is in a rollout if it has the rollout's tag (`group`; empty for all),
 isn't already on the release version, and `fnv32a("<rollout>/<device>") % 100 <
 stages[stage]`. Buckets are stable, so a stage only ever adds devices. Each
 device gets one attempt; once `failed / (failed + succeeded) >= failure_threshold`

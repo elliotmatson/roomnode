@@ -10,7 +10,7 @@ so they can be on any network.
 ## Add a device
 
 1. In the orchestrator, open **Tokens** and create an enrollment token. This
-   is a one-time join code. Pick which groups the device joins, and how long
+   is a one-time join code. Pick the tags the room gets, and how long
    the token stays valid.
    <!-- TODO: confirm after merge (page and button names) -->
 2. On the device's dashboard, turn on Tailscale and log in (see
@@ -25,26 +25,29 @@ so they can be on any network.
 After it joins, the device forgets the token. It keeps its own key to the
 orchestrator.
 
-## Groups
+## Tags
 
-A group is a label, such as "Sanctuary", "Classrooms" or "North campus". A
-device can be in several groups. Use groups to find devices and to apply
-settings to many rooms at once.
+A tag is a label on a room, such as "Sanctuary", "Classrooms" or "North
+campus". A room can have several. Put tags on a room from its page, or give
+them to a joining code so new rooms get them. The **Tags** page lists every
+tag with its rooms and the profiles that use it.
 
 ## Settings for many rooms
 
 Settings can be set at three levels:
 
-1. **Every room**: applies to all devices.
-2. **A group**: applies to the devices in that group, and wins over *every
-   room*.
-3. **One room**: set on the device itself, or on its page in the
-   orchestrator. Wins over both.
+1. **Every room**: applies to all rooms.
+2. **Profiles**: a profile is a named set of settings for the rooms with any
+   of its tags, and for rooms you choose one by one. It wins over *every
+   room*. When two profiles set the same thing for a room, the one higher in
+   the **Profiles** list wins; use Up and Down to change the order.
+3. **One room**: set on the device itself, or on its fleet settings page in
+   the orchestrator. Wins over both.
 
-On the *every room* and group pages, each setting has a switch. Off means
-"leave it to each room"; on means "set it here". Only the settings you switch
-on are sent; everything else on each device stays as it was.
-<!-- TODO: confirm after merge (switch wording) -->
+On the *every room*, profile and room pages, each setting has a "Set for"
+tick box. Unticked means "leave it to the other levels"; ticked means "set it
+here". Only what's ticked is sent; everything else on each room stays as it
+was. A room's page lists the profiles it gets.
 
 ## Presentations
 
@@ -56,8 +59,8 @@ and videos from **Content**, web pages, and NDI sources.
 2. In **Presentations**, make a presentation and add slides. Each slide
    shows for its seconds; left blank, a picture, web page or NDI source
    shows for 10 seconds and a video for its own length.
-3. Choose it under **Presentation** on the *every room*, group or room
-   settings page. The most specific choice wins, as with other settings.
+3. Choose it under **Presentation** on the *every room*, profile or room
+   settings page. These choices win in the same order as other settings.
    Choose **Nothing** to stop a room playing.
 
 Rooms download the files, switch to the **Presentation** source, and keep
@@ -101,7 +104,7 @@ Devices installed from a roomnode image can also be updated from the orchestrato
 
 1. Under **Releases**, add a release: the update file's address (it must
    start with `https://`).
-2. Start a rollout to all devices or to a group, optionally a few devices at
+2. Start a rollout to all devices or to the rooms with a tag, optionally a few devices at
    a time.
 3. Each device downloads the update, installs it alongside the running
    system, and restarts into it. If the new version doesn't start properly,

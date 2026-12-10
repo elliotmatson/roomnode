@@ -196,9 +196,17 @@ func TestMergeLayers(t *testing.T) {
 func TestLayeredConfigEndpoint(t *testing.T) {
 	h := newHarness(t)
 	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"display": map[string]any{"rotation": 0, "idle": "logo"}}, 200, nil)
-	h.do("PUT", "/api/v1/groups/high", h.admin, map[string]any{"priority": 10, "config": map[string]any{"display": map[string]any{"rotation": 270}}}, 200, nil)
-	h.do("PUT", "/api/v1/groups/low", h.admin, map[string]any{"priority": 1, "config": map[string]any{"display": map[string]any{"rotation": 90, "idle": "clock"}}}, 200, nil)
-	h.do("PUT", "/api/v1/groups/bad", h.admin, map[string]any{"config": []int{1}}, 400, nil)
+	// Two profiles for the room's tags; the one higher in the list wins.
+	h.do("PUT", "/api/v1/profiles/low", h.admin, map[string]any{"name": "Low", "tags": []string{"low"}, "config": map[string]any{"display": map[string]any{"rotation": 90, "idle": "clock"}}}, 200, nil)
+	h.do("PUT", "/api/v1/profiles/high", h.admin, map[string]any{"name": "High", "position": 1, "tags": []string{"high"}, "config": map[string]any{"display": map[string]any{"rotation": 270}}}, 200, nil)
+	h.do("PUT", "/api/v1/profiles/bad", h.admin, map[string]any{"name": "Bad", "config": []int{1}}, 400, nil)
+	h.do("PUT", "/api/v1/profiles/x", h.admin, map[string]any{"name": "Bad tag", "tags": []string{"../x"}}, 400, nil)
+	h.do("PUT", "/api/v1/groups/old", h.admin, map[string]any{}, 410, nil)
+	var ps []profile
+	h.do("GET", "/api/v1/profiles", h.admin, nil, 200, &ps)
+	if len(ps) != 2 || ps[0].ID != "high" || ps[1].Position != 2 {
+		t.Fatalf("profiles = %+v", ps)
+	}
 	er := h.enroll(h.token(false, "high", "low"))
 
 	var dc fleetapi.DesiredConfig
@@ -206,7 +214,7 @@ func TestLayeredConfigEndpoint(t *testing.T) {
 	var doc map[string]map[string]any
 	json.Unmarshal(dc.Config, &doc)
 	if doc["display"]["rotation"] != 270.0 || doc["display"]["idle"] != "clock" {
-		t.Fatalf("group priority merge wrong: %v", doc)
+		t.Fatalf("profile order merge wrong: %v", doc)
 	}
 	h.do("PATCH", "/api/v1/devices/"+er.DeviceID, h.admin, map[string]any{"config": map[string]any{"display": map[string]any{"rotation": 180}}}, 200, nil)
 	var dc2 fleetapi.DesiredConfig
@@ -366,7 +374,7 @@ func TestUIRequiresLogin(t *testing.T) {
 		t.Fatalf("ui without login: %d", resp.StatusCode)
 	}
 	h.enroll(h.token(false))
-	for _, p := range []string{"/ui/", "/ui/groups", "/ui/tokens", "/ui/releases", "/ui/content"} {
+	for _, p := range []string{"/ui/", "/ui/tags", "/ui/profiles", "/ui/tokens", "/ui/releases", "/ui/content"} {
 		req, _ := http.NewRequest("GET", h.ts.URL+p, nil)
 		req.AddCookie(&http.Cookie{Name: "roomnode_admin", Value: h.admin})
 		resp, err := c.Do(req)

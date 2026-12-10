@@ -1,0 +1,40 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Profiles</h1>
+  <p>A profile is a set of settings for the rooms with its tags, or rooms you choose. When two profiles set the same thing for a room, the one higher in this list wins. A room's own settings win over its profiles.</p>
+</div>
+<div class="rn-card">
+  {{- if .D}}
+  <div class="rn-scroll">
+  <table class="rn-table">
+    <thead><tr><th>#</th><th>Profile</th><th>For</th><th>Rooms</th><th>Controls</th><th></th></tr></thead>
+    <tbody>
+    {{- range .D}}
+    <tr>
+      <td>{{.Position}}</td>
+      <td><a href="/ui/profiles/{{.ID}}"><b>{{.Name}}</b></a></td>
+      <td>{{if .Targets}}{{.Targets}}{{else}}<span class="rn-muted">no rooms chosen</span>{{end}}</td>
+      <td>{{.RoomsN}}</td>
+      <td>{{if .Keys}}{{join .Keys ", "}}{{else}}<span class="rn-muted">nothing yet</span>{{end}}</td>
+      <td><div class="rn-slide-row">
+        {{- if not .First}}<form class="inline" method="post" action="/ui/profiles/{{.ID}}/edit"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="do" value="up"><button type="submit" class="secondary small" aria-label="Move {{.Name}} up">Up</button></form>{{end}}
+        {{- if not .Last}}<form class="inline" method="post" action="/ui/profiles/{{.ID}}/edit"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="do" value="down"><button type="submit" class="secondary small" aria-label="Move {{.Name}} down">Down</button></form>{{end}}
+      </div></td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{- else}}
+  <p class="rn-muted">No profiles yet.</p>
+  {{- end}}
+</div>
+<div class="rn-card narrow">
+  <h2>New profile</h2>
+  <form method="post" action="/ui/profiles">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" required maxlength="100" placeholder="e.g. Classroom displays"></div>
+    <button type="submit">Create</button>
+  </form>
+</div>
+{{end}}
