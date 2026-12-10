@@ -171,3 +171,4 @@ details summary { cursor:pointer; color:var(--accent); }
 .rn-tabs, .rn-subtabs, .rn-statusbar { scrollbar-width:none; }
 .rn-tabs::-webkit-scrollbar, .rn-subtabs::-webkit-scrollbar, .rn-statusbar::-webkit-scrollbar { display:none; }
 @media (max-width: 760px) { .rn-subtabs { flex-wrap:nowrap; } }
+@media (max-width: 760px) { .rn-stats { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
