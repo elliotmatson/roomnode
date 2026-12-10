@@ -119,6 +119,7 @@ func TestGroupsMigrateToProfiles(t *testing.T) {
 	for _, q := range []string{
 		`DELETE FROM profiles`,
 		`INSERT INTO groups(name,priority,config_json) VALUES('Low',1,'{"display":{"rotation":90}}'),('High',10,'{"display":{"rotation":270}}'),('Empty',5,'{}')`,
+		`ALTER TABLE content DROP COLUMN media_json`,
 		`PRAGMA user_version=3`,
 	} {
 		if _, err := db.Exec(q); err != nil {

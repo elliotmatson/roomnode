@@ -923,6 +923,7 @@ type contentInfo struct {
 	ContentType string    `json:"content_type"`
 	URL         string    `json:"url"`
 	UploadedAt  time.Time `json:"uploaded_at"`
+	Media       mediaInfo `json:"media"`
 }
 
 func validContentName(n string) bool {
@@ -930,23 +931,46 @@ func validContentName(n string) bool {
 }
 
 func (s *Server) listContent(ctx context.Context) ([]contentInfo, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name,size,sha256,content_type,uploaded_at FROM content ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT name,size,sha256,content_type,uploaded_at,media_json FROM content ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []contentInfo{}
+	var unread []int
 	for rows.Next() {
 		var c contentInfo
 		var up int64
-		if err := rows.Scan(&c.Name, &c.Size, &c.SHA256, &c.ContentType, &up); err != nil {
+		var media string
+		if err := rows.Scan(&c.Name, &c.Size, &c.SHA256, &c.ContentType, &up, &media); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		c.UploadedAt = time.Unix(up, 0)
 		c.URL = contentURL(c.Name)
+		if media == "" {
+			unread = append(unread, len(out))
+		} else {
+			json.Unmarshal([]byte(media), &c.Media)
+		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Files stored before the library read videos are read once, here.
+	for _, i := range unread {
+		out[i].Media = s.saveMediaInfo(ctx, out[i].Name, out[i].ContentType)
+	}
+	return out, nil
+}
+
+// saveMediaInfo reads a stored file's video details and records them.
+func (s *Server) saveMediaInfo(ctx context.Context, name, ctype string) mediaInfo {
+	m := probeMedia(filepath.Join(s.opts.ContentDir, name), ctype)
+	b, _ := json.Marshal(m)
+	s.db.ExecContext(ctx, `UPDATE content SET media_json=? WHERE name=?`, string(b), name)
+	return m
 }
 
 func (s *Server) listContentH(w http.ResponseWriter, r *http.Request) {

@@ -279,6 +279,8 @@ type slideRow struct {
 	Index   int
 	Missing bool   // media file deleted or not showable
 	Kind    string // "Picture", "Video", "Web page", "NDI"
+	Length  string // a video's length
+	Problem string // why rooms can't play the video
 }
 
 func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss session) {
@@ -293,10 +295,12 @@ func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss sessi
 		return
 	}
 	kinds := map[string]string{}
+	info := map[string]mediaInfo{}
 	var media []contentInfo
 	for _, f := range files {
 		if k := mediaKind(f.ContentType); k != "" {
 			kinds[f.Name] = k
+			info[f.Name] = f.Media
 			media = append(media, f)
 		}
 	}
@@ -310,6 +314,7 @@ func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss sessi
 				row.Kind = "Picture"
 			case slideVideo:
 				row.Kind = "Video"
+				row.Length, row.Problem = info[sl.Content].Length(), info[sl.Content].Problem()
 			default:
 				row.Kind, row.Missing = "File", true
 			}

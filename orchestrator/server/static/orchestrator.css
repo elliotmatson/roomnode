@@ -95,3 +95,5 @@ button.rn-busy { opacity:.6; cursor:progress; }
 /* Presentation slides: a slide's seconds and its buttons stay on one line. */
 .rn-slide-row { display:flex; gap:.4rem; flex-wrap:nowrap; align-items:center; }
 .rn-slide-row .rn-short { width:5rem; }
+.rn-thumb-cell { width:72px; padding-right:0; }
+.rn-thumb { display:block; width:64px; height:36px; object-fit:cover; border-radius:var(--radius-sm); background:var(--bg); }

@@ -90,6 +90,7 @@ var funcs = template.FuncMap{
 	"asset":      assetURL,
 	"kind":       sourceKind,
 	"inc":        func(n int) int { return n + 1 },
+	"hasPrefix":  strings.HasPrefix,
 	"tagDeleteQ": tagDeleteQuestion,
 	// navItem says whether a sidebar link is the current page.
 	"navItem": func(cur, want string) struct{ On bool } { return struct{ On bool }{cur == want} },
@@ -1319,9 +1320,12 @@ func (s *Server) storeContent(ctx context.Context, name, ctype string, r io.Read
 		ctype = mimeByName(name)
 	}
 	info := contentInfo{Name: name, Size: n, SHA256: hex.EncodeToString(h.Sum(nil)), ContentType: ctype, URL: contentURL(name), UploadedAt: s.now()}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO content(name,size,sha256,content_type,uploaded_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(name) DO UPDATE SET size=excluded.size, sha256=excluded.sha256, content_type=excluded.content_type, uploaded_at=excluded.uploaded_at`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO content(name,size,sha256,content_type,uploaded_at,media_json) VALUES(?,?,?,?,?,'')
+		ON CONFLICT(name) DO UPDATE SET size=excluded.size, sha256=excluded.sha256, content_type=excluded.content_type, uploaded_at=excluded.uploaded_at, media_json=''`,
 		info.Name, info.Size, info.SHA256, info.ContentType, info.UploadedAt.Unix())
+	if err == nil {
+		info.Media = s.saveMediaInfo(ctx, name, ctype)
+	}
 	return info, err
 }
 

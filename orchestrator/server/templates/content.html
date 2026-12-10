@@ -7,12 +7,14 @@
   {{- if .D}}
   <div class="rn-scroll">
   <table class="rn-table">
-    <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
+    <thead><tr><th></th><th>Name</th><th>Type</th><th>Length</th><th>Size</th><th>Uploaded</th><th></th></tr></thead>
     <tbody>
     {{- range .D}}
     <tr>
-      <td><a href="{{.URL}}">{{.Name}}</a></td>
+      <td class="rn-thumb-cell">{{if hasPrefix .ContentType "image/"}}<img class="rn-thumb" src="{{.URL}}" alt="" loading="lazy">{{else if and (hasPrefix .ContentType "video/") (not .Media.Problem)}}<video class="rn-thumb" src="{{.URL}}#t=1" preload="metadata" muted aria-hidden="true"></video>{{end}}</td>
+      <td><a href="{{.URL}}">{{.Name}}</a>{{if .Media.Problem}}<br><small class="rn-bad-text">{{.Media.Problem}}</small>{{end}}</td>
       <td>{{.ContentType}}</td>
+      <td>{{.Media.Length}}</td>
       <td>{{bytes .Size}}</td>
       <td>{{when .UploadedAt}}</td>
       <td><form class="inline" method="post" action="/ui/content/{{pathesc .Name}}/delete" data-confirm="Delete {{.Name}}? Rooms showing it will need another file.">

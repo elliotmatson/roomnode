@@ -130,6 +130,8 @@ var migrations = []string{
 		SELECT lower(hex(randomblob(6))), name, ROW_NUMBER() OVER (ORDER BY priority DESC, name DESC), config_json, json_array(name)
 		FROM groups WHERE config_json NOT IN ('', '{}');
 	UPDATE groups SET config_json='{}', priority=0;`,
+	// 5: what the library knows about a video (length, codec, problems).
+	`ALTER TABLE content ADD COLUMN media_json TEXT NOT NULL DEFAULT '';`,
 }
 
 func openDB(path string) (*sql.DB, error) {
