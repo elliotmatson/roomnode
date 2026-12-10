@@ -1,4 +1,0 @@
-# / is EROFS (mounted ro by the initramfs); /etc and /var are overlays set up
-# by the initramfs (see /etc/initramfs-tools/scripts/local-bottom/roomnode).
-# autoboot.txt lives here; the RAUC tryboot backend rewrites it.
-/dev/disk/by-partlabel/roomnode-autoboot  /autoboot  vfat  umask=0077,noatime,nofail  0 2
