@@ -147,8 +147,6 @@ details summary { cursor:pointer; color:var(--accent-text); }
 @media (max-width: 760px) { .rn-subtabs { flex-wrap:nowrap; } }
 @media (max-width: 760px) { .rn-stats { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
 
-/* roomnode's mark: pads in the accent, as the design system draws them. */
-.rn-logo .rn-pad { stroke:var(--accent); }
 /* Theme switch shows where it goes: the moon in light, the sun in dark. */
 .rn-ico-sun { display:none; }
 :root[data-theme=dark] .rn-ico-sun { display:block; } :root[data-theme=dark] .rn-ico-moon { display:none; }

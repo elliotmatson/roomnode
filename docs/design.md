@@ -17,13 +17,12 @@ writing style. It does **not** use the Mesquite Labs logo, mark or wordmark; roo
 
 ## The mark
 
-A screen on a stand that forks at 45° into two pads, drawn to the design system's icon rules: a 24-unit grid, one
-2-unit round stroke, 45° and 90° angles, small rings as pads. Ink in `ink` (or caliche on dark), pads in `accent`.
+roomnode's mark is a screen on a stand, drawn like the design system's icons (24-unit grid, one 2-unit round
+stroke), in `ink` (caliche on dark):
 
 ```svg
-<rect x="3" y="3" width="18" height="12" rx="2"/>
-<path d="M12 15v2l-3.44 3.44M12 17l3.44 3.44"/>
-<circle cx="7.5" cy="21.5" r="1.5"/><circle cx="16.5" cy="21.5" r="1.5"/>
+<rect x="3" y="4" width="18" height="12" rx="2"/>
+<path d="M8 20h8M12 16v4"/>
 ```
 
 It appears in the dashboard and orchestrator headers, the favicon, the idle screen's name chip and the boot splash.

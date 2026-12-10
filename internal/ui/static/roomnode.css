@@ -24,7 +24,6 @@ h1, h2 { font-weight:700; letter-spacing:-.01em; } h3, h4 { font-weight:600; }
 .rn-brand { display:flex; flex-direction:column; padding:0 .5rem; color:var(--fg); text-decoration:none; }
 .rn-brand b { font-size:1.05rem; }
 .rn-mark { width:2rem; height:2rem; margin-bottom:.4rem; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-.rn-mark .rn-pad { stroke:var(--accent); }
 .rn-brand span { color:var(--side-fg); font-size:12px; }
 .rn-nav { display:flex; flex-direction:column; gap:2px; }
 .rn-nav h6 { margin:.8rem .5rem .3rem; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); font-family:var(--mono); font-weight:500; letter-spacing:.12em; }
