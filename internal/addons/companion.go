@@ -2,8 +2,10 @@ package addons
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"path"
 
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -61,7 +63,7 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 		Want:     func(s CompanionSettings) ReleaseChoice { return s.ReleaseChoice },
 		Choice:   func(s *CompanionSettings) *ReleaseChoice { return &s.ReleaseChoice },
 		Excludes: []string{"satellite"}, ExcludeMsg: streamDeckClash,
-		Defaults: CompanionSettings{AdminPort: 8000, AdminAddress: "0.0.0.0"},
+		Defaults: CompanionSettings{ReleaseChoice: ReleaseChoice{Channel: ChannelStable}, AdminPort: 8000, AdminAddress: "0.0.0.0"},
 		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion on this device", Type: "bool",
 				Help: companionWhat + " It is downloaded from Bitfocus when you turn it on. To use Companion on another computer instead, turn this off and use Companion Satellite."},
@@ -71,6 +73,12 @@ func NewCompanion(env Env) *Addon[CompanionSettings] {
 		}, releaseFields("Companion")...),
 		Choices: func(s CompanionSettings) map[string][]config.Option {
 			return map[string][]config.Option{"version": versionChoices("companion", s.ReleaseChoice)}
+		},
+		Extra: func(_ context.Context, _ Env, s CompanionSettings) any {
+			if ip := net.ParseIP(s.AdminAddress); ip != nil && ip.IsLoopback() {
+				return nil // reachable only on the device itself
+			}
+			return webPage{Label: "Open Companion", Port: s.AdminPort}
 		},
 		Validate: func(s *CompanionSettings) error {
 			if err := s.ReleaseChoice.Check(); err != nil {

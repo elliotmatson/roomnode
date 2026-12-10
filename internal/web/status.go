@@ -3,6 +3,9 @@ package web
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -21,6 +24,33 @@ type statusView struct {
 	Raw         string `json:"-"`
 }
 
+// portLink is an action link to a port on this device: ":9999/".
+var portLink = regexp.MustCompile(`^:[0-9]{1,5}/$`)
+
+// onThisDevice completes a port-only action link with the host name the
+// browser used for the dashboard, or drops it when there is no request
+// (the overview's summary has no link).
+func (v *statusView) onThisDevice(r *http.Request) {
+	if v == nil || !portLink.MatchString(v.ActionURL) {
+		return
+	}
+	host := ""
+	if r != nil {
+		host = r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+	}
+	if host == "" || strings.ContainsAny(host, "/@?#") {
+		v.ActionLabel, v.ActionURL = "", ""
+		return
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	v.ActionURL = "http://" + host + v.ActionURL
+}
+
 // friendlyStatus understands the status shapes roomnode's sections report
 // (add-on units, the orchestrator client, the NDI runtime) and falls back
 // to listing simple values.
@@ -32,7 +62,9 @@ func friendlyStatus(st any) *statusView {
 	raw, _ := json.MarshalIndent(st, "", "  ")
 	v := &statusView{Raw: string(raw)}
 	if a, ok := st.(interface{ StatusAction() (string, string) }); ok {
-		if label, u := a.StatusAction(); strings.HasPrefix(u, "https://") {
+		// https:// links go out as they are; a port-only link (":9999/") is
+		// a page on this device, completed by onThisDevice.
+		if label, u := a.StatusAction(); strings.HasPrefix(u, "https://") || portLink.MatchString(u) {
 			v.ActionLabel, v.ActionURL = label, u
 		}
 	}

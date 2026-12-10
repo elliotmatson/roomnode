@@ -176,7 +176,6 @@ func TestAutoUpdate(t *testing.T) {
 	for _, s := range []string{
 		`{"enabled":true,"channel":"beta","version":"5.2.0+1","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 		`{"enabled":true,"channel":"stable","auto_update":false,"admin_port":8000,"admin_address":"0.0.0.0"}`,
-		`{"enabled":true,"channel":"","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 		`{"enabled":false,"channel":"beta","auto_update":true,"admin_port":8000,"admin_address":"0.0.0.0"}`,
 	} {
 		set(s)
@@ -217,5 +216,43 @@ func TestChannelChangeResetsBuild(t *testing.T) {
 		if got != c.want {
 			t.Errorf("carry(%+v) onto %+v = %+v, want %+v", c.prev, c.next, got, c.want)
 		}
+	}
+}
+
+func TestEmptyChannelIsStable(t *testing.T) {
+	r := newRig()
+	a := NewSatellite(r.env)
+	if got := a.Settings().Channel; got != ChannelStable {
+		t.Errorf("default channel %q", got)
+	}
+	// Saved before only Bitfocus's channels were offered.
+	if err := a.Set(json.RawMessage(`{"enabled":false,"channel":"","version":""}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Settings().Channel; got != ChannelStable {
+		t.Errorf("saved empty channel read as %q", got)
+	}
+	for _, f := range a.Fields() {
+		if f.Key == "channel" {
+			for _, c := range f.Choices {
+				if c.Value != ChannelStable && c.Value != ChannelBeta {
+					t.Errorf("channel menu offers %+v", c)
+				}
+			}
+		}
+	}
+}
+
+func TestWebPageLinks(t *testing.T) {
+	if got := (webPage{Label: "x", Port: 9999}).action().URL; got != ":9999/" {
+		t.Errorf("satellite link %q", got)
+	}
+	r := newRig()
+	c := NewCompanion(r.env)
+	if err := c.Set(json.RawMessage(`{"enabled":false,"admin_address":"127.0.0.1"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if x := c.spec.Extra(context.Background(), r.env, c.Settings()); x != nil {
+		t.Errorf("loopback Companion still linked: %+v", x)
 	}
 }

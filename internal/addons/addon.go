@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"path"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -337,7 +338,9 @@ func (a *Addon[T]) prepare(raw json.RawMessage, prev T) (T, Plan, error) {
 		a.spec.KeepSecrets(&next, prev)
 	}
 	if a.spec.Choice != nil {
-		a.spec.Choice(&next).carry(*a.spec.Choice(&prev))
+		n := a.spec.Choice(&next)
+		n.normalize()
+		n.carry(*a.spec.Choice(&prev))
 	}
 	if a.spec.Validate != nil {
 		if err := a.spec.Validate(&next); err != nil {
@@ -648,4 +651,16 @@ func cleanList(in []string) StringList {
 		}
 	}
 	return out
+}
+
+// webPage is an Extra for an add-on with its own web page on this device:
+// Port is where it listens. Its action is a port-only link (":9999/") that
+// the dashboard completes with the host name the browser used.
+type webPage struct {
+	Label string `json:"-"`
+	Port  int    `json:"web_port"`
+}
+
+func (w webPage) action() *Action {
+	return &Action{Label: w.Label, URL: ":" + strconv.Itoa(w.Port) + "/"}
 }

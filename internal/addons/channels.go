@@ -1,12 +1,13 @@
 package addons
 
-// Choosing which Companion or Satellite build to run. The default is the
-// release pinned in Releases, checked against its SHA-256. An admin may
-// instead follow Bitfocus's stable or beta channel, or pick one of their
-// builds. Bitfocus publishes no checksums, so those downloads are trusted
-// only as far as HTTPS to Bitfocus's own servers: the root helper looks the
-// build up itself, from api.bitfocus.io, and downloads only from Bitfocus's
-// hosts. roomnoded names a channel and a version, never a URL.
+// Choosing which Companion or Satellite build to run: Bitfocus's stable or
+// beta channel, the newest build or a particular one. Bitfocus publishes no
+// checksums, so these downloads are trusted only as far as HTTPS to
+// Bitfocus's own servers: the root helper looks the build up itself, from
+// api.bitfocus.io, and downloads only from Bitfocus's hosts. roomnoded
+// names a channel and a version, never a URL. (The helper can still
+// install the release pinned in Releases, checked against its SHA-256, for
+// a Want with no channel; the settings no longer offer it.)
 
 import (
 	"bytes"
@@ -64,7 +65,7 @@ func (w Want) Check() error {
 // ReleaseChoice is the settings part that picks a build. Companion and
 // Satellite embed it.
 type ReleaseChoice struct {
-	Channel    string `json:"channel"`     // ChannelRecommended, ChannelStable or ChannelBeta
+	Channel    string `json:"channel"`     // ChannelStable or ChannelBeta ("" is read as stable)
 	Version    string `json:"version"`     // "" newest in Channel
 	AutoUpdate bool   `json:"auto_update"` // install newer builds each night
 }
@@ -72,7 +73,14 @@ type ReleaseChoice struct {
 // Want is the install to ask for at Apply.
 func (c ReleaseChoice) Want() Want { return Want{Channel: c.Channel, Version: c.Version} }
 
-// Check validates the choice.
+// normalize reads a saved empty channel (from before only Bitfocus's
+// channels were offered) as stable.
+func (c *ReleaseChoice) normalize() {
+	if c.Channel == ChannelRecommended {
+		c.Channel = ChannelStable
+	}
+}
+
 // carry adjusts c, a submitted choice, to the saved one: when the channel
 // changes but the build is still the one saved for the old channel (the
 // form sends the menu's old value back), the build goes back to the newest
@@ -83,6 +91,7 @@ func (c *ReleaseChoice) carry(prev ReleaseChoice) {
 	}
 }
 
+// Check validates the choice.
 func (c ReleaseChoice) Check() error { return c.Want().Check() }
 
 // Follows reports whether automatic updates apply: a channel's newest build.
@@ -93,17 +102,16 @@ func (c ReleaseChoice) Follows() bool {
 // releaseFields are the settings fields for ReleaseChoice.
 func releaseFields(title string) []config.Field {
 	return []config.Field{
-		{Key: "channel", Label: "Version", Type: "select", Advanced: true,
+		{Key: "channel", Label: "Version", Type: "select", Advanced: true, Required: true,
 			Choices: []config.Option{
-				{Value: ChannelRecommended, Label: "Recommended (tested with roomnode)"},
 				{Value: ChannelStable, Label: "Bitfocus stable"},
 				{Value: ChannelBeta, Label: "Bitfocus beta"},
 			},
-			Help: "Recommended is the " + title + " release this roomnode version was tested with, checked against a known checksum. Bitfocus stable and beta follow Bitfocus's own releases; Bitfocus publishes no checksums, so those are trusted as downloaded from Bitfocus."},
+			Help: "Bitfocus's own " + title + " releases: stable, or beta for the newest features. Bitfocus publishes no checksums, so builds are trusted as downloaded from Bitfocus."},
 		{Key: "version", Label: "Build", Type: "select", Advanced: true,
-			Help: "For Bitfocus stable or beta: the newest build, or a particular one."},
+			Help: "The newest build, or a particular one."},
 		{Key: "auto_update", Label: "Update automatically", Type: "bool", Advanced: true,
-			Help: "With the newest Bitfocus stable or beta build, install newer builds overnight (between 2 and 5 a.m.). Off: the build installed stays until you pick another."},
+			Help: "With Build on Newest, install newer builds overnight (between 2 and 5 a.m.). Off: the build installed stays until you pick another."},
 	}
 }
 
@@ -257,10 +265,8 @@ func (c *buildCache) get(product, channel string) []Build {
 func versionChoices(release string, c ReleaseChoice) []config.Option {
 	opts := []config.Option{{Value: "", Label: "Newest"}}
 	r := Releases[release]
-	if c.Channel == ChannelRecommended || r == nil {
-		if r != nil {
-			opts[0].Label = "Recommended: " + r.Version
-		}
+	c.normalize()
+	if r == nil {
 		return opts
 	}
 	found := c.Version == ""

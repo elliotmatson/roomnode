@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 
@@ -42,5 +43,27 @@ func TestAddonStatusShowsDownloadAndBlocked(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("blocked row missing: %+v", v.Rows)
+	}
+}
+
+func TestPortLinkOnThisDevice(t *testing.T) {
+	for host, want := range map[string]string{
+		"10.0.42.145":         "http://10.0.42.145:9999/",
+		"10.0.42.145:8080":    "http://10.0.42.145:9999/",
+		"test-node-001.local": "http://test-node-001.local:9999/",
+		"[fe80::1]:80":        "http://[fe80::1]:9999/",
+		"":                    "",
+		"evil.example/x@a":    "",
+	} {
+		v := &statusView{ActionLabel: "Open", ActionURL: ":9999/"}
+		v.onThisDevice(&http.Request{Host: host})
+		if v.ActionURL != want {
+			t.Errorf("host %q: %q, want %q", host, v.ActionURL, want)
+		}
+	}
+	v := &statusView{ActionURL: "https://login.tailscale.com/a/b"}
+	v.onThisDevice(&http.Request{Host: "x"})
+	if v.ActionURL != "https://login.tailscale.com/a/b" {
+		t.Errorf("https link changed: %q", v.ActionURL)
 	}
 }

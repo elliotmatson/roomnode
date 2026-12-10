@@ -693,6 +693,7 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		b.NoForm = len(fields) == 0
 		if bs.Group == "" {
 			b.Status = friendlyStatus(sec.Status())
+			b.Status.onThisDevice(r)
 		}
 		if e := le[bs.Section]; e != nil && b.Error == "" {
 			b.Error = "The saved settings for this page could not be used, so defaults are in effect: " + sentence(e.Error())

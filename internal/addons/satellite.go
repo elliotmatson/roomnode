@@ -2,6 +2,7 @@ package addons
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -56,7 +57,7 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 		Want:     func(s SatelliteSettings) ReleaseChoice { return s.ReleaseChoice },
 		Choice:   func(s *SatelliteSettings) *ReleaseChoice { return &s.ReleaseChoice },
 		Excludes: []string{"companion"}, ExcludeMsg: streamDeckClash,
-		Defaults: SatelliteSettings{Port: 16622},
+		Defaults: SatelliteSettings{ReleaseChoice: ReleaseChoice{Channel: ChannelStable}, Port: 16622},
 		Fields: append([]config.Field{
 			{Key: "enabled", Label: "Run Companion Satellite", Type: "bool",
 				Help: satelliteWhat + " It is downloaded from Bitfocus when you turn it on. To run Companion on this device instead, turn this off and use Bitfocus Companion."},
@@ -65,6 +66,9 @@ func NewSatellite(env Env) *Addon[SatelliteSettings] {
 			{Key: "port", Label: "Companion port", Type: "int", Placeholder: "16622", Min: config.Int(1), Max: config.Int(65535), Advanced: true},
 			{Key: "device_name", Label: "Name in Companion", Type: "string", Placeholder: "Same as the device name"},
 		}, releaseFields("Companion Satellite")...),
+		Extra: func(_ context.Context, _ Env, _ SatelliteSettings) any {
+			return webPage{Label: "Open Satellite's page", Port: satelliteWebPort}
+		},
 		Validate: func(s *SatelliteSettings) error {
 			if err := s.ReleaseChoice.Check(); err != nil {
 				return err
@@ -170,3 +174,7 @@ func satelliteUnit(dir string) string {
 		fmt.Sprintf("ExecStart=%s %s %s\n", node, path.Join(cur, satelliteMain), conf) +
 		"KillSignal=SIGINT\nTimeoutStopSec=30\n\n[Install]\nWantedBy=multi-user.target\n"
 }
+
+// satelliteWebPort is Satellite's own web page (its REST server, httpPort
+// in its config), which roomnode leaves at Satellite's default.
+const satelliteWebPort = 9999
