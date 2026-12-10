@@ -328,3 +328,54 @@ func TestParseResponse(t *testing.T) {
 		t.Error("pointer loop parsed")
 	}
 }
+
+func TestDiscoveryRemember(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ndi-sources.json")
+	b := &fakeBrowser{results: [][]string{
+		{"CAM1 (Studio)", "CAM2 (Studio)"},
+		{"CAM1 (Studio)"},
+		{"CAM1 (Studio)"},
+	}}
+	var got [][]string
+	d := NewDiscovery(b, func(l []string) { got = append(got, l) }, nil)
+	d.TTL = time.Minute
+	now := time.Unix(1000, 0)
+	d.now = func() time.Time { return now }
+	d.Remember(path)
+	ctx := context.Background()
+
+	d.Poll(ctx)
+	now = now.Add(2 * time.Minute)
+	d.Poll(ctx) // CAM2 gone for 2 min: offline, still listed
+	both := []string{"CAM1 (Studio)", "CAM2 (Studio)"}
+	if !slices.Equal(d.Sources(), both) || len(got) != 1 {
+		t.Fatalf("sources %v, callbacks %v", d.Sources(), got)
+	}
+	l := d.List()
+	if !l[0].Online || l[1].Online || !l[1].Seen.Equal(time.Unix(1000, 0)) {
+		t.Fatalf("list %+v", l)
+	}
+
+	// A restart remembers both, offline until seen.
+	d2 := NewDiscovery(&fakeBrowser{}, nil, nil)
+	d2.now = d.now
+	d2.Remember(path)
+	if !slices.Equal(d2.Sources(), both) || d2.List()[0].Online {
+		t.Fatalf("after restart %+v", d2.List())
+	}
+
+	// Forget("") drops only the offline ones; Forget(name) drops that one.
+	d.Forget("")
+	if !slices.Equal(d.Sources(), []string{"CAM1 (Studio)"}) || len(got) != 2 {
+		t.Fatalf("after forget offline: %v, %v", d.Sources(), got)
+	}
+	// An online source stays listed while it's online, but is forgotten:
+	// once it goes away it's gone.
+	d.Forget("CAM1 (Studio)")
+	b.results, b.calls = nil, 0 // nothing more found
+	now = now.Add(2 * time.Minute)
+	d.Poll(ctx)
+	if len(d.Sources()) != 0 {
+		t.Fatalf("after forget: %v", d.Sources())
+	}
+}

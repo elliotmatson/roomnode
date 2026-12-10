@@ -207,3 +207,7 @@ input[type=file] { max-width:100%; }
 .rn-slide-meta span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rn-slides li.rn-off .rn-slide-thumb img, .rn-slides li.rn-off .rn-slide-meta span { opacity:.45; }
 @media (max-width: 420px) { .rn-slide-thumb { width:4.5rem; } .rn-slides li { gap:.5rem; } }
+
+/* NDI sources that are remembered but not on the network now. */
+.rn-tile.rn-offline { opacity:.6; }
+.rn-card.rn-offline h3 { color:var(--muted); }

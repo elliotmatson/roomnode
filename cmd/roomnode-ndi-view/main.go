@@ -9,6 +9,9 @@
 // window is made full screen by sway) and one for audio. Each pipeline is restarted
 // when the picture size or audio format changes.
 //
+// While there's no picture (the source is off or unreachable) it shows a
+// "No signal" card naming the source, instead of black or a frozen frame.
+//
 // It prints status lines that the NDI player reads:
 //
 //	roomnode-ndi: video 1920x1080 30000/1001
@@ -97,8 +100,10 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 
 	video := &sink{gst: gst, name: "video"}
 	sound := &sink{gst: gst, name: "audio"}
+	card := &sink{gst: gst, name: "no-signal card"}
 	defer video.close()
 	defer sound.close()
+	defer card.close()
 
 	// lost starts false so a source that never sends a frame is reported
 	// ("no video") after noVideoAfter, instead of looking connected.
@@ -141,6 +146,7 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 				if video.key != fmt.Sprint(args) || lost || !seen {
 					log.Printf("video %dx%d %d/%d", w, h, v.frN, v.frD)
 					lost, seen = false, true
+					card.close()
 				}
 				video.write(args, buf)
 			}
@@ -162,6 +168,12 @@ func run(ctx context.Context, l *lib, source, gst string, audio bool) error {
 		if !lost && time.Since(lastVideo) > noVideoAfter {
 			log.Printf("no video")
 			lost = true
+			// Drop the frozen last frame and its sound; show the card.
+			video.close()
+			sound.close()
+			if err := card.run(cardArgs(source)); err != nil {
+				log.Printf("no-signal card: %v", err)
+			}
 		}
 	}
 	return nil
@@ -270,6 +282,41 @@ func videoArgs(format string, w, h, frN, frD int) []string {
 		"queue", "max-size-buffers=2", "leaky=downstream", "!",
 		"videoconvert", "!",
 	}, sinkArgs(videoSink)...)
+}
+
+// cardArgs draws the "No signal" card: the source's name on the design
+// system's dark ground. A pipeline of its own, so it needs no frames fed.
+func cardArgs(source string) []string {
+	text := func(s, font, colour string, ypos string) []string {
+		return []string{"textoverlay", "text=" + gstQuote(s), "font-desc=" + gstQuote(font),
+			"color=" + colour, "halignment=center", "valignment=position", "xpos=0.5", "ypos=" + ypos,
+			"shaded-background=false", "draw-shadow=false", "draw-outline=false", "!"}
+	}
+	host, name := splitSource(source)
+	args := []string{"-q",
+		"videotestsrc", "pattern=solid-color", "foreground-color=0xff1d1c18", "is-live=true", "!",
+		"video/x-raw,width=1920,height=1080,framerate=2/1", "!",
+	}
+	args = append(args, text("No signal", "Noto Sans Bold 72", "0xffece8dc", "0.42")...)
+	args = append(args, text(name, "Noto Sans 40", "0xffb8b3a6", "0.53")...)
+	if host != "" {
+		args = append(args, text(host, "Noto Sans 30", "0xff8a857a", "0.60")...)
+	}
+	return append(append(args, "videoconvert", "!"), sinkArgs(videoSink)...)
+}
+
+// splitSource splits "HOST (Name)" into its computer and source name.
+func splitSource(s string) (host, name string) {
+	if i := strings.LastIndex(s, " ("); i > 0 && strings.HasSuffix(s, ")") {
+		return s[:i], s[i+2 : len(s)-1]
+	}
+	return "", s
+}
+
+// gstQuote quotes a property value for gst-launch, which joins its
+// arguments and parses them again.
+func gstQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
 // sinkArgs is the video sink element. sway makes every window full screen.

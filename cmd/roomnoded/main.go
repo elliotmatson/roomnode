@@ -108,8 +108,12 @@ func main() {
 	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
 		disc.Static = strings.Split(*ndiSources, ",")
-		mgr.SetNDISources(disc.Static)
 	}
+	// Like a BirdDog, every NDI source seen stays listed (offline) until
+	// it's forgotten on the NDI page, so a computer that's off can still be
+	// picked, and shows "No signal" until it's back.
+	disc.Remember(filepath.Join(*stateDir, "ndi-sources.json"))
+	mgr.SetNDISources(disc.Sources())
 
 	// Config store and the sections every feature exposes.
 	authn := auth.New(log)
@@ -311,7 +315,15 @@ func main() {
 		Reboot:         reboot,
 		RefreshSources: disc.Refresh,
 		NDIAddrs:       disc.Addrs,
-		Log:            log,
+		NDIInfo: func() map[string]web.NDISource {
+			out := map[string]web.NDISource{}
+			for _, s := range disc.List() {
+				out[s.Name] = web.NDISource{Addr: s.Addr, Online: s.Online, Seen: s.Seen}
+			}
+			return out
+		},
+		ForgetNDI: disc.Forget,
+		Log:       log,
 	}
 	if dm != nil {
 		// Before the admin password is set, the idle screen shows how to

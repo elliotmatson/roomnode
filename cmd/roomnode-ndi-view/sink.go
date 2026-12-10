@@ -15,9 +15,12 @@ import (
 type sink struct {
 	gst, name string
 	key       string
-	cmd       *exec.Cmd
-	w         io.WriteCloser
-	failedAt  time.Time
+	// own: the pipeline makes its own picture (run), so closing it
+	// stops it at once instead of waiting for it to drain its input.
+	own      bool
+	cmd      *exec.Cmd
+	w        io.WriteCloser
+	failedAt time.Time
 }
 
 func (s *sink) write(args []string, data []byte) {
@@ -43,6 +46,19 @@ func (s *sink) write(args []string, data []byte) {
 	}
 }
 
+// run starts a pipeline that makes its own picture (nothing is written to
+// it), unless it is already running.
+func (s *sink) run(args []string) error {
+	if s.cmd != nil {
+		return nil
+	}
+	if err := s.start(args); err != nil {
+		return err
+	}
+	s.key, s.own = fmt.Sprint(args), true
+	return nil
+}
+
 func (s *sink) start(args []string) error {
 	cmd := exec.Command(s.gst, args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -65,11 +81,16 @@ func (s *sink) close() {
 	s.w.Close()
 	done := make(chan struct{})
 	go func() { s.cmd.Wait(); close(done) }()
+	wait := 2 * time.Second
+	if s.own {
+		s.cmd.Process.Signal(os.Interrupt)
+		wait = 500 * time.Millisecond
+	}
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(wait):
 		s.cmd.Process.Kill()
 		<-done
 	}
-	s.cmd, s.w, s.key = nil, nil, ""
+	s.cmd, s.w, s.key, s.own = nil, nil, "", false
 }

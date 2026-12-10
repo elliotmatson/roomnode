@@ -82,7 +82,12 @@ Each source has its own page under **Sources**:
 - **NDI**: a card for each NDI source found on the network, with the
   computer it comes from and its address; the one on screen also shows its
   resolution and frame rate. **Show** puts it on screen, and **Refresh**
-  looks again. NDI needs NDI's own software: accept its license on this page
+  looks again. Like a BirdDog, the device remembers every source it has
+  seen, even after a restart: one that goes away stays listed as
+  **Offline** with when it was last seen, and can still be picked. The
+  screen then shows "No signal" with the source's name until the picture
+  comes back. **Forget** removes an offline source, and **Forget offline**
+  removes them all. NDI needs NDI's own software: accept its license on this page
   and save, and the device downloads it (about 70 MB).
 - **Idle screen**: what shows when nothing else is picked: a clock, plus a
   **Message** and a **Calendar** (each with a switch), a **Logo**, a

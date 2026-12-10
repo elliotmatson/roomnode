@@ -122,6 +122,12 @@ type Options struct {
 	RefreshSources func()
 	// NDIAddrs gives the address ("ip:port") of each NDI source found.
 	NDIAddrs func() map[string]string
+	// NDIInfo says, for each listed NDI source, its address, whether it's
+	// online, and when it was last seen. ForgetNDI drops a remembered
+	// source ("" for every offline one). Without them, sources aren't
+	// shown as offline and can't be forgotten.
+	NDIInfo   func() map[string]NDISource
+	ForgetNDI func(name string)
 	// NetworkPending reports new network settings waiting to be confirmed
 	// (and until when); ConfirmNetwork keeps them. nil: not offered.
 	NetworkPending func() (time.Time, bool)
@@ -198,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
+	prot.HandleFunc("POST /ndi/forget", s.forgetNDISubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
 	prot.HandleFunc("POST /media/upload", s.mediaUpload)
 	prot.HandleFunc("POST /system/update", s.updateSubmit)
@@ -298,8 +305,11 @@ type page struct {
 	Blocks  []*block
 	Over    *overviewJSON
 	Sources []sources.Source
-	// NDIAddrs: each NDI source's address, on the NDI page.
-	NDIAddrs map[string]string
+	// NDI: each NDI source's address and state, on the NDI and Sources
+	// pages; NDIOffline: some are offline (and can be forgotten).
+	NDI        map[string]ndiView
+	NDIOffline bool
+	CanForget  bool
 	// Feature switches.
 	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
 	PasswordErrors                                            map[string]string
@@ -722,6 +732,8 @@ func (s *Server) specPage(w http.ResponseWriter, r *http.Request) {
 		p.Notice = "Updating. The device restarts by itself when the update is installed; this page follows along."
 	case "uploaded":
 		p.Notice = "Uploaded."
+	case "forgotten":
+		p.Notice = "Forgotten."
 	case "deleted":
 		p.Notice = "Deleted."
 	case "ndi-setup":
@@ -788,9 +800,8 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	}
 	switch sp.Extra {
 	case "sources", "ndi":
-		if sp.Extra == "ndi" && s.o.NDIAddrs != nil {
-			p.NDIAddrs = s.o.NDIAddrs()
-		}
+		p.NDI, p.NDIOffline = s.ndiViews()
+		p.CanForget = s.o.ForgetNDI != nil
 		p.Sources = s.o.Sources.List()
 		sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 		p.Over = s.overviewData(r.Context(), false)
@@ -1007,6 +1018,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Sources = s.o.Sources.List()
 	sort.SliceStable(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
+	p.NDI, _ = s.ndiViews()
 	switch r.URL.Query().Get("msg") {
 	case "identify":
 		p.Identifying = true // the Identify button is highlighted instead
@@ -1218,6 +1230,73 @@ func (s *Server) identifySubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, back+"?msg=identify", http.StatusSeeOther)
+}
+
+// NDISource is an NDI source's state, for Options.NDIInfo.
+type NDISource struct {
+	Addr   string
+	Online bool
+	Seen   time.Time
+}
+
+type ndiView struct {
+	Addr    string
+	Offline bool
+	Seen    string // when last seen, for an offline source
+}
+
+func (s *Server) ndiViews() (map[string]ndiView, bool) {
+	out := map[string]ndiView{}
+	offline := false
+	if s.o.NDIInfo != nil {
+		for n, src := range s.o.NDIInfo() {
+			v := ndiView{Addr: src.Addr, Offline: !src.Online}
+			if v.Offline && !src.Seen.IsZero() {
+				v.Seen = seenText(src.Seen, time.Now())
+			}
+			offline = offline || v.Offline
+			out[n] = v
+		}
+		return out, offline
+	}
+	if s.o.NDIAddrs != nil {
+		for n, a := range s.o.NDIAddrs() {
+			out[n] = ndiView{Addr: a}
+		}
+	}
+	return out, false
+}
+
+// seenText says when something was last seen: "3:04 PM" today, else
+// "Jan 2" (with the year when it isn't this year's).
+func seenText(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	switch {
+	case t.YearDay() == now.YearDay() && t.Year() == now.Year():
+		return t.Format("3:04 PM")
+	case t.Year() == now.Year():
+		return t.Format("Jan 2")
+	}
+	return t.Format("Jan 2, 2006")
+}
+
+// forgetNDISubmit forgets one remembered NDI source, or ("all") every
+// offline one.
+func (s *Server) forgetNDISubmit(w http.ResponseWriter, r *http.Request) {
+	if s.o.ForgetNDI == nil {
+		http.Redirect(w, r, "/display/ndi", http.StatusSeeOther)
+		return
+	}
+	name := r.PostFormValue("forget")
+	if name == "all" {
+		name = ""
+	} else if name == "" {
+		http.Redirect(w, r, "/display/ndi", http.StatusSeeOther)
+		return
+	}
+	s.o.ForgetNDI(name)
+	s.log.Info("NDI source forgotten", "source", map[bool]string{true: "every offline one", false: name}[name == ""], "ip", auth.ClientIP(r))
+	http.Redirect(w, r, "/display/ndi?msg=forgotten", http.StatusSeeOther)
 }
 
 func (s *Server) refreshSubmit(w http.ResponseWriter, r *http.Request) {

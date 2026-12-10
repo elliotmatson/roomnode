@@ -126,3 +126,24 @@ func TestRateMeter(t *testing.T) {
 		t.Errorf("healthy source logged %q", msg)
 	}
 }
+
+func TestCardArgs(t *testing.T) {
+	a := strings.Join(cardArgs(`STUDIO-PC (Cam "1")`), " ")
+	for _, want := range []string{
+		`text="No signal"`,
+		`text="Cam \"1\""`,
+		`text="STUDIO-PC"`,
+		"videotestsrc pattern=solid-color",
+		"waylandsink",
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("missing %s in %s", want, a)
+		}
+	}
+	if h, n := splitSource("Just a name"); h != "" || n != "Just a name" {
+		t.Errorf("split = %q %q", h, n)
+	}
+	if q := gstQuote(`a\b`); q != `"a\\b"` {
+		t.Errorf("quote = %s", q)
+	}
+}

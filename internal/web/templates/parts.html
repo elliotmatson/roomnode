@@ -50,9 +50,9 @@
   {{if hasNDI .Sources}}
   <h3 class="rn-group-label">NDI</h3>
   <div class="rn-tiles">
-  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}
-  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $sel}} active{{end}}" data-source="{{.Name}}" title="{{.Name}}">
-    {{$n.Source}}<small>{{if $n.Host}}{{$n.Host}}{{else}}NDI{{end}}</small>
+  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}{{$off := (index $.NDI .Name).Offline}}
+  <button type="submit" name="name" value="{{.Name}}" class="rn-tile{{if eq .Name $sel}} active{{end}}{{if $off}} rn-offline{{end}}" data-source="{{.Name}}" title="{{.Name}}">
+    {{$n.Source}}<small>{{if $n.Host}}{{$n.Host}}{{else}}NDI{{end}}{{if $off}} · Offline{{end}}</small>
   </button>
   {{end}}{{end}}
   </div>

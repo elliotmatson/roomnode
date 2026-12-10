@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
@@ -704,3 +705,53 @@ func TestSelectNDINeedsSetup(t *testing.T) {
 		t.Fatalf("%d %s %v", resp.StatusCode, resp.Header.Get("Location"), e.sw.shown)
 	}
 }
+
+// Remembered NDI sources that are offline are marked so, and can be
+// forgotten one at a time or all together.
+func TestNDIOfflineAndForget(t *testing.T) {
+	var forgot []string
+	e := newEnv(t, func(_ *env, o *Options) {
+		o.NDIInfo = func() map[string]NDISource {
+			return map[string]NDISource{
+				"STUDIO (Cam 1)":  {Online: true, Addr: "10.0.0.5:5961"},
+				"OLD-PC (Slides)": {Seen: time.Date(2025, 3, 4, 15, 0, 0, 0, time.Local)},
+			}
+		}
+		o.ForgetNDI = func(n string) { forgot = append(forgot, n) }
+	})
+	if err := e.store.Register(&ndiSection{}); err != nil {
+		t.Fatal(err)
+	}
+	csrf := e.setupAndLogin()
+	e.src.SetNDISources([]string{"STUDIO (Cam 1)", "OLD-PC (Slides)"})
+	_, body := e.do("GET", "/", nil, nil)
+	if !strings.Contains(body, "Slides<small>OLD-PC · Offline") || strings.Contains(body, "STUDIO · Offline") {
+		t.Fatalf("tiles: %s", body)
+	}
+	for _, v := range []string{"OLD-PC (Slides)", "all"} {
+		resp, _ := e.postForm("/ndi/forget", url.Values{"csrf_token": {csrf}, "forget": {v}})
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/display/ndi?msg=forgotten" {
+			t.Fatalf("forget %q: %d %s", v, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	if len(forgot) != 2 || forgot[0] != "OLD-PC (Slides)" || forgot[1] != "" {
+		t.Fatalf("forgot %q", forgot)
+	}
+	resp, body := e.do("GET", "/display/ndi", nil, nil)
+	if resp.StatusCode == http.StatusOK && strings.Contains(body, "Sources on the network") {
+		for _, want := range []string{"Last seen</dt><dd>Mar 4, 2025", ">Offline</span>", `value="OLD-PC (Slides)" class="secondary small" data-confirm`, "Forget offline"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("NDI page lacks %q", want)
+			}
+		}
+	} else {
+		t.Fatalf("NDI page: %d", resp.StatusCode)
+	}
+}
+
+// ndiSection stands in for the NDI software section, which gives the
+// dashboard its NDI page.
+type ndiSection struct{ rawSection }
+
+func (*ndiSection) Name() string  { return "ndi" }
+func (*ndiSection) Title() string { return "NDI" }

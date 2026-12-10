@@ -10,8 +10,14 @@
 <section class="rn-section">
   <div class="rn-row">
     <h2 class="rn-section-title">Sources on the network</h2>
+    {{if and .CanForget .NDIOffline}}
+    <form method="post" action="/ndi/forget" class="rn-ml-auto">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" name="forget" value="all" class="secondary small" data-confirm="Forget every offline source? They come back if they're seen again.">Forget offline</button>
+    </form>
+    {{end}}
     {{if .CanRefresh}}
-    <form method="post" action="/refresh" class="rn-ml-auto">
+    <form method="post" action="/refresh"{{if not (and .CanForget .NDIOffline)}} class="rn-ml-auto"{{end}}>
       <input type="hidden" name="csrf_token" value="{{.CSRF}}">
       <input type="hidden" name="back" value="ndi">
       <button type="submit" class="secondary small">Refresh</button>
@@ -23,20 +29,21 @@
   <input type="hidden" name="csrf_token" value="{{.CSRF}}">
   <input type="hidden" name="back" value="ndi">
   <div class="rn-cards">
-  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}{{$live := eq .Name $o.Showing}}
-    <article class="rn-card rn-svc{{if $live}} on{{end}}">
-      <div class="rn-card-head"><h3 title="{{.Name}}">{{$n.Source}}</h3>{{if $live}}<span class="rn-pill ok">Live</span>{{end}}</div>
+  {{range .Sources}}{{if eq (print .Kind) "ndi"}}{{$n := ndiName .Name}}{{$live := eq .Name $o.Showing}}{{$i := index $.NDI .Name}}
+    <article class="rn-card rn-svc{{if $live}} on{{end}}{{if $i.Offline}} rn-offline{{end}}">
+      <div class="rn-card-head"><h3 title="{{.Name}}">{{$n.Source}}</h3>{{if $live}}<span class="rn-pill {{if $i.Offline}}warn{{else}}ok{{end}}">{{if $i.Offline}}Live · No signal{{else}}Live{{end}}</span>{{else if $i.Offline}}<span class="rn-pill">Offline</span>{{end}}</div>
       <dl class="rn-kv">
         {{if $n.Host}}<dt>Computer</dt><dd>{{$n.Host}}</dd>{{end}}
-        {{with index $.NDIAddrs .Name}}<dt>Address</dt><dd>{{.}}</dd>{{end}}
+        {{with $i.Addr}}<dt>Address</dt><dd>{{.}}</dd>{{end}}
+        {{if $i.Offline}}{{with $i.Seen}}<dt>Last seen</dt><dd>{{.}}</dd>{{end}}{{end}}
         {{if $live}}{{if $o.Resolution}}<dt>Picture</dt><dd>{{$o.Resolution}}{{if $o.FrameRate}} at {{$o.FrameRate}} fps{{end}}</dd>{{end}}{{end}}
       </dl>
-      <div class="rn-card-actions">{{if not $live}}<button type="submit" name="name" value="{{.Name}}" class="secondary small">Show</button>{{end}}</div>
+      <div class="rn-card-actions">{{if not $live}}<button type="submit" name="name" value="{{.Name}}" class="secondary small">Show</button>{{end}}{{if and $.CanForget $i.Offline}}<button type="submit" formaction="/ndi/forget" name="forget" value="{{.Name}}" class="secondary small" data-confirm="Forget {{$n.Source}}? It comes back if it's seen again.">Forget</button>{{end}}</div>
     </article>
   {{end}}{{end}}
   </div>
   </form>
-  {{else}}<p class="rn-muted">None found. NDI cameras and computers on this network appear here by themselves.</p>{{end}}
+  {{else}}<p class="rn-muted">None found. NDI cameras and computers on this network appear here by themselves, and stay listed when they go offline.</p>{{end}}
 </section>
 
 {{else if eq .Extra "slides"}}{{with .Media}}{{template "media-storage" .}}{{template "media-area" (mediaArea . "slides" $.CSRF)}}{{end}}
