@@ -29,34 +29,50 @@ From then on, the dashboard asks for this password (**Log in**). Write it
 down somewhere safe; [Troubleshooting](troubleshooting.md#forgot-the-password)
 explains what to do if it's lost.
 
-## 3. The overview
+## 3. Finding your way around
 
-The dashboard opens on the overview:
+The dashboard has five tabs along the top:
 
-- **What's on screen**: a live picture of the TV, when one is available.
-- **Sources**: what the screen can show. Click one to switch to it.
-- **Services**: the add-ons, and whether each one is running.
-- **System**: name, network address, software version, how long it has been
-  running.
+- **Status**: a live picture of the TV, the sources to pick from, and a card
+  for AirPlay, each service that's on and the device itself. **Identify**
+  shows the device's name on its screen, so you can find which TV it is.
+- **Screen**: the sources and their settings (AirPlay, Web page, Slides, NDI,
+  Idle screen, Screen output) and the pictures stored on the device.
+- **Services**: the add-ons, on or off, with their settings.
+- **Device**: name, time zone, network, software updates, orchestrator,
+  password and restart.
+- **Diagnostics**: the details for troubleshooting: what each player is
+  doing and its output, every service's raw status, network hardware, and
+  the system log.
+
+The bar at the bottom always shows what's on screen, AirPlay, and the
+device's addresses. The sun button switches between light and dark.
 
 ## 4. Choose what the screen shows
 
-Open **Display settings** for the resolution, rotation (including portrait),
-transitions, and the idle screen. The idle screen can show a logo, a message,
-and the device's name and address (**Show the device name and address**).
+Under **Screen**, **Screen output** sets the resolution and rotation
+(including portrait), and **Idle screen** what shows when nothing else is
+picked: a clock, a logo, a message, and the device's name and address.
 
-Open **Sources** to set up what the screen can show, e.g. a web page, a
-folder of slides, or an NDI video stream. You switch between sources on the
-overview, from Bitfocus Companion, or from the orchestrator.
+**Web page**, **Slides** and **NDI** set up what those sources show. Switch
+between sources on the **Status** tab, from Bitfocus Companion, or from the
+orchestrator. When you switch, the screen keeps showing the old source until
+the new one has a picture, so viewers don't see a blank or half-drawn screen.
 
 ## 5. AirPlay (screen mirroring from Apple devices)
 
-1. In **Display settings**, turn on **Let phones and computers AirPlay to
-   this screen**. Set the **AirPlay name** people will see in the list on
-   their iPhone, iPad or Mac.
-2. **Require a code to connect** works like an Apple TV: when someone
-   connects, the TV shows a 4-digit code that they type on their device.
-   Leave it on so nobody can take over the screen from the corridor.
+Under **Screen**, open **AirPlay**:
+
+1. Turn on **Let phones and computers AirPlay to this screen**. Set the
+   **AirPlay name** people will see in the list on their iPhone, iPad or Mac.
+2. **Who can connect**:
+   - **Anyone on the network**: no code.
+   - **Code on screen, the first time a phone connects**: like an Apple TV.
+     The TV shows a 4-digit code to type; that phone isn't asked again.
+   - **Code on screen, every time**: a new code each time anyone connects.
+     Use this so nobody can take over the screen from the corridor.
+   - **A fixed code** or **A password**: the same for everyone, so it also
+     works for people who can't see the screen. Phones remember it.
 3. **Allow AirPlay to override what's on screen**: when this is on, starting
    AirPlay replaces whatever is showing, and the screen goes back when they
    stop. When it's off, AirPlay only shows when you pick it as the source.

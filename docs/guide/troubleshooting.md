@@ -6,9 +6,10 @@
 2. Use a different HDMI port on the device or the TV, or a different cable.
 3. Plug the TV in **before** turning the device on, then restart the device
    (unplug the power for a few seconds).
-4. If the dashboard still works, open **Display settings** and check
-   **Video output** and **Resolution**. Set the resolution back to automatic
-   if you changed it.
+4. If the dashboard still works, open **Screen** › **Screen output** and
+   check **Video output** and **Resolution**. Set the resolution back to
+   automatic if you changed it. The **Diagnostics** tab shows what each
+   player is doing and the system log.
 
 ## Can't find the dashboard
 

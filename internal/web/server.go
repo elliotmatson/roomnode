@@ -5,14 +5,15 @@
 // (/static/app.js) refreshes the overview and adds conveniences; every
 // page still works without it.
 //
-// Pages are grouped in the sidebar:
+// Pages are grouped in top tabs (each tab's pages are a second row):
 //
-//	Overview      what's on screen (live preview), source tiles, AirPlay,
-//	              network, orchestrator and service status
-//	Display       Sources, AirPlay, Web page, Slides, NDI, Idle screen,
-//	              Screen output (groups of the "display" section's fields)
-//	Services      one page per add-on section
-//	System        Device (network, about), Orchestrator, Password, Restart
+//	Status        what's on screen (live preview), source tiles, and cards
+//	              for AirPlay, running services, orchestrator and device
+//	Screen        Sources, AirPlay, Web page, Slides, NDI, Idle screen,
+//	              Screen output, Media (pageSpec.Nav "Display")
+//	Services      all add-ons as cards, then one page per add-on
+//	Device        Device (network, update), Orchestrator, Password, Restart
+//	Diagnostics   players, raw section status, network hardware, logs
 //
 // Every settings page is a form built by ui.Views from the section's
 // config.Field list and read back with ui.Parse.
@@ -295,7 +296,7 @@ type page struct {
 	NetPending string
 }
 
-// Display groups, in sidebar order.
+// Display groups, in tab order.
 var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 	{display.GroupAirPlay, "airplay", "AirPlay", "Let people mirror an iPhone, iPad or Mac to this screen, like an Apple TV."},
 	{display.GroupWeb, "web", "Web page", "A web page to show full screen when the Web source is selected."},
@@ -305,7 +306,7 @@ var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 	{display.GroupOutput, "output", "Screen output", "How the picture is sent to the TV or projector."},
 }
 
-// core sections have their own place in the sidebar; every other section
+// core sections have their own place in the tabs; every other section
 // is a service (add-on).
 var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true, "updates": true}
 
