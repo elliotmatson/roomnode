@@ -24,8 +24,9 @@ import (
 
 // Areas.
 const (
-	Slides   = "slides"   // shown one after another by the Slides source
-	Pictures = "pictures" // logos and backgrounds
+	Slides      = "slides"      // shown one after another by the Slides source
+	Logos       = "logos"       // the idle screen's logo
+	Backgrounds = "backgrounds" // the idle screen's background
 )
 
 // Upload limits.
@@ -74,9 +75,75 @@ type Library struct {
 	freeSpace func(dir string) (int64, error)
 }
 
-// New returns a library with the slides and pictures folders.
-func New(slidesDir, picturesDir string) *Library {
-	return &Library{dirs: map[string]string{Slides: slidesDir, Pictures: picturesDir}, freeSpace: diskFree}
+// New returns a library with the slides, logos and backgrounds folders.
+func New(slidesDir, logosDir, backgroundsDir string) *Library {
+	return &Library{dirs: map[string]string{Slides: slidesDir, Logos: logosDir, Backgrounds: backgroundsDir}, freeSpace: diskFree}
+}
+
+// SplitPictures moves the pictures of the folder logos and backgrounds
+// once shared (oldDir, its own files only) into a logos and a backgrounds
+// folder, a copy in each, so deleting one from either list leaves the
+// other. It returns each moved picture's new paths, by old path.
+func SplitPictures(oldDir, logosDir, backgroundsDir string) (map[string][2]string, error) {
+	entries, err := os.ReadDir(oldDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	moved := map[string][2]string{}
+	var errs []error
+	for _, e := range entries {
+		n := e.Name()
+		if !e.Type().IsRegular() || strings.HasPrefix(n, ".") || !showExt[strings.ToLower(filepath.Ext(n))] {
+			continue
+		}
+		old := filepath.Join(oldDir, n)
+		var to [2]string
+		ok := true
+		for i, dir := range []string{logosDir, backgroundsDir} {
+			p, err := copyInto(old, dir)
+			if err != nil {
+				errs = append(errs, err)
+				ok = false
+				break
+			}
+			to[i] = p
+		}
+		if !ok {
+			continue
+		}
+		if err := os.Remove(old); err != nil {
+			errs = append(errs, err)
+		}
+		moved[old] = to
+	}
+	return moved, errors.Join(errs...)
+}
+
+// copyInto copies a file into dir under an unused name and returns its path.
+func copyInto(src, dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(src)
+	p := filepath.Join(dir, uniqueName(dir, strings.TrimSuffix(filepath.Base(src), ext), ext))
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(p)
+		return "", err
+	}
+	return p, out.Close()
 }
 
 // Dir returns an area's folder.

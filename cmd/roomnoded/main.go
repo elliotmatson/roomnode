@@ -71,9 +71,11 @@ func main() {
 		sysSec *sysconf.Section
 	)
 	display.MediaRoot = *stateDir
-	lib := media.New(filepath.Join(*stateDir, "slides"), filepath.Join(*stateDir, "media"))
-	pictures := func() []string {
-		fs, _ := lib.List(media.Pictures)
+	picturesDir := filepath.Join(*stateDir, "media")
+	logosDir, backgroundsDir := filepath.Join(picturesDir, "logos"), filepath.Join(picturesDir, "backgrounds")
+	lib := media.New(filepath.Join(*stateDir, "slides"), logosDir, backgroundsDir)
+	pictures := func(area string) []string {
+		fs, _ := lib.List(area)
 		out := make([]string, len(fs))
 		for i, f := range fs {
 			out[i] = f.Path
@@ -302,6 +304,7 @@ func main() {
 		os.Exit(1)
 	}
 	sysSec.MarkLoaded()
+	splitPictures(cfg, picturesDir, logosDir, backgroundsDir, log)
 
 	webOpts := web.Options{
 		Store:   cfg,
@@ -537,4 +540,40 @@ func updateNotice(st osupdate.Status) *display.Notice {
 		return &display.Notice{Title: "Restarting", Detail: "The update is installed", Percent: -1}
 	}
 	return nil
+}
+
+// splitPictures moves the pictures the logo and background once shared
+// into a folder each, and points the display's settings at the new copies.
+func splitPictures(cfg *store.Store, oldDir, logosDir, backgroundsDir string, log *slog.Logger) {
+	moved, err := media.SplitPictures(oldDir, logosDir, backgroundsDir)
+	if err != nil {
+		log.Warn("moving logo and background pictures", "err", err)
+	}
+	if len(moved) == 0 {
+		return
+	}
+	log.Info("logo and background pictures now have a folder each", "pictures", len(moved))
+	raw, ok := cfg.Export()["display"]
+	if !ok {
+		return
+	}
+	var d map[string]any
+	if json.Unmarshal(raw, &d) != nil {
+		return
+	}
+	changed := false
+	for key, i := range map[string]int{"idle_logo": 0, "idle_background": 1} {
+		if p, _ := d[key].(string); p != "" {
+			if to, ok := moved[p]; ok {
+				d[key], changed = to[i], true
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	b, _ := json.Marshal(d)
+	if err := cfg.Set("display", b); err != nil {
+		log.Warn("pointing the logo and background at their new folders", "err", err)
+	}
 }

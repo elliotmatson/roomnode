@@ -25,7 +25,7 @@ func pngBytes(t *testing.T) []byte {
 
 func newLib(t *testing.T, free int64) *Library {
 	d := t.TempDir()
-	l := New(filepath.Join(d, "slides"), filepath.Join(d, "media"))
+	l := New(filepath.Join(d, "slides"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
 	l.freeSpace = func(string) (int64, error) { return free, nil }
 	return l
 }
@@ -66,18 +66,18 @@ func TestSaveListDelete(t *testing.T) {
 
 func TestSaveRejects(t *testing.T) {
 	l := newLib(t, 10<<30)
-	if _, err := l.Save(Pictures, "x.svg", strings.NewReader(`<svg onload="alert(1)"/>`)); !errors.Is(err, ErrType) {
+	if _, err := l.Save(Logos, "x.svg", strings.NewReader(`<svg onload="alert(1)"/>`)); !errors.Is(err, ErrType) {
 		t.Fatalf("svg: %v", err)
 	}
 	old := MaxFile
 	MaxFile = 10
 	defer func() { MaxFile = old }()
-	if _, err := l.Save(Pictures, "big.png", bytes.NewReader(pngBytes(t))); !errors.Is(err, ErrTooBig) {
+	if _, err := l.Save(Logos, "big.png", bytes.NewReader(pngBytes(t))); !errors.Is(err, ErrTooBig) {
 		t.Fatalf("big: %v", err)
 	}
 	MaxFile = old
 	full := newLib(t, KeepFree)
-	if _, err := full.Save(Pictures, "a.png", bytes.NewReader(pngBytes(t))); !errors.Is(err, ErrFull) {
+	if _, err := full.Save(Logos, "a.png", bytes.NewReader(pngBytes(t))); !errors.Is(err, ErrFull) {
 		t.Fatalf("full: %v", err)
 	}
 }
@@ -121,5 +121,36 @@ func TestSetOff(t *testing.T) {
 	}
 	if fs, _ := l.List(Slides); fs[0].Off {
 		t.Fatal("a.png still off")
+	}
+}
+
+// Pictures from the shared folder get a copy in each new folder; deleting
+// one leaves the other.
+func TestSplitPictures(t *testing.T) {
+	old := t.TempDir()
+	logos, bgs := filepath.Join(old, "logos"), filepath.Join(old, "backgrounds")
+	os.WriteFile(filepath.Join(old, "crest.png"), []byte("png"), 0o644)
+	os.WriteFile(filepath.Join(old, ".off.json"), []byte("[]"), 0o644)
+	os.WriteFile(filepath.Join(old, "notes.txt"), []byte("x"), 0o644)
+	moved, err := SplitPictures(old, logos, bgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, ok := moved[filepath.Join(old, "crest.png")]
+	if len(moved) != 1 || !ok || to[0] != filepath.Join(logos, "crest.png") || to[1] != filepath.Join(bgs, "crest.png") {
+		t.Fatalf("%v", moved)
+	}
+	if _, err := os.Stat(filepath.Join(old, "crest.png")); !os.IsNotExist(err) {
+		t.Fatal("old copy left behind")
+	}
+	l := New(t.TempDir(), logos, bgs)
+	if err := l.Delete(Backgrounds, "crest.png"); err != nil {
+		t.Fatal(err)
+	}
+	if fs, _ := l.List(Logos); len(fs) != 1 {
+		t.Fatalf("logo went too: %v", fs)
+	}
+	if again, err := SplitPictures(old, logos, bgs); err != nil || len(again) != 0 {
+		t.Fatalf("second run moved %v (%v)", again, err)
 	}
 }

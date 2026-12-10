@@ -122,8 +122,8 @@ Each source has its own page under **Sources**:
   colour or pattern, including the Mesquite Labs trace pattern in several
   colours.
 - **Output**: the **Resolution** (from the list of modes the TV reports, or
-  Automatic), **Rotation** (including portrait), **Mirror** (flips the picture
-  left to right, for rear projection), **Flip vertically** (top to bottom), and **Switching between sources**
+  Automatic), **Rotation** (including portrait), **Flip horizontally** (left to
+  right, for rear projection), **Flip vertically** (top to bottom), and **Switching between sources**
   (how long the fade takes, or a cut). The old picture stays up until the new
   one is ready: a web page is shown once it has loaded (or after 15
   seconds), and switching between two NDI sources fades through black too.

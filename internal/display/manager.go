@@ -59,9 +59,9 @@ type Options struct {
 	// the system's). Calendar returns upcoming events for the idle screen.
 	Timezone func() string
 	Calendar func() []IdleEvent
-	// Pictures lists the uploaded pictures (paths) offered as logo and
-	// background.
-	Pictures func() []string
+	// Pictures lists the uploaded pictures (paths) of a media area:
+	// "logos" or "backgrounds".
+	Pictures func(area string) []string
 	Log      *slog.Logger
 	Now      func() time.Time
 }

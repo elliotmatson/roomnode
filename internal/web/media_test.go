@@ -16,7 +16,7 @@ import (
 func withMedia(lib **media.Library) func(*env, *Options) {
 	return func(e *env, o *Options) {
 		d := e.t.TempDir()
-		*lib = media.New(filepath.Join(d, "slides"), filepath.Join(d, "media"))
+		*lib = media.New(filepath.Join(d, "slides"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
 		o.Media = *lib
 	}
 }
@@ -63,11 +63,11 @@ func TestMediaUploadListDelete(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
 		t.Fatalf("thumbnail: %d", resp.StatusCode)
 	}
-	resp = upload(t, e, csrf, media.Pictures, "x.html", []byte("<html><script>alert(1)</script>"))
+	resp = upload(t, e, csrf, media.Logos, "x.html", []byte("<html><script>alert(1)</script>"))
 	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "error=media-type") {
 		t.Fatalf("non-picture: %s", loc)
 	}
-	resp = upload(t, e, "wrong", media.Pictures, "a.png", pic.Bytes())
+	resp = upload(t, e, "wrong", media.Logos, "a.png", pic.Bytes())
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("csrf: %d", resp.StatusCode)
 	}

@@ -57,7 +57,7 @@ func mediaAreaData(mp *mediaPage, area, csrf string) map[string]any {
 
 // mediaPagePath is the page that holds area's pictures.
 func mediaPagePath(area string) string {
-	if area == media.Pictures {
+	if area == media.Logos || area == media.Backgrounds {
 		return "/display/idle"
 	}
 	return "/display/slides"

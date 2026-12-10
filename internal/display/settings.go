@@ -363,7 +363,11 @@ func (m *Manager) modes() []config.Option {
 // pictureField is a choice of the uploaded pictures, shown as thumbnails;
 // the background also offers the built-in colours.
 func (m *Manager) pictureField(key, label, help string) config.Field {
-	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "picture", Help: help, Upload: "pictures",
+	area := "logos"
+	if key == "idle_background" {
+		area = "backgrounds"
+	}
+	f := config.Field{Group: GroupIdle, Key: key, Label: label, Type: "picture", Help: help, Upload: area,
 		Choices: []config.Option{{Value: "", Label: "None"}}}
 	if key == "idle_background" {
 		f.Choices[0] = config.Option{Value: "", Label: "Charcoal", Swatch: "#1D1C18"}
@@ -376,8 +380,8 @@ func (m *Manager) pictureField(key, label, help string) config.Field {
 		}
 	}
 	if m.opt.Pictures != nil {
-		for _, p := range m.opt.Pictures() {
-			f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p), Image: "/media/pictures/" + url.PathEscape(filepath.Base(p))})
+		for _, p := range m.opt.Pictures(area) {
+			f.Choices = append(f.Choices, config.Option{Value: p, Label: filepath.Base(p), Image: "/media/" + area + "/" + url.PathEscape(filepath.Base(p))})
 		}
 	}
 	// Keep a value set before the Media page (a path typed by hand).
@@ -441,10 +445,10 @@ func (m *Manager) Fields() []config.Field {
 			Choices: m.resolutionChoices()},
 		{Group: GroupOutput, Key: "rotation", Label: "Rotation", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Normal"}, {Value: "90", Label: "90° (portrait)"}, {Value: "180", Label: "180° (upside down)"}, {Value: "270", Label: "270° (portrait)"}}},
-		{Group: GroupOutput, Key: "mirror", Label: "Mirror", Type: "bool",
-			Help: "Flips the picture left to right, for rear projection."},
+		{Group: GroupOutput, Key: "mirror", Label: "Flip horizontally", Type: "bool",
+			Help: "Left to right, for rear projection."},
 		{Group: GroupOutput, Key: "flip_vertical", Label: "Flip vertically", Type: "bool",
-			Help: "Flips the picture top to bottom."},
+			Help: "Top to bottom, for a projector mounted upside down without its own setting."},
 		{Group: GroupOutput, Key: "switch_fade", Label: "Switching between sources", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Cut"}, {Value: "300", Label: "Quick fade through black"}, {Value: "600", Label: "Fade through black"}, {Value: "1000", Label: "Slow fade through black"}},
 			Help:    "AirPlay taking over always uses the quick fade."},
