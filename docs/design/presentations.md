@@ -1,0 +1,83 @@
+# Presentations
+
+A presentation is an ordered list of slides that a room loops: pictures,
+videos, web pages and NDI sources, each shown for a set time. Admins build
+presentations in the orchestrator from its media library and assign one to a
+room or group; the device downloads what it needs and plays it from its own
+disk, so it keeps playing when the orchestrator or the internet is down.
+
+This is phase 1 of the orchestrator roadmap (library, presentations, offline
+playback). Scheduling (phase 2), the phone remote and pairing codes (phase 3),
+and roles and imports (phase 4) build on it.
+
+## On the wire
+
+The orchestrator adds a `presentation` section to the room's desired config
+(`GET /api/v1/device/config`), next to the settings layers. It carries only
+the presentations that room needs:
+
+```json
+"presentation": {
+  "playing": "p_7f3a",
+  "presentations": [{
+    "id": "p_7f3a",
+    "name": "Lobby",
+    "slides": [
+      {"type": "image", "content": "welcome.jpg", "sha256": "…", "seconds": 10},
+      {"type": "video", "content": "promo.mp4",   "sha256": "…"},
+      {"type": "web",   "url": "https://example.org/events", "seconds": 30},
+      {"type": "ndi",   "source": "MEDIA-PC (Output 1)", "seconds": 60}
+    ]
+  }]
+}
+```
+
+- `content` names a file in the orchestrator's content store, fetched from
+  `GET /content/{name}` with the device's key and checked against `sha256`.
+- A video without `seconds` plays to its end; the device reads its length
+  when it downloads it (`gst-discoverer-1.0`).
+- Types are `image`, `video`, `web` and `ndi`. Anything else is skipped, so
+  later types don't break older devices.
+- The section is the orchestrator's; the device dashboard shows it but
+  doesn't edit it.
+
+## On the device
+
+`internal/presentation` keeps the section, downloads media into
+`/var/lib/roomnode/presentations/` (one file per sha256), verifies it,
+deletes files no presentation uses, and reports progress (`3 of 5
+downloaded`, errors) as the section's status.
+
+The display has one more source, **Presentation**. While it is selected:
+
+- The slide on screen is a pure function of the clock: the presentation's
+  total length, and the time since a fixed epoch, give the slide and how far
+  into it we are. Rooms playing the same presentation stay in step, and a
+  restart picks up where the loop is now. Slides whose media isn't downloaded
+  yet are left out of the loop until they are.
+- Pictures and videos play in a kiosk browser page (`/presentation/`) that
+  shows the current slide and preloads the next, so changes between them are
+  instant and can cross-fade inside the page.
+- A web slide uses the Web player with the slide's URL; an NDI slide uses the
+  NDI player with the slide's source. Changing player goes through the same
+  path as any source switch: the old picture stays up until the new one is
+  ready.
+- AirPlay and the other rules still take over as they do for any source.
+
+Nothing is downloaded and nothing plays until a presentation is assigned;
+without the orchestrator the Presentation source isn't listed.
+
+## In the orchestrator
+
+- **Library**: the existing content store, with thumbnails, tags and the
+  video length. Phase 1 accepts videos Chromium plays as they are (MP4 with
+  H.264, or WebM); converting other formats needs ffmpeg in the orchestrator
+  image and comes later.
+- **Presentations**: name, slides in order, each slide's time.
+- **Assignment**: the presentation a room or group plays. A room's own
+  choice wins over its groups', like settings layers.
+
+## Not in phase 1
+
+Scheduling, per-slide transitions, a phone remote, pairing codes, roles,
+ProPresenter or Planning Center imports, HLS streams (not planned).
