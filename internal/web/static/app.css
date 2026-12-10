@@ -181,3 +181,14 @@ details summary { cursor:pointer; color:var(--accent-text); }
   .rn-list-go { grid-column:2; grid-row:1 / span 2; align-self:center; }
 }
 .rn-raw { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:.1rem 1.1rem; }
+/* Rows that scroll sideways on a phone fade at an edge with more past it
+   (app.js sets rn-more-left / rn-more-right). */
+.rn-tabs.rn-more-right, .rn-subtabs.rn-more-right, .rn-statusbar.rn-more-right {
+  -webkit-mask-image:linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); mask-image:linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+.rn-tabs.rn-more-left, .rn-subtabs.rn-more-left, .rn-statusbar.rn-more-left {
+  -webkit-mask-image:linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); mask-image:linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+.rn-tabs.rn-more-left.rn-more-right, .rn-subtabs.rn-more-left.rn-more-right, .rn-statusbar.rn-more-left.rn-more-right {
+  -webkit-mask-image:linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); mask-image:linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); }
+/* Long words (paths, commands in an error) wrap instead of widening the page. */
+.rn-msg, .rn-card p, .rn-card pre, .rn-status-text { overflow-wrap:anywhere; }
+input[type=file] { max-width:100%; }

@@ -340,3 +340,24 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
     tile.appendChild(b);
   }
 })();
+
+// Sideways-scrolling rows (tabs, status bar): show the current tab and fade
+// the edge that has more past it.
+(function () {
+  var rows = document.querySelectorAll('.rn-tabs, .rn-subtabs, .rn-statusbar');
+  function mark(el) {
+    var more = el.scrollWidth - el.clientWidth;
+    el.classList.toggle('rn-more-left', more > 1 && el.scrollLeft > 1);
+    el.classList.toggle('rn-more-right', more > 1 && el.scrollLeft < more - 1);
+  }
+  rows.forEach(function (el) {
+    var cur = el.querySelector('a.active');
+    if (cur && el.scrollWidth > el.clientWidth) {
+      var r = cur.getBoundingClientRect(), box = el.getBoundingClientRect();
+      if (r.left < box.left || r.right > box.right) el.scrollLeft += r.left - box.left - (box.width - r.width) / 2;
+    }
+    mark(el);
+    el.addEventListener('scroll', function () { mark(el); }, { passive: true });
+  });
+  window.addEventListener('resize', function () { rows.forEach(mark); });
+})();
