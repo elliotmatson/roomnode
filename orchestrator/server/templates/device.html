@@ -107,6 +107,48 @@
 </div>
 {{- end}}
 
+{{- with .D.Remote}}
+<div class="rn-card" id="remote">
+  <h2>Phone remote</h2>
+  {{- if .New}}
+  <div class="rn-copyrow"><code class="rn-code rn-select" id="new-link">{{.New}}</code><button type="button" class="secondary small" data-copy="new-link" hidden>Copy</button><button type="button" class="secondary small" data-share="new-link" hidden>Share</button></div>
+  <p class="rn-help">Send it to the person running the event. Copy it now: it isn't shown again. Anyone with the link controls its rooms until it ends.</p>
+  {{- end}}
+  {{- if not .On}}
+  <p class="rn-muted">Off for this room. Turn on <a href="/ui/devices/{{$d.ID}}/settings/remote">Phone remote</a> here, or for every room in <a href="/ui/config">Settings</a>.</p>
+  {{- else if not .Can}}
+  <p class="rn-muted">This room's software is too old for the phone remote. Update it first.</p>
+  {{- else}}
+  <form class="rn-row" method="post" action="/ui/devices/{{$d.ID}}/links">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label>For <input name="name" maxlength="40" placeholder="Name"></label>
+    {{- if gt (len .Scopes) 1}}
+    <label>Rooms <select name="rooms">{{range .Scopes}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select></label>
+    {{- end}}
+    <label>Ends <select name="for"><option value="">End of today</option><option value="1">In 1 hour</option><option value="4">In 4 hours</option></select></label>
+    <button type="submit">Send a remote link</button>
+  </form>
+  {{- end}}
+  {{- if .Links}}
+  <div class="rn-scroll">
+  <table class="rn-table">
+    <thead><tr><th>For</th><th>Rooms</th><th>Ends</th><th>Made by</th><th></th></tr></thead>
+    <tbody>
+    {{- range .Links}}
+    <tr><td>{{.Name}}{{if .Used}} <small class="rn-muted">opened</small>{{end}}</td><td>{{.What}}</td><td>{{.Until}}</td><td>{{.By}}</td>
+      <td><form class="inline" method="post" action="/ui/devices/{{$d.ID}}/links/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="secondary">Revoke</button></form></td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{- if gt (len .Links) 1}}
+  <form method="post" action="/ui/devices/{{$d.ID}}/links/revoke-all" data-confirm="End every remote link that reaches {{$d.Name}}?">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="danger">Revoke all</button></form>
+  {{- end}}
+  {{- end}}
+</div>
+{{- end}}
+
 <div class="rn-grid two">
   <div class="rn-card">
     <h2>Actions</h2>
@@ -212,7 +254,7 @@
     <thead><tr><th>What</th><th>Result</th><th>By</th><th>When</th></tr></thead>
     <tbody>
     {{- range .D.Commands}}
-    <tr><td>{{.What}}</td><td><span class="rn-dot {{.Dot}}"></span> {{.Result}}{{if .Message}} <small class="rn-muted">{{.Message}}</small>{{end}}</td><td>{{.CreatedBy}}</td><td>{{ago .CreatedAt}}</td></tr>
+    <tr><td>{{.What}}</td><td><span class="rn-dot {{.Dot}}"></span> {{.Result}}{{if .Message}} <small class="rn-muted">{{.Message}}</small>{{end}}</td><td>{{.By}}</td><td>{{ago .CreatedAt}}</td></tr>
     {{- end}}
     </tbody>
   </table>

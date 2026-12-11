@@ -31,6 +31,10 @@ const pollWait = 25 * time.Second
 // poll that said someone is watching.
 const watchGrace = 30 * time.Second
 
+// watchedBeat is the heartbeat interval while someone is watching, so a
+// phone remote shows the slide on screen.
+const watchedBeat = 5 * time.Second
+
 func (c *Client) setFeatures(fs []string) {
 	m := map[string]bool{}
 	for _, f := range fs {
@@ -254,6 +258,7 @@ func (c *Client) execute(ctx context.Context, hc *http.Client, cred *Credential,
 		if err := c.opts.Control(a); err != nil {
 			return fail(err)
 		}
+		c.poke() // report the change now, not at the next heartbeat
 		return ok("Done")
 	case fleetapi.CmdPreview:
 		if c.opts.Snapshot == nil {

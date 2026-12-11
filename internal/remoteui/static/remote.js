@@ -4,6 +4,10 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = null, busy = false, pollTimer = null, previewTimer = null;
+  // A link to several rooms: the room picked, kept for this tab.
+  var room = "";
+  try { room = sessionStorage.getItem("rn-room") || ""; } catch (e) {}
+  function withRoom(path) { return room ? path + (path.indexOf("?") < 0 ? "?" : "&") + "room=" + encodeURIComponent(room) : path; }
 
   function show(id) {
     ["loading", "pair", "ended", "app"].forEach(function (m) { $(m).hidden = m !== id; });
@@ -29,7 +33,7 @@
   // ---- state ----
 
   function load() {
-    return api("GET", "api/state").then(function (r) {
+    return api("GET", withRoom("api/state")).then(function (r) {
       if (r.status === 200) {
         state = r.body;
         show("app");
@@ -66,6 +70,20 @@
     $("room").textContent = s.room || "Remote";
     document.title = (s.room || "Remote") + " remote";
     $("until").textContent = s.until || "";
+    var rooms = s.rooms || [], pick = $("room-pick");
+    $("rooms").hidden = rooms.length < 2;
+    var rsig = JSON.stringify(rooms.map(function (x) { return [x.id, x.name, x.playing, x.live]; }));
+    if (pick.getAttribute("data-sig") !== rsig) {
+      pick.textContent = "";
+      rooms.forEach(function (x) {
+        var o = document.createElement("option");
+        o.value = x.id;
+        o.textContent = x.name + (x.live ? (x.playing ? " · " + x.playing : "") : " · offline");
+        pick.appendChild(o);
+      });
+      pick.setAttribute("data-sig", rsig);
+    }
+    if (s.room_id) { pick.value = s.room_id; room = s.room_id; }
     $("offline").hidden = s.live;
     $("old").hidden = s.can;
 
@@ -128,7 +146,7 @@
     var img = $("preview");
     var next = new Image();
     next.onload = function () { img.src = next.src; };
-    next.src = "api/preview?t=" + Date.now();
+    next.src = withRoom("api/preview?t=" + Date.now());
     previewTimer = setTimeout(function () { previewTimer = null; if (!document.hidden && state && state.preview) refreshPreview(); }, 4000);
   }
 
@@ -149,6 +167,7 @@
     busy = true;
     document.querySelectorAll("#app button").forEach(function (b) { b.disabled = true; });
     say("Sending…");
+    if (room) req.room = room;
     api("POST", "api/do", req).then(function (r) {
       if (r.status === 200 && r.body.ok) say("Done.", "ok");
       else if (r.status === 200 && r.body.pending) say(r.body.message || "Sent. The room does it when it's back.");
@@ -165,6 +184,13 @@
   document.addEventListener("click", function (e) {
     var b = e.target.closest ? e.target.closest("[data-do]") : null;
     if (b) act({ action: b.getAttribute("data-do") });
+  });
+  $("room-pick").addEventListener("change", function () {
+    room = this.value;
+    try { sessionStorage.setItem("rn-room", room); } catch (e) {}
+    $("play-id").removeAttribute("data-sig");
+    clearTimeout(previewTimer); previewTimer = null;
+    load();
   });
   $("play-go").addEventListener("click", function () {
     act({ action: "play", id: $("play-id").value, for: $("play-for").value });

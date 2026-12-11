@@ -132,6 +132,21 @@ var migrations = []string{
 	UPDATE groups SET config_json='{}', priority=0;`,
 	// 5: what the library knows about a video (length, codec, problems).
 	`ALTER TABLE content ADD COLUMN media_json TEXT NOT NULL DEFAULT '';`,
+	// 6: remote links (a phone controls a room, or every room with a tag
+	// or in a profile, until the link ends).
+	`CREATE TABLE IF NOT EXISTS remote_links (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind TEXT NOT NULL,
+		target TEXT NOT NULL,
+		token_hash TEXT NOT NULL UNIQUE,
+		name TEXT NOT NULL DEFAULT '',
+		created_by TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		revoked_at INTEGER NOT NULL DEFAULT 0,
+		used_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS remote_links_target ON remote_links(kind,target);`,
 }
 
 func openDB(path string) (*sql.DB, error) {

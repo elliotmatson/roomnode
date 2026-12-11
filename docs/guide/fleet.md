@@ -122,6 +122,46 @@ On a device's page in the orchestrator:
   **No screen connected**.
 <!-- TODO: confirm after merge (Identify and preview wording) -->
 
+## Remote links
+
+A remote link lets someone without an orchestrator account, such as
+whoever runs an event, control rooms from their phone: Previous, Pause and
+Next, play a presentation for a while, switch sources and Back to schedule.
+Turn on **Phone remote** for the rooms first (on a room's page, in a
+profile, or for every room).
+
+On a room's page, under **Phone remote**, fill in who it's for, which
+rooms (this room, or every room with one of its tags or in one of its
+profiles) and when it ends (end of today in the room's time zone, or in 1
+or 4 hours), then **Send a remote link**. Copy the link (or **Share** it on
+a phone): it's shown once. Anyone holding it can use it until it ends, so
+send it only to the person running the event. A link to a tag or profile
+includes rooms given that tag later.
+
+The room's page lists the links that reach it; **Revoke** ends one, and
+**Revoke all** ends them all. **Remote links** in the sidebar lists every
+link. The room's history shows each action as from that link ("Sam's
+link").
+
+Links use the address you open the orchestrator at (or
+`ROOMNODE_PUBLIC_URL`), so phones must be able to reach it: on the same
+network or on Tailscale.
+
+### A public address for links (optional)
+
+To let links work from phones on any network, give the orchestrator a
+second name for the remote only and set `ROOMNODE_REMOTE_URL` to it, for
+example `https://remote.example.org`. Links then use that name. On it,
+everything except `/r/` is refused, and `/r/` is refused on every other
+name, so the admin pages can't be reached through it.
+
+With Cloudflare, for example: add a public hostname for the remote name to
+the `cloudflared` tunnel that already reaches the orchestrator (or a new
+one), pointing at the orchestrator's address. If the admin name is behind
+Cloudflare Access, don't put the remote name behind it (or give it a
+Bypass policy): people using links have no account. Any reverse proxy or
+tunnel that sends the remote name to the orchestrator works the same way.
+
 ## Software updates
 
 Each device can update itself: open **Device › Updates** on its dashboard.

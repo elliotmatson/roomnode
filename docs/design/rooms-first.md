@@ -54,8 +54,8 @@ plainly without it.
 | Joining | Its dashboard takes the orchestrator's address and a joining code (as today) | Makes joining codes |
 | Phone remote page and API | Serves them; pairing by QR code on the TV | Serves the same page for remote links, relays commands |
 | Phone remote setting | On/off, enforced here | Can turn it on for many rooms |
-| Remote links, for one room or a group, at whatever address the orchestrator is reached (LAN, Tailscale, or a public name if the org adds one) | No | Yes |
-| What a phone may play | Everything the room has | Also sends the presentations tagged for the room, so they're on hand |
+| Remote links, for one room or a group, at whatever address the orchestrator is reached (LAN, Tailscale, or a public name if the org adds one) | No | Yes (built) |
+| What a phone may play | Everything the room has | Also sends the presentations tagged for the room, so they're on hand (not yet) |
 
 ## What this changes
 
@@ -66,5 +66,5 @@ plainly without it.
   other time".
 - The phone remote is built on the room first (pairing codes on a
   network that reaches the room), then the orchestrator's remote links
-  reuse the same page and API. This swaps steps 3 and 4 in
+  reuse the same page and API (both built). This swaps steps 3 and 4 in
   docs/design/remote.md.

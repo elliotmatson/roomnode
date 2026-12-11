@@ -123,12 +123,13 @@ func settingsGroups(secs []fleetapi.SectionSchema) []settingsGroup {
 type commandRow struct {
 	commandInfo
 	What, Result, Dot string
+	By                string // who asked, in words ("Sam's link")
 }
 
 func commandRows(cmds []commandInfo, titles map[string]string) []commandRow {
 	out := make([]commandRow, 0, len(cmds))
 	for _, c := range cmds {
-		r := commandRow{commandInfo: c, What: cmdLabel(c)}
+		r := commandRow{commandInfo: c, What: cmdLabel(c), By: byText(c.CreatedBy)}
 		if c.Type == fleetapi.CmdSetSection {
 			var a fleetapi.SetSectionArgs
 			json.Unmarshal(c.Args, &a)

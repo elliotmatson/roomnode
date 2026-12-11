@@ -389,6 +389,11 @@ func (c *Client) Run(ctx context.Context) {
 				if next > 0 {
 					wait = next
 				}
+				c.mu.Lock()
+				if time.Now().Before(c.watchUntil) {
+					wait = min(wait, watchedBeat) // someone is looking: keep it fresh
+				}
+				c.mu.Unlock()
 			}
 		}
 		t := time.NewTimer(wait)

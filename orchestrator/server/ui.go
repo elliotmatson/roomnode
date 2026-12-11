@@ -432,6 +432,11 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("POST /ui/devices/{id}/command", s.uiCommand)
 	h("POST /ui/devices/{id}/info", s.uiDeviceInfo)
 	h("POST /ui/devices/{id}/delete", s.uiDeviceDelete)
+	h("POST /ui/devices/{id}/links", s.uiLinkCreate)
+	h("POST /ui/devices/{id}/links/{lid}/revoke", s.uiLinkRevoke)
+	h("POST /ui/devices/{id}/links/revoke-all", s.uiLinkRevokeAll)
+	h("GET /ui/links", s.uiLinks)
+	h("POST /ui/links/{lid}/revoke", s.uiLinkRevoke)
 	h("GET /ui/devices/{id}/settings/{section}", s.uiSettings)
 	h("POST /ui/devices/{id}/settings/{section}", s.uiSettingsSave)
 	h("GET /ui/devices/{id}/layer", s.uiLayer)
@@ -521,7 +526,7 @@ func presView(p *fleetapi.PresentationStatus, source string) *presCard {
 	if p.Override != "" {
 		c.Override = p.Override
 		if p.By != "" {
-			c.Override += ", from " + p.By
+			c.Override += ", from " + byText(p.By)
 		}
 		if t, err := time.Parse(time.RFC3339, p.Until); err == nil {
 			c.Override += ", until " + t.Format("15:04")
@@ -596,6 +601,12 @@ type sectionLink struct {
 }
 
 func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
+	s.renderDevice(w, r, ss, "")
+}
+
+// renderDevice shows a room's page; newLink is a remote link just made,
+// shown once.
+func (s *Server) renderDevice(w http.ResponseWriter, r *http.Request, ss session, newLink string) {
 	id := r.PathValue("id")
 	d, err := s.deviceWithDesired(r.Context(), id)
 	if err != nil {
@@ -641,6 +652,9 @@ func (s *Server) uiDevice(w http.ResponseWriter, r *http.Request, ss session) {
 		"Running": runningVersion(d, x), "IdentifySeconds": identifySeconds,
 		"RoomPres": s.roomPresentations(r.Context(), d), "Pres": presView(d.Presentation, d.CurrentSource), "PresButtons": presButtons(d.Presentation),
 	}
+	rr := s.roomRemote(r.Context(), d)
+	p.D.(map[string]any)["Remote"] = map[string]any{"On": rr.On, "Links": s.roomLinkRows(r.Context(), d, rr.Zone), "New": newLink,
+		"Can": v.Can[fleetapi.CmdPresentation], "Scopes": s.linkScopes(r.Context(), d)}
 	s.render(w, http.StatusOK, "device", p)
 }
 

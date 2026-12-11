@@ -171,6 +171,16 @@
     });
   });
 
+  // Share buttons (phones): the native share sheet for a link.
+  document.querySelectorAll("[data-share]").forEach(function (b) {
+    var src = document.getElementById(b.getAttribute("data-share"));
+    if (!src || !navigator.share) return;
+    b.hidden = false;
+    b.addEventListener("click", function () {
+      navigator.share({ url: src.textContent.trim() }).catch(function () {});
+    });
+  });
+
   // Show / Hide a password.
   document.querySelectorAll("[data-showpw]").forEach(function (b) {
     var input = document.getElementById(b.getAttribute("data-showpw"));

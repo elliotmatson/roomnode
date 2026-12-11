@@ -1,0 +1,23 @@
+{{define "content"}}
+<div class="rn-head">
+  <h1>Remote links</h1>
+  <p>Links that let a phone control rooms, without an account. Make one from a room's page.</p>
+</div>
+<div class="rn-card">
+  {{- if .D}}
+  <div class="rn-scroll">
+  <table class="rn-table">
+    <thead><tr><th>For</th><th>Rooms</th><th>Ends</th><th>Made by</th><th></th></tr></thead>
+    <tbody>
+    {{- range .D}}
+    <tr><td>{{.Name}}{{if .Used}} <small class="rn-muted">opened</small>{{end}}</td><td>{{.What}}</td><td>{{.Until}}</td><td>{{.By}}</td>
+      <td><form class="inline" method="post" action="/ui/links/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="secondary small">Revoke</button></form></td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{- else}}
+  <p class="rn-muted">None.</p>
+  {{- end}}
+</div>
+{{end}}

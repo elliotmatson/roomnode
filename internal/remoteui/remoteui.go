@@ -74,6 +74,19 @@ type State struct {
 	Next          *Slide   `json:"next,omitempty"`
 	Until         string   `json:"until,omitempty"` // when access ends, in words
 	Preview       bool     `json:"preview,omitempty"`
+	// Rooms: for a link to several rooms, every room it reaches; RoomID is
+	// the one this state is for. The page sends it back as ?room= and in
+	// Request.Room.
+	Rooms  []Room `json:"rooms,omitempty"`
+	RoomID string `json:"room_id,omitempty"`
+}
+
+// Room is a room a group link reaches.
+type Room struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Playing string `json:"playing,omitempty"` // what's on screen, in words
+	Live    bool   `json:"live"`
 }
 
 // Source is one source the phone can pick.
@@ -179,6 +192,7 @@ type Request struct {
 	ID     string `json:"id,omitempty"`
 	For    string `json:"for,omitempty"` // minutes, "next" (schedule's next change) or "0"
 	Source string `json:"source,omitempty"`
+	Room   string `json:"room,omitempty"` // for a group link: which room
 }
 
 // Actions are the actions a phone may ask for.

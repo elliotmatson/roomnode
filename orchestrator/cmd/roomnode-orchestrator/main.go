@@ -6,6 +6,8 @@
 //	ROOMNODE_DATA                data directory for the SQLite DB and content (default ./data)
 //	ROOMNODE_PUBLIC_URL          how admins reach the UI, e.g. https://roomnode.example.ts.net
 //	                             (sets the sign-in callback and makes cookies Secure when https)
+//	ROOMNODE_REMOTE_URL          optional public address for remote links only, e.g. https://remote.example.org;
+//	                             that host then serves only /r/ (docs/design/remote.md)
 //	ROOMNODE_ADMIN_PASSWORD      admin password (or ROOMNODE_ADMIN_PASSWORD_FILE, e.g. a Docker secret);
 //	                             optional when single sign-on is set, and then a break-glass login
 //	ROOMNODE_TLS_CERT / _KEY     serve HTTPS when both are set (otherwise HTTP; put a TLS proxy in front)
@@ -71,6 +73,7 @@ func main() {
 		listen    = flag.String("listen", env("ROOMNODE_LISTEN", ":8443"), "listen address")
 		data      = flag.String("data", env("ROOMNODE_DATA", "./data"), "data directory")
 		publicURL = flag.String("public-url", env("ROOMNODE_PUBLIC_URL", ""), "URL admins use to reach the orchestrator")
+		remoteURL = flag.String("remote-url", env("ROOMNODE_REMOTE_URL", ""), "optional public address for remote links only")
 		pwFile    = flag.String("admin-password-file", env("ROOMNODE_ADMIN_PASSWORD_FILE", ""), "file holding the admin password")
 		tlsCert   = flag.String("tls-cert", env("ROOMNODE_TLS_CERT", ""), "TLS certificate (PEM)")
 		tlsKey    = flag.String("tls-key", env("ROOMNODE_TLS_KEY", ""), "TLS key (PEM)")
@@ -131,6 +134,7 @@ func main() {
 		ContentDir:     filepath.Join(*data, "content"),
 		AdminPassword:  pw,
 		PublicURL:      *publicURL,
+		RemoteURL:      *remoteURL,
 		OIDC:           oidc,
 		PollSeconds:    *poll,
 		TrustedProxies: trusted,

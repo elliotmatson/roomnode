@@ -95,6 +95,17 @@ type PresentationStatus struct {
 	// Local lists the room's own presentations (made on its dashboard),
 	// which Play can choose too.
 	Local []PresentationRef `json:"local,omitempty"`
+	// Slide and Next: the slide on screen and the one after it, for the
+	// phone remote.
+	Slide     *SlideStatus `json:"slide,omitempty"`
+	NextSlide *SlideStatus `json:"next_slide,omitempty"`
+}
+
+// SlideStatus is a slide as the phone remote shows it.
+type SlideStatus struct {
+	Label  string `json:"label"` // "2 of 8 · Picture"
+	Number int    `json:"number"`
+	Count  int    `json:"count"`
 }
 
 // PresentationRef names a presentation.

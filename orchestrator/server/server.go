@@ -39,7 +39,12 @@ type Options struct {
 	// PublicURL is how admins reach the orchestrator, e.g.
 	// https://roomnode.example.ts.net. It sets the OIDC callback URL and,
 	// when https, marks cookies Secure even if TLS ends at a proxy.
-	PublicURL     string
+	PublicURL string
+	// RemoteURL is the public address remote links use, e.g.
+	// https://remote.example.org (docs/design/remote.md). When set, that
+	// host serves only /r/ and every other host refuses /r/. Empty: links
+	// use PublicURL and /r/ is served on every host.
+	RemoteURL     string
 	OIDC          *OIDCConfig // optional single sign-on
 	PollSeconds   int         // heartbeat interval suggested to devices (default 30)
 	AdminTokenTTL time.Duration
@@ -62,11 +67,20 @@ type Server struct {
 	guard   *loginGuard
 	trusted []netip.Prefix
 	pages   map[string]*template.Template
+
+	linkLimit *linkLimiter
 }
 
 // New opens the database and returns a Server.
 func New(opts Options) (*Server, error) {
 	opts.PublicURL = strings.TrimRight(opts.PublicURL, "/")
+	opts.RemoteURL = strings.TrimRight(opts.RemoteURL, "/")
+	if opts.RemoteURL != "" {
+		u, err := url.Parse(opts.RemoteURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return nil, fmt.Errorf("remote URL %q: want https://host", opts.RemoteURL)
+		}
+	}
 	if opts.AdminPassword == "" && opts.OIDC == nil {
 		return nil, errors.New("set an admin password, single sign-on (OIDC), or both")
 	}
@@ -82,7 +96,8 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	s := &Server{opts: opts, log: opts.Logger, now: opts.Now, hub: newHub(), guard: newLoginGuard(opts.Now), trusted: opts.TrustedProxies}
+	s := &Server{opts: opts, log: opts.Logger, now: opts.Now, hub: newHub(), guard: newLoginGuard(opts.Now), trusted: opts.TrustedProxies,
+		linkLimit: newLinkLimiter(opts.Now)}
 	if s.trusted == nil {
 		s.trusted = defaultTrustedProxies
 	}
@@ -168,7 +183,8 @@ func (s *Server) Handler() http.Handler {
 	a("POST /api/v1/rollouts/{id}/halt", s.haltRollout)
 
 	s.uiRoutes(mux)
-	return s.deadlines(mux)
+	s.remoteRoutes(mux)
+	return s.byHost(s.deadlines(mux))
 }
 
 // Per-request I/O deadlines. The server has only a header timeout (devices
@@ -661,6 +677,7 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
 func (s *Server) removeDevice(ctx context.Context, id string) {
 	s.db.ExecContext(ctx, `DELETE FROM devices WHERE id=?`, id)
 	s.db.ExecContext(ctx, `DELETE FROM commands WHERE device_id=?`, id)
+	s.db.ExecContext(ctx, `DELETE FROM remote_links WHERE kind='room' AND target=?`, id)
 	s.hub.forget(id)
 }
 

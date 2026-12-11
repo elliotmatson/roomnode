@@ -8,8 +8,9 @@ this slide, switch to the laptop) without an orchestrator account, and hand
 it back to the schedule afterwards.
 
 Status: agreed, revised after looking at Renewed Vision's ProDisplay.
-Steps 1 to 3 (overrides on the room, the orchestrator's controls, and the
-phone remote on the room) are built; the rest is being built in the order at the end. The remote follows
+Steps 1 to 4 (overrides on the room, the orchestrator's controls, the
+phone remote on the room, and remote links) are built, except sending
+rooms the presentations tagged for them, which is next. The remote follows
 docs/design/rooms-first.md: it works with the room alone, and the
 orchestrator adds links that work from anywhere and links for a group of
 rooms.
@@ -124,8 +125,10 @@ the orchestrator (links) it is `/r/api/…`: the orchestrator checks the link,
 sends the action to the room as a `presentation` command over the command
 channel (rooms hold it open, so it arrives within a second) and answers
 from the room's latest heartbeat and preview. The room reports what the
-phone needs (next slide, the presentations it has, their tags) in its
-heartbeat, so both servers give the same answer. While a remote page is open
+phone needs (the slide on screen and the next one, the presentations it
+has) in its heartbeat, so both servers give the same answer; while a phone
+or admin is watching, the room sends it every 5 seconds, and right after a
+remote command. Slide thumbnails show on the room's page only. While a remote page is open
 the room counts as watched, so its picture refreshes every 4 s.
 
 ## Addresses
@@ -205,12 +208,12 @@ orchestrator answers on two names:
    code on the TV, a cookie for the phone until the end of the day).
 4. Remote links on the orchestrator: the same page at `/r/`, links for one
    room or a group, link lists and Revoke, host routing and
-   the optional `ROOMNODE_REMOTE_URL`, presentations tagged for a room sent
-   to it, and a guide for adding a public remote address (Cloudflare as the
-   example).
+   the optional `ROOMNODE_REMOTE_URL`, and a guide for adding a public
+   remote address (Cloudflare as the example). Built. Still to do:
+   presentations tagged for a room sent to it, so Play lists them.
 
 Alongside, in the room first (docs/design/rooms-first.md): manual advance
-presentations and placeholder slides. The room's own schedule is built.
+presentations, placeholder slides and the room's own schedule, all built.
 
 ## Not in phase 3
 

@@ -275,6 +275,14 @@ func main() {
 					out.Local = append(out.Local, fleetapi.PresentationRef{ID: p.ID, Name: p.Name})
 				}
 			}
+			slide := func(s *remoteui.Slide) *fleetapi.SlideStatus {
+				if s == nil {
+					return nil
+				}
+				return &fleetapi.SlideStatus{Label: s.Label, Number: s.Number, Count: s.Count}
+			}
+			rs := ctl.State(roomZone())
+			out.Slide, out.NextSlide = slide(rs.Slide), slide(rs.Next)
 			return out
 		},
 		Addons: func() map[string]string {
