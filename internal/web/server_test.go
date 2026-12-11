@@ -672,8 +672,8 @@ func TestDisplayGroupPages(t *testing.T) {
 	// Rotation is a select of numbers and comes back as a number.
 	_, body = e.do("GET", "/display/output", nil, nil)
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
-		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}})
-	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror {
+		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}, "audio_output": {""}, "volume": {"80"}})
+	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror || g.Volume != 80 {
 		t.Fatalf("output: %d %s", resp.StatusCode, body)
 	}
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {csrf}, "section": {"display"}, "group": {"output"},

@@ -57,8 +57,14 @@ func TestPresentationStream(t *testing.T) {
 	h := m.Handler()
 	get := httptest.NewRecorder()
 	h.ServeHTTP(get, httptest.NewRequest("GET", "http://127.0.0.1/presentation/now", nil))
-	if !strings.Contains(get.Body.String(), `"stream":"`+u+`"`) {
+	if !strings.Contains(get.Body.String(), `"stream":"`+u+`"`) || !strings.Contains(get.Body.String(), `"sound":false`) {
 		t.Fatalf("now: %s", get.Body)
+	}
+	pres.set(&presentation.Now{Item: presentation.Item{Slide: presentation.Slide{Type: presentation.TypeStream, URL: u, Sound: true}}, Key: "k"})
+	get = httptest.NewRecorder()
+	h.ServeHTTP(get, httptest.NewRequest("GET", "http://127.0.0.1/presentation/now", nil))
+	if !strings.Contains(get.Body.String(), `"sound":true`) {
+		t.Fatalf("a stream with sound: %s", get.Body)
 	}
 	post := func(ctype, body string) {
 		r := httptest.NewRequest("POST", "http://127.0.0.1/presentation/stream", strings.NewReader(body))

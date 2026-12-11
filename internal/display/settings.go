@@ -28,6 +28,10 @@ type Settings struct {
 	// VideoSink is how AirPlay and NDI video is drawn: "" (automatic,
 	// glimagesink), "gl" (glimagesink) or "wayland" (waylandsink).
 	VideoSink string `json:"video_sink"`
+	// AudioOutput is where sound goes (an audio.Output key); "" leaves
+	// it to the sound server. Volume is in percent.
+	AudioOutput string `json:"audio_output"`
+	Volume      int    `json:"volume"`
 
 	WebURL string `json:"web_url"`
 	// WebZoom is the Web page's zoom in percent (100 = as designed).
@@ -101,6 +105,7 @@ func DefaultSettings() Settings {
 		AirPlayOverride:  true,
 		AirPlayFPS:       30,
 		WebZoom:          100,
+		Volume:           100,
 		IdleShowInfo:     true,
 	}
 }
@@ -179,6 +184,13 @@ func (s Settings) Validate() error {
 	if s.AirPlayPIN != "" && !pinRE.MatchString(s.AirPlayPIN) {
 		errs = append(errs, errors.New("the AirPlay code must be 4 digits"))
 	}
+	if s.Volume < 0 || s.Volume > 100 {
+		errs = append(errs, errors.New("volume must be 0 to 100%"))
+	}
+	if len(s.AudioOutput) > 300 || strings.ContainsFunc(s.AudioOutput, func(r rune) bool { return r < ' ' || r == 0x7f }) ||
+		(s.AudioOutput != "" && !strings.HasPrefix(s.AudioOutput, "profile:") && !strings.HasPrefix(s.AudioOutput, "sink:")) {
+		errs = append(errs, errors.New("unknown sound output"))
+	}
 	if s.AirPlayFPS < 0 || s.AirPlayFPS > 120 {
 		errs = append(errs, errors.New("AirPlay frame rate must be between 0 and 120"))
 	}
@@ -236,6 +248,9 @@ func parseSettings(raw json.RawMessage) (Settings, error) {
 	}
 	if _, set := keys["idle_calendar_on"]; !set {
 		s.IdleCalendarOn = s.IdleCalendar != ""
+	}
+	if _, set := keys["volume"]; !set {
+		s.Volume = 100
 	}
 	if _, set := keys["web_zoom"]; !set || s.WebZoom == 0 {
 		s.WebZoom = 100
@@ -310,6 +325,21 @@ func BackgroundPreset(v string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// audioChoices is Automatic, the outputs that can play now, and the one
+// chosen before if it isn't there now (a screen unplugged).
+func (m *Manager) audioChoices() []config.Option {
+	out := []config.Option{{Value: "", Label: "Automatic"}}
+	if m.opt.Audio != nil {
+		for _, o := range m.opt.Audio.Outputs() {
+			out = append(out, config.Option{Value: o.Key, Label: o.Label})
+		}
+	}
+	if cur := m.settings().AudioOutput; cur != "" && !slices.ContainsFunc(out, func(o config.Option) bool { return o.Value == cur }) {
+		out = append(out, config.Option{Value: cur, Label: "Not connected: " + cur[strings.LastIndexAny(cur, ":/")+1:]})
+	}
+	return out
 }
 
 // resolutionChoices is Automatic, the screen's modes, and a mode set
@@ -433,6 +463,8 @@ func (m *Manager) Fields() []config.Field {
 			Help: "Left to right, for rear projection."},
 		{Group: GroupOutput, Key: "flip_vertical", Label: "Flip vertically", Type: "bool",
 			Help: "Top to bottom, for a projector mounted upside down without its own setting."},
+		{Group: GroupOutput, Key: "audio_output", Label: "Sound output", Type: "select", Choices: m.audioChoices()},
+		{Group: GroupOutput, Key: "volume", Label: "Volume (%)", Type: "int", Min: config.Int(0), Max: config.Int(100), Required: true},
 		// video_sink and output stay settable through the API and config
 		// file: OpenGL works on every device so far, and one screen is all
 		// a roomnode drives.

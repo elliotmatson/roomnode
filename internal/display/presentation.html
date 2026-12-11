@@ -26,12 +26,12 @@ function report(url, error) {
 
 const mediaErrors = {2: 'network error', 3: "the video couldn't be decoded", 4: "the address doesn't give a stream this room can play"};
 
-// A live HLS stream, muted. While it fails it says so, shows black and
+// A live HLS stream, muted unless the slide has sound. While it fails it says so, shows black and
 // tries again every 10 seconds; once it plays it says that too.
 function makeStream(item) {
   const el = document.createElement('video');
   el.className = 'layer';
-  el.muted = true; el.playsInline = true; el.autoplay = true;
+  el.muted = !item.sound; el.playsInline = true; el.autoplay = true;
   el.dataset.stream = item.stream;
   const url = item.stream;
   if (!el.canPlayType('application/vnd.apple.mpegurl')) {
@@ -131,6 +131,7 @@ async function tick() {
       // Pause holds a video on its frame; Resume carries on from there. A
       // stream is live: it only stops and starts.
       if (front && front.dataset.stream) {
+        front.muted = !now.sound;
         if (now.paused && !front.paused) front.pause();
         else if (!now.paused && front.paused) front.play().catch(() => {});
       } else if (front && front.tagName === 'VIDEO') {

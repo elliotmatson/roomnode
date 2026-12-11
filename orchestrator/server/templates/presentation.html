@@ -35,6 +35,12 @@
           <option value="stretch"{{if eq .Fit "stretch"}} selected{{end}}>Stretch</option>
         </select>
         {{- end}}
+        {{- if eq .Type "stream"}}
+        <select name="sound" aria-label="Sound for slide {{inc .Index}}">
+          <option value=""{{if not .Sound}} selected{{end}}>Muted</option>
+          <option value="1"{{if .Sound}} selected{{end}}>Sound on</option>
+        </select>
+        {{- end}}
         <button type="submit" class="secondary small">Save</button></form>{{end}}</td>
       <td><div class="rn-slide-row">
         {{- if gt .Index 0}}<form class="inline" method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="up"><input type="hidden" name="i" value="{{.Index}}"><button type="submit" class="secondary small" aria-label="Move slide {{inc .Index}} up">Up</button></form>{{end}}

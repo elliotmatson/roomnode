@@ -108,7 +108,7 @@ Each source has its own page under **Sources**:
   someone presses Next (on a phone, the dashboard or the orchestrator); it
   starts at the first picture each time the presentation comes on.
   **Add stream** adds a live HLS stream (an address ending in `.m3u8`),
-  shown muted; if it won't play, the screen shows black and the problem is
+  muted until you set its **Sound** to **Sound on**; if it won't play, the screen shows black and the problem is
   listed at the top of the Presentations page.
   **Add placeholder** holds a place for a picture you don't have yet,
   with a note saying what it will be; the screen skips it until **Add
@@ -157,7 +157,11 @@ Each source has its own page under **Sources**:
   colours.
 - **Output**: the **Resolution** (from the list of modes the TV reports, or
   Automatic), **Rotation** (including portrait), **Flip horizontally** (left to
-  right, for rear projection) and **Flip vertically** (top to bottom). The old
+  right, for rear projection) and **Flip vertically** (top to bottom).
+  **Sound output** picks where sound goes: the TV over HDMI, the headphone
+  jack, or a network output; **Automatic** leaves it to the device, which
+  usually picks the TV. **Volume** is the device's own level (100% leaves
+  the TV's volume in charge). The old
   picture stays up until the new one is ready: a web page is shown once it has
   loaded (or after 15 seconds).
 

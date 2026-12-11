@@ -10,7 +10,7 @@ import (
 )
 
 // TypeStream is a live HLS stream (URL, usually ending in .m3u8), played
-// muted in the presentation page.
+// in the presentation page: muted unless the slide has Sound.
 const TypeStream = "stream"
 
 // ErrStreamURL: a stream needs an http or https address.

@@ -28,6 +28,7 @@ import (
 
 	"github.com/elliotmatson/roomnode/internal/addons"
 	"github.com/elliotmatson/roomnode/internal/addons/ndi"
+	"github.com/elliotmatson/roomnode/internal/audio"
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/birddog"
 	"github.com/elliotmatson/roomnode/internal/calendar"
@@ -171,7 +172,9 @@ func main() {
 	})
 	lib.SetKeepFree(pres.Reserve)
 	if *switchCmd == "native" {
-		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres})
+		snd := audio.New(log.With("component", "audio"))
+		go snd.Loop(ctx)
+		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres, Audio: snd})
 		mgr = sources.NewManager(dm)
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})

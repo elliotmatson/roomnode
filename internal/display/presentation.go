@@ -126,6 +126,7 @@ func (m *Manager) presentationNow(w http.ResponseWriter, r *http.Request) {
 	}
 	if n.Type == presentation.TypeStream {
 		out["stream"] = n.URL
+		out["sound"] = n.Sound
 	}
 	if n.Next != nil {
 		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next), Fit: n.Next.Fit}

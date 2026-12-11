@@ -60,7 +60,8 @@ and videos from **Content**, web pages, and NDI sources.
    shows for its seconds; left blank, a picture, web page, stream or NDI
    source shows for 10 seconds and a video for its own length. **Add a
    stream** shows a live HLS stream (an address ending in `.m3u8`, from
-   your encoder or streaming service), muted. A stream that won't play
+   your encoder or streaming service), muted unless you set its **Sound**
+   to **Sound on**. A stream that won't play
    shows black, is listed under the room's problems, and is tried again
    every 10 seconds.
    **Add a placeholder** holds a place for a slide not made yet, with a

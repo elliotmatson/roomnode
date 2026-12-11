@@ -41,7 +41,8 @@ the presentations that room needs:
 - Types are `image`, `video`, `web`, `ndi`, `stream` and `placeholder`.
   Anything else is skipped, so later types don't break older devices.
 - A `stream` slide is a live HLS stream (`url`, usually ending in `.m3u8`).
-  The presentation page plays it muted, with the browser's own HLS
+  The presentation page plays it muted unless the slide has `"sound": true`,
+  with the browser's own HLS
   playback, and takes its `fit`. Without seconds it shows for the
   presentation's seconds per picture, like a web page. When it can't play,
   the page shows black, tries again every 10 seconds and tells roomnoded

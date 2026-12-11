@@ -43,6 +43,7 @@ type presSlide struct {
 	Source  string  `json:"source,omitempty"`  // NDI source name
 	Seconds float64 `json:"seconds,omitempty"` // 0: a picture's default, a video's length
 	Fit     string  `json:"fit,omitempty"`     // media: roompres.Fit*; "" uses the presentation's
+	Sound   bool    `json:"sound,omitempty"`   // stream: play its sound (else muted)
 }
 
 const (
@@ -370,6 +371,9 @@ func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 			if sl.Fit != "" {
 				m["fit"] = sl.Fit
 			}
+			if sl.Sound {
+				m["sound"] = true
+			}
 		case slidePlaceholder:
 			m["type"], m["content"] = roompres.TypePlaceholder, sl.Content
 		default:
@@ -622,6 +626,9 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 		pr.Slides[idx].Seconds = sec
 		if t := pr.Slides[idx].Type; t == slideMedia || t == slideStream {
 			pr.Slides[idx].Fit = roompres.CleanFit(r.FormValue("fit"))
+		}
+		if pr.Slides[idx].Type == slideStream {
+			pr.Slides[idx].Sound = r.FormValue("sound") != ""
 		}
 	case "up", "down":
 		j := idx - 1

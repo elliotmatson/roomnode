@@ -193,6 +193,20 @@ func (p *Player) SetSlideFit(id string, i int, fit string) error {
 	})
 }
 
+// SetSlideSound turns a stream slide's sound on or off.
+func (p *Player) SetSlideSound(id string, i int, on bool) error {
+	return p.updateLocal(id, func(pr *Presentation) error {
+		if i < 0 || i >= len(pr.Slides) {
+			return ErrNoSlide
+		}
+		if pr.Slides[i].Type != TypeStream {
+			return errors.New("only streams have a sound setting")
+		}
+		pr.Slides[i].Sound = on
+		return nil
+	})
+}
+
 // DeleteLocal removes a presentation of the room's own. Its pictures are
 // deleted once no presentation uses them.
 func (p *Player) DeleteLocal(id string) error {

@@ -276,6 +276,16 @@ func TestStreamOnRoomPage(t *testing.T) {
 	if !strings.Contains(body, "Stream · live.example") || strings.Contains(body, "data-carousel") {
 		t.Fatal("stream not listed, or a picture preview with no pictures")
 	}
+	if !strings.Contains(body, `<option value="" selected>Muted</option>`) {
+		t.Error("a new stream isn't muted")
+	}
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"sound"}, "slide": {"0"}, "sound": {"1"}})
+	if pr, _ := pres.Local(id); !pr.Slides[0].Sound {
+		t.Fatal("sound not saved")
+	}
+	if _, body = e.do("GET", page, nil, nil); !strings.Contains(body, `<option value="1" selected>Sound on</option>`) {
+		t.Error("the page doesn't show the sound on")
+	}
 	_, list := e.do("GET", "/display/presentations", nil, nil)
 	if !strings.Contains(list, "used by presentations") {
 		t.Error("Storage doesn't count presentations")

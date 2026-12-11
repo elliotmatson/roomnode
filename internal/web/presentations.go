@@ -41,6 +41,7 @@ type Presentations interface {
 	SlideOff(id string, i int, off bool) error
 	SetFit(id, fit string) error
 	SetSlideFit(id string, i int, fit string) error
+	SetSlideSound(id string, i int, on bool) error
 	Status() any
 	Reserve() int64
 	SetReserve(bytes int64) error
@@ -151,6 +152,8 @@ type presSlideView struct {
 	URL  string
 	Fits bool   // has a scaling (pictures, videos, streams)
 	Fit  string // "" uses the presentation's
+	// Stream and Sound: a stream slide, and whether it plays its sound.
+	Stream, Sound bool
 }
 
 // presView is one of the room's own presentations, on its page.
@@ -181,6 +184,7 @@ func (s *Server) presView(pr presentation.Presentation) *presView {
 		switch sl.Type {
 		case presentation.TypeStream:
 			sv.Box, sv.Name, sv.URL = "Stream", presentation.StreamHost(sl.URL), sl.URL
+			sv.Stream, sv.Sound = true, sl.Sound
 		case presentation.TypeWeb:
 			sv.Box, sv.Name, sv.URL, sv.Fits = "Web page", presentation.StreamHost(sl.URL), sl.URL, false
 		case presentation.TypeNDI:
@@ -428,6 +432,9 @@ func (s *Server) localPresentationSubmit(w http.ResponseWriter, r *http.Request)
 		}
 	case "fit":
 		err = s.o.Presentations.SetSlideFit(id, slide, r.PostFormValue("fit"))
+		msg = ""
+	case "sound":
+		err = s.o.Presentations.SetSlideSound(id, slide, r.PostFormValue("sound") != "")
 		msg = ""
 	case "placeholder":
 		err = s.o.Presentations.AddPlaceholder(id, r.PostFormValue("note"))

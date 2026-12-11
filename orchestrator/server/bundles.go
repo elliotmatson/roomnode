@@ -155,7 +155,7 @@ func (s *Server) uiPresentationImport(w http.ResponseWriter, r *http.Request, ss
 		case roompres.TypeWeb:
 			ps.Type, ps.URL = slideWeb, sl.URL
 		case roompres.TypeStream:
-			ps.Type, ps.URL = slideStream, sl.URL
+			ps.Type, ps.URL, ps.Sound = slideStream, sl.URL, sl.Sound
 		case roompres.TypeNDI:
 			ps.Type, ps.Source = slideNDI, sl.Source
 		case roompres.TypePlaceholder:

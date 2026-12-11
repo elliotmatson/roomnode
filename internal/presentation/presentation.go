@@ -63,6 +63,9 @@ type Slide struct {
 	// Size is a picture or video's size in bytes, as the orchestrator
 	// knows it; 0 when not sent. The room checks its free space with it.
 	Size int64 `json:"size,omitempty"`
+	// Sound plays a stream's sound; streams are muted without it.
+	// Videos always play theirs.
+	Sound bool `json:"sound,omitempty"`
 }
 
 // Presentation is an ordered list of slides.

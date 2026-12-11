@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elliotmatson/roomnode/internal/audio"
 	"github.com/elliotmatson/roomnode/internal/players"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/sway"
@@ -65,8 +66,17 @@ type Options struct {
 	// Presentation is the assigned presentation, if the device has one
 	// (see internal/presentation).
 	Presentation Presentation
-	Log          *slog.Logger
-	Now          func() time.Time
+	// Audio chooses the sound output and volume (internal/audio).
+	Audio Audio
+	Log   *slog.Logger
+	Now   func() time.Time
+}
+
+// Audio is where the display settings' sound output and volume go.
+type Audio interface {
+	Set(key string, volume int)
+	Outputs() []audio.Output
+	Status() audio.Status
 }
 
 // Manager drives the screen. It implements sources.Switcher (Show,
@@ -992,6 +1002,9 @@ func (m *Manager) Set(raw json.RawMessage) error {
 	}
 	prev := m.set
 	m.set, m.rules = s, rulesFor(s)
+	if m.opt.Audio != nil && (prev.AudioOutput != s.AudioOutput || prev.Volume != s.Volume) {
+		m.opt.Audio.Set(s.AudioOutput, s.Volume)
+	}
 	if !m.started {
 		return nil
 	}
@@ -1025,6 +1038,7 @@ type State struct {
 	Reason   string                    `json:"reason"`
 	Override bool                      `json:"airplay_override"`
 	Players  map[string]players.Status `json:"players"`
+	Audio    *audio.Status             `json:"audio,omitempty"`
 	Error    string                    `json:"error,omitempty"`
 }
 
@@ -1038,6 +1052,10 @@ func (m *Manager) Status() any {
 	}
 	if m.lastErr != nil {
 		st.Error = m.lastErr.Error()
+	}
+	if m.opt.Audio != nil {
+		a := m.opt.Audio.Status()
+		st.Audio = &a
 	}
 	return st
 }
