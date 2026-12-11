@@ -363,7 +363,7 @@ func (s *Server) deleteTag(ctx context.Context, name string) error {
 		}
 		return nil
 	}
-	for _, t := range [][3]string{{"devices", "id", "groups_json"}, {"profiles", "id", "tags_json"}, {"enrollment_tokens", "id", "groups_json"}} {
+	for _, t := range [][3]string{{"devices", "id", "groups_json"}, {"profiles", "id", "tags_json"}, {"enrollment_tokens", "id", "groups_json"}, {"presentations", "id", "tags_json"}} {
 		if err := strip(t[0], t[1], t[2]); err != nil {
 			return err
 		}

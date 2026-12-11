@@ -72,6 +72,25 @@
 </div>
 
 <div class="rn-card narrow">
+  <h2>Tags</h2>
+  {{- if .D.Tags}}
+  <form method="post" action="{{$act}}">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="tags">
+    <fieldset class="rn-field rn-plainset">
+      <legend class="rn-offscreen">Tags</legend>
+      {{- range .D.Tags}}
+      <label class="rn-check"><input type="checkbox" name="tag" value="{{.Name}}"{{if .Member}} checked{{end}}> {{.Name}}</label>
+      {{- end}}
+    </fieldset>
+    <button type="submit" class="secondary small">Save</button>
+  </form>
+  <p class="rn-help">Rooms with one of these tags get it ahead of time, so their phone remote and dashboard can play it.</p>
+  {{- else}}
+  <p class="rn-muted">No tags yet. Add them in <a href="/ui/tags">Tags</a>.</p>
+  {{- end}}
+</div>
+
+<div class="rn-card narrow">
   <h2>Presentation</h2>
   <form method="post" action="{{$act}}" class="rn-field">
     <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="rename">

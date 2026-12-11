@@ -68,6 +68,10 @@ playing if the orchestrator goes offline. Rooms playing the same
 presentation stay on the same slide. To show something else, pick another
 source; pick **Presentation** again to go back.
 
+To have a presentation on hand without scheduling it, tick tags under
+**Tags** on its page. Rooms with one of those tags download it, and their
+phone remote, dashboard and page here can play it for a while.
+
 ### Schedules
 
 Under **Schedule** on the same card, add lines that play another

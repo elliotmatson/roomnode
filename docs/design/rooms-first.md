@@ -55,7 +55,7 @@ plainly without it.
 | Phone remote page and API | Serves them; pairing by QR code on the TV | Serves the same page for remote links, relays commands |
 | Phone remote setting | On/off, enforced here | Can turn it on for many rooms |
 | Remote links, for one room or a group, at whatever address the orchestrator is reached (LAN, Tailscale, or a public name if the org adds one) | No | Yes (built) |
-| What a phone may play | Everything the room has | Also sends the presentations tagged for the room, so they're on hand (not yet) |
+| What a phone may play | Everything the room has | Also sends the presentations tagged for the room, so they're on hand (built) |
 
 ## What this changes
 

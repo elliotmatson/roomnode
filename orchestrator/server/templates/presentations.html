@@ -7,13 +7,14 @@
   {{- if .D}}
   <div class="rn-scroll">
   <table class="rn-table">
-    <thead><tr><th>Presentation</th><th>Slides</th><th>Playing in</th><th>Changed</th></tr></thead>
+    <thead><tr><th>Presentation</th><th>Slides</th><th>Playing in</th><th>Tags</th><th>Changed</th></tr></thead>
     <tbody>
     {{- range .D}}
     <tr>
       <td><a href="/ui/presentations/{{.ID}}"><b>{{.Name}}</b></a></td>
       <td>{{len .Slides}}</td>
       <td>{{if .Users}}{{join .Users ", "}}{{else}}<span class="rn-muted">no rooms</span>{{end}}</td>
+      <td>{{if .Tags}}{{join .Tags ", "}}{{end}}</td>
       <td>{{when .UpdatedAt}}</td>
     </tr>
     {{- end}}

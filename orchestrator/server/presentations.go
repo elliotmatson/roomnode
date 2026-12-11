@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,9 +49,12 @@ const slideMedia = "media"
 const presNotSet = "-"
 
 type presentation struct {
-	ID        string
-	Name      string
-	Slides    []presSlide
+	ID     string
+	Name   string
+	Slides []presSlide
+	// Tags: rooms with one of them get it ahead of time, so a phone or
+	// the room can play it, even when nothing schedules it there.
+	Tags      []string
 	UpdatedAt time.Time
 }
 
@@ -61,7 +65,7 @@ const (
 )
 
 func (s *Server) listPresentations(ctx context.Context) ([]presentation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,slides_json,updated_at FROM presentations ORDER BY name COLLATE NOCASE, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,slides_json,tags_json,updated_at FROM presentations ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -79,31 +83,36 @@ func (s *Server) listPresentations(ctx context.Context) ([]presentation, error) 
 
 func scanPresentation(sc interface{ Scan(...any) error }) (presentation, error) {
 	var p presentation
-	var slides string
+	var slides, tags string
 	var up int64
-	if err := sc.Scan(&p.ID, &p.Name, &slides, &up); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &slides, &tags, &up); err != nil {
 		return p, err
 	}
 	json.Unmarshal([]byte(slides), &p.Slides)
+	json.Unmarshal([]byte(tags), &p.Tags)
 	p.UpdatedAt = time.Unix(up, 0)
 	return p, nil
 }
 
 func (s *Server) loadPresentation(ctx context.Context, id string) (presentation, error) {
-	return scanPresentation(s.db.QueryRowContext(ctx, `SELECT id,name,slides_json,updated_at FROM presentations WHERE id=?`, id))
+	return scanPresentation(s.db.QueryRowContext(ctx, `SELECT id,name,slides_json,tags_json,updated_at FROM presentations WHERE id=?`, id))
 }
 
 func (s *Server) savePresentation(ctx context.Context, p presentation) error {
 	if p.Slides == nil {
 		p.Slides = []presSlide{}
 	}
+	if p.Tags == nil {
+		p.Tags = []string{}
+	}
 	b, err := json.Marshal(p.Slides)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO presentations(id,name,slides_json,updated_at) VALUES(?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, slides_json=excluded.slides_json, updated_at=excluded.updated_at`,
-		p.ID, p.Name, string(b), s.now().Unix())
+	t, _ := json.Marshal(p.Tags)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO presentations(id,name,slides_json,tags_json,updated_at) VALUES(?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, slides_json=excluded.slides_json, tags_json=excluded.tags_json, updated_at=excluded.updated_at`,
+		p.ID, p.Name, string(b), string(t), s.now().Unix())
 	return err
 }
 
@@ -148,13 +157,25 @@ func mediaKind(contentType string) string {
 // what the room needs to play it. Every room gets the section, so a room
 // stops playing when its presentation is unassigned or deleted. Slides
 // whose file is missing or can't be shown are left out.
-func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) error {
+func (s *Server) expandPresentation(ctx context.Context, doc map[string]any, roomTags []string) error {
 	choice := layerChoice(doc)
 	// Every key is always sent: rooms lay a pushed section over what they
 	// have, so a missing "schedule" would leave an old one in place.
 	out := map[string]any{"playing": "", "schedule": []roompres.Entry{}, "presentations": []any{}}
 	doc["presentation"] = out
-	if choice.Playing == "" && len(choice.Schedule) == 0 {
+	var tagged []string // presentations tagged for the room
+	if len(roomTags) > 0 {
+		all, err := s.listPresentations(ctx)
+		if err != nil {
+			return err
+		}
+		for _, p := range all {
+			if slices.ContainsFunc(p.Tags, func(t string) bool { return slices.Contains(roomTags, t) }) {
+				tagged = append(tagged, p.ID)
+			}
+		}
+	}
+	if choice.Playing == "" && len(choice.Schedule) == 0 && len(tagged) == 0 {
 		return nil
 	}
 	files, err := s.listContent(ctx)
@@ -200,6 +221,11 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any) err
 		}
 	}
 	out["schedule"] = sched
+	for _, id := range tagged { // on hand, not scheduled
+		if _, err := send(id); err != nil {
+			return err
+		}
+	}
 	if pres != nil {
 		out["presentations"] = pres
 	}
@@ -424,7 +450,15 @@ func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss sessi
 		rows[i] = row
 	}
 	p := s.page(r, ss, pr.Name, "presentations")
-	p.D = map[string]any{"P": pr, "Slides": rows, "Media": media, "Users": s.presentationUsers(r.Context(), pr.ID)}
+	type tagBox struct {
+		Name   string
+		Member bool
+	}
+	var tags []tagBox
+	for _, t := range s.tagNames(r.Context()) {
+		tags = append(tags, tagBox{t, slices.Contains(pr.Tags, t)})
+	}
+	p.D = map[string]any{"P": pr, "Slides": rows, "Media": media, "Users": s.presentationUsers(r.Context(), pr.ID), "Tags": tags}
 	s.render(w, http.StatusOK, "presentation", p)
 }
 
@@ -506,6 +540,14 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 		}
 		pr.Slides = append(pr.Slides[:idx], pr.Slides[idx+1:]...)
 		notice = "Slide removed."
+	case "tags":
+		pr.Tags = []string{}
+		known := s.tagNames(ctx)
+		for _, t := range r.Form["tag"] {
+			if slices.Contains(known, t) && !slices.Contains(pr.Tags, t) {
+				pr.Tags = append(pr.Tags, t)
+			}
+		}
 	case "delete":
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM presentations WHERE id=?`, pr.ID); err != nil {
 			s.internal(w, err)

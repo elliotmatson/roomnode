@@ -9,8 +9,7 @@ it back to the schedule afterwards.
 
 Status: agreed, revised after looking at Renewed Vision's ProDisplay.
 Steps 1 to 4 (overrides on the room, the orchestrator's controls, the
-phone remote on the room, and remote links) are built, except sending
-rooms the presentations tagged for them, which is next. The remote follows
+phone remote on the room, and remote links) are built. The remote follows
 docs/design/rooms-first.md: it works with the room alone, and the
 orchestrator adds links that work from anywhere and links for a group of
 rooms.
@@ -209,8 +208,9 @@ orchestrator answers on two names:
 4. Remote links on the orchestrator: the same page at `/r/`, links for one
    room or a group, link lists and Revoke, host routing and
    the optional `ROOMNODE_REMOTE_URL`, and a guide for adding a public
-   remote address (Cloudflare as the example). Built. Still to do:
-   presentations tagged for a room sent to it, so Play lists them.
+   remote address (Cloudflare as the example), and presentations tagged
+   for a room sent to it (a presentation's **Tags**), so Play lists them.
+   Built.
 
 Alongside, in the room first (docs/design/rooms-first.md): manual advance
 presentations, placeholder slides and the room's own schedule, all built.

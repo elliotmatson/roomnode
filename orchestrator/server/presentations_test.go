@@ -199,6 +199,7 @@ func TestGroupsMigrateToProfiles(t *testing.T) {
 		`DELETE FROM profiles`,
 		`INSERT INTO groups(name,priority,config_json) VALUES('Low',1,'{"display":{"rotation":90}}'),('High',10,'{"display":{"rotation":270}}'),('Empty',5,'{}')`,
 		`ALTER TABLE content DROP COLUMN media_json`,
+		`ALTER TABLE presentations DROP COLUMN tags_json`,
 		`PRAGMA user_version=3`,
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -231,4 +232,51 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A presentation tagged for a room is sent to it, unscheduled, and the
+// phone remote can play it.
+func TestTaggedPresentations(t *testing.T) {
+	h := newHarness(t)
+	kids := h.enroll(h.token(false, "kids"))
+	other := h.enroll(h.token(false))
+	h.upload("a.png", "image/png", tinyPNG())
+	resp, _ := h.ui("POST", "/ui/presentations", url.Values{"name": {"Welcome"}}, true)
+	at := resp.Header.Get("Location")
+	id := strings.TrimPrefix(at, "/ui/presentations/")
+	h.ui("POST", at, url.Values{"do": {"add"}, "type": {"media"}, "content": {"a.png"}}, true)
+	h.ui("POST", at, url.Values{"do": {"tags"}, "tag": {"kids", "nonsense"}}, true)
+	_, body := h.ui("GET", at, nil, false)
+	if !strings.Contains(body, `value="kids" checked`) || strings.Contains(body, "nonsense") {
+		t.Fatal("tags not saved, or an unknown tag kept")
+	}
+	sent := func(key string) map[string]any {
+		var dc fleetapi.DesiredConfig
+		h.do("GET", "/api/v1/device/config", key, nil, 200, &dc)
+		var doc map[string]any
+		json.Unmarshal(dc.Config, &doc)
+		return doc["presentation"].(map[string]any)
+	}
+	sec := sent(kids.APIKey)
+	pres := sec["presentations"].([]any)
+	if sec["playing"] != "" || len(sec["schedule"].([]any)) != 0 || len(pres) != 1 || pres[0].(map[string]any)["id"] != id {
+		t.Fatalf("kids room: %v", sec)
+	}
+	if _, err := roompres.Parse(mustJSON(t, sec)); err != nil {
+		t.Fatalf("rooms refuse it: %v", err)
+	}
+	if n := len(sent(other.APIKey)["presentations"].([]any)); n != 0 {
+		t.Fatalf("untagged room got %d", n)
+	}
+	d, _ := h.srv.loadDevice(t.Context(), kids.DeviceID)
+	if ps := h.srv.roomPresentations(t.Context(), d); len(ps) != 1 || ps[0].Name != "Welcome" {
+		t.Fatalf("phone can play: %v", ps)
+	}
+	// Deleting the tag takes it off the presentation.
+	if err := h.srv.deleteTag(t.Context(), "kids"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := h.srv.loadPresentation(t.Context(), id); len(p.Tags) != 0 {
+		t.Fatalf("tags after delete: %v", p.Tags)
+	}
 }
