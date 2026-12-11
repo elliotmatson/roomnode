@@ -1240,14 +1240,19 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 		mu sync.Mutex
 		wg sync.WaitGroup
 	)
+	// The list is built before any status is read, so the goroutines below
+	// write into a slice that no longer moves.
+	var secs []config.Section
 	for _, sec := range s.o.Store.Sections() {
 		if core[sec.Name()] {
 			continue
 		}
-		i := len(o.Services)
+		secs = append(secs, sec)
 		o.Services = append(o.Services, serviceJSON{Name: sec.Name(), Title: sec.Title(), Summary: summary(sec), Href: "/settings/" + sec.Name()})
+	}
+	for i, sec := range secs {
 		wg.Add(1)
-		go func(sec config.Section) {
+		go func(i int, sec config.Section) {
 			defer wg.Done()
 			st := sec.Status()
 			v := friendlyStatus(st)
@@ -1268,7 +1273,7 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 					o.Tailscale = v
 				}
 			}
-		}(sec)
+		}(i, sec)
 	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
