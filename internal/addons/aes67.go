@@ -162,7 +162,10 @@ context.objects = [
             priority.driver = 100000
             clock.name      = "clock.system.ptp0"
             clock.interface = "` + s.Port + `"
-            resync.ms       = 1.5
+            # PipeWire's default, not upstream AES67's 1.5: a NIC clock that
+            # runs fast or slow (the NUC's I218 as grandmaster) otherwise
+            # resets the follower before it learns the drift.
+            resync.ms       = 10
             object.export   = true
         }
     }
