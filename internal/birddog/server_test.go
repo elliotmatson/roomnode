@@ -57,7 +57,7 @@ func TestAboutLooksLikePlay(t *testing.T) {
 func TestListHasLocalAndNDISources(t *testing.T) {
 	s, _, _ := setup(t)
 	list := get(t, s.API(), "/List")
-	for _, want := range []string{"Idle", "AirPlay", "Web", "Slides", "CAM1 (Studio)", "PROPRES (Output)"} {
+	for _, want := range []string{"Idle", "AirPlay", "Web", "CAM1 (Studio)", "PROPRES (Output)"} {
 		if _, ok := list[want]; !ok {
 			t.Errorf("/List missing %q: %v", want, list)
 		}

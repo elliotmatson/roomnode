@@ -89,8 +89,8 @@ func kindLabel(k string) string {
 		return "NDI"
 	case "web":
 		return "Web page"
-	case "slides":
-		return "Slides"
+	case "presentation":
+		return "Presentation"
 	case "idle":
 		return "Idle screen"
 	}

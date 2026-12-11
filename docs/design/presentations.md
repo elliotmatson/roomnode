@@ -66,8 +66,35 @@ The display has one more source, **Presentation**. While it is selected:
   ready.
 - AirPlay and the other rules still take over as they do for any source.
 
-Nothing is downloaded and nothing plays until a presentation is assigned;
-without the orchestrator the Presentation source isn't listed.
+Nothing is downloaded and nothing plays until a presentation is assigned.
+
+## The room's own presentations
+
+A room can also have presentations of its own, made on its dashboard
+(Presentations), so a room without an orchestrator gets the same player.
+They replaced the old Slides source: on update, its pictures became a
+presentation named "Slides" (the default if Slides was on screen), and
+"Slides" in Companion buttons, rules and the remembered source means
+Presentation.
+
+- They are kept in `local-presentations.json`; their pictures go in the same
+  media folder as the orchestrator's, named by checksum, so a picture used
+  twice is stored once. Pruning keeps every picture either side uses.
+- The orchestrator's settings never touch them, and its presentation IDs
+  can't start with `local-`.
+- What plays: Play (an override) first, then the orchestrator's assignment
+  and schedule, then, when the orchestrator assigns nothing, the room's
+  **Default**.
+- A presentation has a seconds-per-picture default and a transition (fade or
+  cut); a slide can be turned off. These fields exist for the orchestrator's
+  presentations too, though its editor doesn't set them yet.
+- The room reports its own presentations to the orchestrator, so the room's
+  page can Play them.
+- A file format for moving a presentation between rooms and the orchestrator
+  (a zip of `presentation.json` and `media/<sha256>.<ext>`) is planned, not
+  built.
+
+The Presentation source is listed while the room has any presentation.
 
 ## In the orchestrator
 

@@ -35,6 +35,8 @@ type Settings struct {
 	// WebRefresh reloads the Web page every this many minutes (0 = never).
 	WebRefresh int `json:"web_refresh"`
 
+	// The old Slides source's settings, read once to make its pictures a
+	// presentation of the room's own (presentation.Player.ImportSlides).
 	SlidesDir        string `json:"slides_dir"`
 	SlidesInterval   int    `json:"slides_interval"`   // seconds
 	SlidesTransition string `json:"slides_transition"` // "fade" or "none"
@@ -136,9 +138,6 @@ func (s Settings) Validate() error {
 			errs = append(errs, fmt.Errorf("web page address %q isn't valid: it should start with https:// (or http://)", s.WebURL))
 		}
 	}
-	if s.SlidesDir != "" && !underMediaRoot(s.SlidesDir) {
-		errs = append(errs, fmt.Errorf("slides folder must be inside %s", MediaRoot))
-	}
 	if s.IdleLogo != "" && (!underMediaRoot(s.IdleLogo) || !imageExtRE.MatchString(s.IdleLogo)) {
 		errs = append(errs, fmt.Errorf("logo must be a picture (PNG, JPG, WebP, GIF or SVG) inside %s", MediaRoot))
 	}
@@ -160,12 +159,6 @@ func (s Settings) Validate() error {
 	}
 	if len(s.IdleCalendarTitle) > 60 {
 		errs = append(errs, errors.New("calendar heading can be at most 60 characters"))
-	}
-	if s.SlidesInterval < 1 || s.SlidesInterval > 86400 {
-		errs = append(errs, errors.New("seconds per slide must be between 1 and 86400"))
-	}
-	if s.SlidesTransition != "fade" && s.SlidesTransition != "none" {
-		errs = append(errs, errors.New("slide transition must be fade or none"))
 	}
 	if s.VideoSink != "" && s.VideoSink != "gl" && s.VideoSink != "wayland" {
 		errs = append(errs, errors.New("video playback must be standard or OpenGL"))
@@ -265,7 +258,6 @@ func parseSettings(raw json.RawMessage) (Settings, error) {
 const (
 	GroupAirPlay = "airplay"
 	GroupWeb     = "web"
-	GroupSlides  = "slides"
 	GroupNDI     = "ndi"
 	GroupIdle    = "idle"
 	GroupOutput  = "output"
@@ -421,10 +413,6 @@ func (m *Manager) Fields() []config.Field {
 		{Group: GroupWeb, Key: "web_refresh", Label: "Refresh", Type: "select", Required: true,
 			Choices: []config.Option{{Value: "0", Label: "Never"}, {Value: "1", Label: "Every minute"}, {Value: "5", Label: "Every 5 minutes"}, {Value: "15", Label: "Every 15 minutes"},
 				{Value: "30", Label: "Every 30 minutes"}, {Value: "60", Label: "Every hour"}, {Value: "360", Label: "Every 6 hours"}, {Value: "1440", Label: "Every day"}}},
-
-		{Group: GroupSlides, Key: "slides_interval", Label: "Seconds per slide", Type: "int", Min: config.Int(1), Max: config.Int(86400)},
-		{Group: GroupSlides, Key: "slides_transition", Label: "Transition", Type: "select", Required: true,
-			Choices: []config.Option{{Value: "fade", Label: "Fade"}, {Value: "none", Label: "Cut"}}},
 
 		{Group: GroupIdle, Key: "idle_message_on", Label: "Message", Type: "bool"},
 		{Group: GroupIdle, Key: "idle_message", Label: "Message text", Type: "string", Placeholder: "Welcome!", ShowIf: "idle_message_on=on",

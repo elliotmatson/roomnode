@@ -12,7 +12,7 @@ is green.
   curl. The status WebSocket on :6790 pushes `vid_str_name`, `src_stat`,
   `vid_res` and `vid_disp` on every switch.
 - **Source switching through `POST /connectTo`:** Web (Chromium kiosk),
-  Slides and Idle each come up fullscreen on their own sway workspace;
+  Slides (now Presentation) and Idle each come up fullscreen on their own sway workspace;
   checked with `swaymsg get_tree` and grim screenshots. There was no monitor
   attached, so this used a temporary headless sway output (removed afterwards).
 - **AirPlay:** UxPlay runs with `waylandsink` and is advertised over mDNS

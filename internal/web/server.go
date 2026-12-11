@@ -105,9 +105,12 @@ type Options struct {
 	BootLog func(ctx context.Context, previous bool) ([]byte, error)
 	// Updates lists and installs software updates; nil hides them.
 	Updates *osupdate.Manager
-	// Media is the picture library (slides, logos, backgrounds); nil hides
-	// the Media page.
+	// Media is the picture library (presentations' pictures, logos,
+	// backgrounds); nil turns off uploads.
 	Media *media.Library
+	// Presentations lists the room's presentations and edits its own; nil
+	// hides the Presentations page.
+	Presentations Presentations
 	// NDIReady reports whether NDI's software is installed. Until it is,
 	// picking an NDI source opens the NDI page to accept the license
 	// instead of failing. nil: not checked.
@@ -165,7 +168,15 @@ func New(o Options) (*Server, error) {
 		o.Log = slog.Default()
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
-	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel, "ndiName": ndiName, "hasNDI": hasNDI, "mediaArea": mediaAreaData}
+	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel, "ndiName": ndiName, "hasNDI": hasNDI,
+		"inc": func(i int) int { return i + 1 },
+		"dict": func(kv ...any) map[string]any {
+			m := map[string]any{}
+			for i := 0; i+1 < len(kv); i += 2 {
+				m[kv[i].(string)] = kv[i+1]
+			}
+			return m
+		}}
 	for _, p := range []string{"login", "setup", "overview", "page", "error", "services", "diagnostics"} {
 		t, err := ui.Templates(template.New("").Funcs(funcs))
 		if err == nil {
@@ -201,10 +212,17 @@ func (s *Server) Handler() http.Handler {
 		prot.HandleFunc("POST "+p, s.specSubmit)
 	}
 	prot.HandleFunc("GET /sections/{name}", s.oldSectionPage)
-	// Media's pictures moved to the Slides and Idle screen pages.
-	prot.HandleFunc("GET /display/media", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/display/slides", http.StatusMovedPermanently)
-	})
+	// Media's pictures moved to the Presentations and Idle screen pages;
+	// Slides became Presentations.
+	for _, old := range []string{"/display/media", "/display/slides"} {
+		prot.HandleFunc("GET "+old, func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, presentationsPath, http.StatusMovedPermanently)
+		})
+	}
+	prot.HandleFunc("POST "+presentationsPath, s.presentationsSubmit)
+	prot.HandleFunc("GET "+presentationsPath+"/{id}", s.localPresentationPage)
+	prot.HandleFunc("POST "+presentationsPath+"/{id}", s.localPresentationSubmit)
+	prot.HandleFunc("GET /presentations/media/{sum}", s.presentationMedia)
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /presentation", s.presentationSubmit)
@@ -327,7 +345,10 @@ type page struct {
 	SetupName bool
 	Zones     []string
 	Media     *mediaPage
-	Diag      *diagView
+	// PresList is the Presentations page; Pres one of the room's own.
+	PresList *presListView
+	Pres     *presView
+	Diag     *diagView
 	// SvcOn and SvcOff are the Services list, split by state.
 	SvcOn, SvcOff []serviceJSON
 	Update        *osupdate.Info
@@ -340,7 +361,7 @@ type page struct {
 var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 	{display.GroupAirPlay, "airplay", "AirPlay", "Let people mirror an iPhone, iPad or Mac to this screen, like an Apple TV."},
 	{display.GroupWeb, "web", "Web page", "A web page shown full screen."},
-	{display.GroupSlides, "slides", "Slides", "Pictures shown one after another."},
+	{"", "presentations", "Presentations", "Pictures, videos and web pages shown in a loop."},
 	{display.GroupNDI, "ndi", "NDI", "Video from NDI cameras and computers on the network."},
 	{display.GroupIdle, "idle", "Idle screen", "A clock, shown when nothing else is selected."},
 	{display.GroupOutput, "output", "Output", "How the picture is sent to the TV or projector."},
@@ -371,11 +392,11 @@ func (s *Server) specs() []pageSpec {
 		if g.Group == display.GroupNDI && hasNDI {
 			p.Blocks = append(p.Blocks, blockSpec{Section: "ndi", Title: "NDI software"})
 		}
-		if groups[g.Group] {
+		if g.Group != "" && groups[g.Group] {
 			p.Blocks = append(p.Blocks, blockSpec{Section: "display", Group: g.Group})
 		}
-		// Slides holds the slide pictures even without its settings.
-		if len(p.Blocks) > 0 || (g.Group == display.GroupSlides && s.o.Media != nil) {
+		// Presentations has no settings of its own.
+		if len(p.Blocks) > 0 || (g.Slug == "presentations" && s.o.Presentations != nil) {
 			out = append(out, p)
 		}
 	}
@@ -487,6 +508,9 @@ func (s *Server) tabs(path string) []tab {
 	out := []tab{{Href: "/", Label: "Status"}, screen, services, device, {Href: "/diagnostics", Label: "Diagnostics"}}
 	if path == "/settings/display" || path == "/settings/ndi" {
 		path = "/display/"
+	}
+	if strings.HasPrefix(path, presentationsPath+"/") {
+		path = presentationsPath
 	}
 	for i := range out {
 		t := &out[i]
@@ -781,7 +805,8 @@ type formState struct {
 func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	p := s.newPage(r, sp.Title)
 	p.Intro, p.Extra = sp.Intro, sp.Extra
-	if sp.Extra == "slides" && s.o.Media != nil {
+	if sp.Extra == "presentations" && s.o.Presentations != nil {
+		p.PresList = s.presListView()
 		p.Media = s.mediaView()
 	}
 	if sp.Extra == "updates" && s.o.Updates != nil {
@@ -1046,6 +1071,9 @@ func errorText(code string) string {
 		return "That picture is already gone."
 	case "media":
 		return "Couldn't save that picture. Please try again."
+	}
+	if t, ok := presErrorText(code); ok {
+		return t
 	}
 	return "Something went wrong. Please try again."
 }

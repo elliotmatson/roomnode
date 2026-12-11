@@ -19,16 +19,29 @@ const (
 	KindNDI     Kind = "ndi"
 	KindAirPlay Kind = "airplay"
 	KindWeb     Kind = "web"
-	KindSlides  Kind = "slides"
-	KindIdle    Kind = "idle"
-	// KindPresentation plays the presentation the orchestrator assigned:
-	// its slides show in other players (web, NDI) or its own page.
+	// KindSlides was the Slides source, now the room's own presentations
+	// (Presentation). Rules may still name it.
+	KindSlides Kind = "slides"
+	KindIdle   Kind = "idle"
+	// KindPresentation plays a presentation (the orchestrator's or the
+	// room's own): its slides show in other players (web, NDI) or its own
+	// page.
 	KindPresentation Kind = "presentation"
 )
 
-// Presentation is the source that plays the assigned presentation. It is
-// listed only while one is assigned (SetPresentation).
+// Presentation is the source that plays presentations. It is listed only
+// while the room has one (SetPresentation).
 var Presentation = Source{Name: "Presentation", Kind: KindPresentation}
+
+// Canonical returns the source's current name for one that was renamed:
+// "Slides" (the old picture slideshow) is now "Presentation". Companion
+// buttons, rules and saved choices may still use the old name.
+func Canonical(name string) string {
+	if strings.EqualFold(name, "Slides") {
+		return Presentation.Name
+	}
+	return name
+}
 
 // Source is one thing the display can show.
 type Source struct {
@@ -82,7 +95,6 @@ func NewManager(sw Switcher) *Manager {
 		{Name: "Idle", Kind: KindIdle},
 		{Name: "AirPlay", Kind: KindAirPlay},
 		{Name: "Web", Kind: KindWeb},
-		{Name: "Slides", Kind: KindSlides},
 		TestPattern,
 	} {
 		m.sources[s.Name] = s
@@ -174,6 +186,7 @@ func (m *Manager) Status() Status {
 func (m *Manager) Select(name string) error {
 	m.selMu.Lock()
 	defer m.selMu.Unlock()
+	name = Canonical(name)
 	m.mu.RLock()
 	src, ok := m.sources[name]
 	m.mu.RUnlock()

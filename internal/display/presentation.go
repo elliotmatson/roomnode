@@ -95,6 +95,7 @@ func (m *Manager) presentationNow(w http.ResponseWriter, r *http.Request) {
 		"elapsed_ms": n.Elapsed.Milliseconds(),
 		"left_ms":    n.Left.Milliseconds(),
 		"paused":     n.Paused,
+		"transition": n.Transition,
 	}
 	if n.Next != nil {
 		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next)}

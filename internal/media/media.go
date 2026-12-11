@@ -1,5 +1,5 @@
-// Package media keeps the pictures the device shows (slides, logos,
-// backgrounds) in folders it owns, and keeps them from filling the disk.
+// Package media keeps the pictures the device shows (presentations' pictures,
+// logos, backgrounds) in folders it owns, and keeps them from filling the disk.
 //
 // Uploads are checked by content, renamed to a safe file name, written to a
 // temporary file and moved into place, so a half-written upload never
@@ -24,9 +24,11 @@ import (
 
 // Areas.
 const (
-	Slides      = "slides"      // shown one after another by the Slides source
-	Logos       = "logos"       // the idle screen's logo
-	Backgrounds = "backgrounds" // the idle screen's background
+	// Presentations is the presentations' media folder: uploads land
+	// there and the presentation player renames them by checksum.
+	Presentations = "presentations"
+	Logos         = "logos"       // the idle screen's logo
+	Backgrounds   = "backgrounds" // the idle screen's background
 )
 
 // Upload limits.
@@ -75,9 +77,10 @@ type Library struct {
 	freeSpace func(dir string) (int64, error)
 }
 
-// New returns a library with the slides, logos and backgrounds folders.
-func New(slidesDir, logosDir, backgroundsDir string) *Library {
-	return &Library{dirs: map[string]string{Slides: slidesDir, Logos: logosDir, Backgrounds: backgroundsDir}, freeSpace: diskFree}
+// New returns a library with the presentations', logos and backgrounds
+// folders.
+func New(presentationsDir, logosDir, backgroundsDir string) *Library {
+	return &Library{dirs: map[string]string{Presentations: presentationsDir, Logos: logosDir, Backgrounds: backgroundsDir}, freeSpace: diskFree}
 }
 
 // SplitPictures moves the pictures of the folder logos and backgrounds

@@ -384,12 +384,12 @@ var builtin = map[string]sources.Source{
 	"Idle":                    {Name: "Idle", Kind: sources.KindIdle},
 	"AirPlay":                 {Name: "AirPlay", Kind: sources.KindAirPlay},
 	"Web":                     {Name: "Web", Kind: sources.KindWeb},
-	"Slides":                  {Name: "Slides", Kind: sources.KindSlides},
 	sources.TestPattern.Name:  sources.TestPattern,
 	sources.Presentation.Name: sources.Presentation,
 }
 
 func (m *Manager) lookup(name string) (sources.Source, bool) {
+	name = sources.Canonical(name)
 	if name == m.selected.Name {
 		return m.selected, true
 	}
@@ -438,8 +438,6 @@ func (m *Manager) target(src sources.Source) string {
 			return src.Target
 		}
 		return m.set.WebURL
-	case sources.KindSlides:
-		return base + "/slides/"
 	case sources.KindPresentation:
 		return base + "/presentation/"
 	case sources.KindIdle:
@@ -1259,7 +1257,7 @@ func (m *Manager) DefaultPlayers(kind sources.Kind, s Settings) players.Player {
 		stdbuf, _ := exec.LookPath("stdbuf")
 		return players.NewUxPlay(players.UxPlayConfig{Binary: m.opt.UxPlayPath, Name: name, Resolution: res, FPS: s.AirPlayFPS, Access: s.AirPlayAccess, PIN: s.AirPlayPIN, Password: s.AirPlayPassword, Stdbuf: stdbuf,
 			KeyFile: filepath.Join(m.opt.StateDir, "airplay-key.pem"), Sink: gstSink(s.VideoSink, sources.KindAirPlay)}, common)
-	case sources.KindWeb, sources.KindSlides, sources.KindIdle, sources.KindPresentation:
+	case sources.KindWeb, sources.KindIdle, sources.KindPresentation:
 		cfg := chromium(string(kind))
 		// The Web page can be reloaded in place (Refresh).
 		cfg.DevTools = kind == sources.KindWeb

@@ -549,7 +549,7 @@ func (c *Chromium) Reload() error {
 	return c.dt.reload()
 }
 
-// NewChromium returns a kiosk browser player for kind (web, slides, idle).
+// NewChromium returns a kiosk browser player for kind (web, idle, presentation).
 // Its target is the URL to show.
 func NewChromium(kind sources.Kind, cfg ChromiumConfig, c Common) *Chromium {
 	ch := &Chromium{proc: newProc(kind, cfg.AppID, c), cfg: cfg}

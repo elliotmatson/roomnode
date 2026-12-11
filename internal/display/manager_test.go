@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -252,21 +251,21 @@ func TestSelectSwitchesAndPlacesWindows(t *testing.T) {
 		st := r.src.Status()
 		return st.Current == "Web" && st.Connected && st.Resolution == "1920x1080" && st.FrameRate == "60"
 	})
-	// Switching away keeps the web page on screen until the slides
+	// Switching away keeps the web page on screen until the idle
 	// window is up and settled; then the web player stops.
 	old := settleTime
 	settleTime = 50 * time.Millisecond
 	t.Cleanup(func() { settleTime = old })
-	if err := r.src.Select("Slides"); err != nil {
+	if err := r.src.Select("Idle"); err != nil {
 		t.Fatal(err)
 	}
-	slides := r.p[sources.KindSlides]
-	if !web.isRunning() || !slides.isRunning() || !strings.HasSuffix(r.comp.last(), "workspace rn-web") {
-		t.Fatalf("web should stay up while slides starts: %s", r.comp.last())
+	idle := r.p[sources.KindIdle]
+	if !web.isRunning() || !idle.isRunning() || !strings.HasSuffix(r.comp.last(), "workspace rn-web") {
+		t.Fatalf("web should stay up while idle starts: %s", r.comp.last())
 	}
-	r.comp.addWindow(Window{ID: 78, PID: slides.pid})
+	r.comp.addWindow(Window{ID: 78, PID: idle.pid})
 	r.m.nudge()
-	eventually(t, func() bool { return !web.isRunning() && strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+	eventually(t, func() bool { return !web.isRunning() && strings.HasSuffix(r.comp.last(), "workspace rn-idle") })
 }
 
 // A switch cuts: no opacity commands, and an old config's fade setting
@@ -280,11 +279,11 @@ func TestSwitchCuts(t *testing.T) {
 	r.comp.addWindow(Window{ID: 77, PID: r.p[sources.KindWeb].pid})
 	r.m.nudge()
 	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-web") })
-	r.src.Select("Slides")
-	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
+	r.src.Select("Idle")
+	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindIdle].pid})
 	time.Sleep(5 * time.Millisecond)
 	r.m.nudge()
-	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-idle") })
 	if all := r.comp.all(); strings.Contains(all, "opacity") {
 		t.Fatalf("switch should cut:\n%s", all)
 	}
@@ -309,8 +308,8 @@ func TestSwitchWhenShownSourceGoes(t *testing.T) {
 	r.comp.mu.Lock()
 	r.comp.wins = nil
 	r.comp.mu.Unlock()
-	r.src.Select("Slides")
-	eventually(t, func() bool { return r.showing() == "Slides" })
+	r.src.Select("Idle")
+	eventually(t, func() bool { return r.showing() == "Idle" })
 }
 
 func TestAirPlayOverridesWebAndReturns(t *testing.T) {
@@ -402,7 +401,7 @@ func TestSetValidation(t *testing.T) {
 	before := r.m.Get()
 	for _, bad := range []string{
 		`{"rotation":45}`, `{"resolution":"big"}`, `{"web_url":"example.com"}`,
-		`{"slides_interval":0}`, `{"unknown_key":1}`,
+		`{"unknown_key":1}`,
 		`{"airplay_access":"fixed","airplay_pin":"12a4"}`, `{"airplay_access":"password","airplay_password":"short"}`,
 		`{"airplay_access":"password","airplay_password":"-rmrf123"}`, `{"airplay_access":"sometimes"}`,
 	} {
@@ -432,42 +431,24 @@ func TestSetValidation(t *testing.T) {
 func TestPages(t *testing.T) {
 	dir := t.TempDir()
 	setMediaRoot(t, filepath.Dir(dir))
-	for _, f := range []string{"b.png", "a.jpg", "c.png", "notes.txt", ".hidden.png"} {
-		os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644)
-	}
-	os.WriteFile(filepath.Join(dir, ".off.json"), []byte(`["c.png"]`), 0o644) // turned off
 	m := New(Options{Compositor: &fakeComp{}})
-	if err := m.Set(json.RawMessage(`{"slides_dir":` + jsonString(dir) + `,"slides_interval":7,"idle_message":"Welcome"}`)); err != nil {
+	if err := m.Set(json.RawMessage(`{"idle_message":"Welcome"}`)); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(m.Handler())
 	defer srv.Close()
-
-	var list struct {
-		Interval int
-		Images   []string
-	}
-	getJSON(t, srv.URL+"/slides/list", &list)
-	if list.Interval != 7 || strings.Join(list.Images, ",") != "a.jpg,b.png" {
-		t.Fatalf("%+v", list)
-	}
-	if res, _ := http.Get(srv.URL + "/slides/img/a.jpg"); res.StatusCode != 200 {
-		t.Fatal(res.Status)
-	}
-	for _, bad := range []string{"notes.txt", "..%2Fsecret.png", ".hidden.png"} {
-		if res, _ := http.Get(srv.URL + "/slides/img/" + bad); res.StatusCode != 404 {
-			t.Errorf("%s: %s", bad, res.Status)
-		}
-	}
 	var info map[string]any
 	getJSON(t, srv.URL+"/idle/info", &info)
 	if info["message"] != "Welcome" || info["hostname"] == "" {
 		t.Fatalf("%v", info)
 	}
-	for _, p := range []string{"/idle/", "/slides/"} {
+	for _, p := range []string{"/idle/", "/presentation/"} {
 		if res, _ := http.Get(srv.URL + p); res.StatusCode != 200 {
 			t.Fatal(p, res.Status)
 		}
+	}
+	if res, _ := http.Get(srv.URL + "/slides/"); res.StatusCode != 404 {
+		t.Fatal("the old Slides page is still served")
 	}
 }
 
@@ -740,10 +721,10 @@ func TestSwitchWaitsForPageLoad(t *testing.T) {
 	old := settleTime
 	settleTime = time.Millisecond
 	t.Cleanup(func() { settleTime = old })
-	r.src.Select("Slides")
-	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindSlides].pid})
+	r.src.Select("Idle")
+	r.comp.addWindow(Window{ID: 78, PID: r.p[sources.KindIdle].pid})
 	r.m.nudge()
-	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-slides") })
+	eventually(t, func() bool { return strings.HasSuffix(r.comp.last(), "workspace rn-idle") })
 	web := r.p[sources.KindWeb]
 	web.mu.Lock()
 	web.loading = true

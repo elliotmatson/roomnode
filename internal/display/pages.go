@@ -9,30 +9,24 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/qr"
 	"github.com/elliotmatson/roomnode/internal/ui"
 )
 
-// The Idle and Slides sources are local pages served by roomnoded and shown
+// The Idle and Presentation sources are local pages served by roomnoded and shown
 // in the kiosk browser.
 
-var imageExt = []string{".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"}
-
-// Handler serves /idle/ and /slides/ for the kiosk browser. It answers
+// Handler serves /idle/ and /presentation/ for the kiosk browser. It answers
 // only requests addressed to this machine (Host 127.0.0.1, ::1 or
 // localhost), so a web page can't reach it by DNS rebinding and read the
 // setup or AirPlay code.
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /idle/{$}", page(idleHTML))
-	mux.HandleFunc("GET /slides/{$}", page(slidesHTML))
 	mux.HandleFunc("GET /test/{$}", page(testPatternHTML))
 	mux.HandleFunc("GET /presentation/{$}", page(presentationHTML))
 	mux.HandleFunc("GET /presentation/now", m.presentationNow)
@@ -60,15 +54,6 @@ func (m *Manager) Handler() http.Handler {
 			return
 		}
 		http.ServeFile(w, r, bg)
-	})
-	mux.HandleFunc("GET /slides/list", m.slidesList)
-	mux.HandleFunc("GET /slides/img/{name}", func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		if name != filepath.Base(name) || strings.HasPrefix(name, ".") || !slices.Contains(imageExt, strings.ToLower(filepath.Ext(name))) {
-			http.NotFound(w, r)
-			return
-		}
-		http.ServeFile(w, r, filepath.Join(m.settings().SlidesDir, name))
 	})
 	return localOnly(mux)
 }
@@ -229,20 +214,6 @@ func (m *Manager) idleQR(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(c.SVG()))
 }
 
-func (m *Manager) slidesList(w http.ResponseWriter, _ *http.Request) {
-	s := m.settings()
-	var imgs []string
-	entries, _ := os.ReadDir(s.SlidesDir)
-	off := media.Hidden(s.SlidesDir)
-	for _, e := range entries {
-		n := e.Name()
-		if !e.IsDir() && !strings.HasPrefix(n, ".") && !off[n] && slices.Contains(imageExt, strings.ToLower(filepath.Ext(n))) {
-			imgs = append(imgs, n)
-		}
-	}
-	writeJSON(w, map[string]any{"interval": s.SlidesInterval, "transition": s.SlidesTransition, "images": imgs})
-}
-
 func localIPs() []string {
 	var out []string
 	addrs, _ := net.InterfaceAddrs()
@@ -259,21 +230,3 @@ var idleHTML string
 
 //go:embed testpattern.html
 var testPatternHTML string
-
-const slidesHTML = `<!doctype html><html><head><meta charset="utf-8"><title>roomnode slides</title>
-<style>
-html,body{margin:0;height:100%;background:#000;cursor:none;overflow:hidden}
-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0}
-img.on{opacity:1}
-.fade img{transition:opacity 1s ease-in-out}
-#empty{color:#888;font:3vh system-ui,sans-serif;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
-</style></head><body><div id="empty">No slides</div><img id="a"><img id="b"><script>
-let list=[],i=0,front=document.getElementById('a'),back=document.getElementById('b'),interval=10;
-async function load(){try{const r=await (await fetch('/slides/list')).json();list=r.images||[];interval=r.interval||10;
-document.body.className=r.transition==='fade'?'fade':'';document.getElementById('empty').style.display=list.length?'none':'flex';}catch(e){}}
-function show(){if(!list.length)return;i=i%list.length;const name=list[i++];
-back.onload=()=>{back.classList.add('on');front.classList.remove('on');[front,back]=[back,front];};
-back.src='/slides/img/'+encodeURIComponent(name);}
-async function loop(){if(i===0||i>=list.length)await load();show();setTimeout(loop,interval*1000);}
-loop();
-</script></body></html>`

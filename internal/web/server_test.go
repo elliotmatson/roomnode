@@ -643,7 +643,7 @@ func TestDisplayGroupPages(t *testing.T) {
 	e.setupAndLogin()
 
 	_, body := e.do("GET", "/display/airplay", nil, nil)
-	for _, p := range []string{"/display/airplay", "/display/web", "/display/slides", "/display/idle", "/display/output"} {
+	for _, p := range []string{"/display/airplay", "/display/web", "/display/idle", "/display/output"} {
 		if !strings.Contains(body, `href="`+p+`"`) {
 			t.Errorf("nav lacks %s", p)
 		}

@@ -39,7 +39,7 @@ The dashboard has five tabs along the top:
   its screen, so you can find which TV it is; the button stays lit while it
   does.
 - **Sources**: one page per source and its settings: Live, AirPlay, Web
-  page, Slides, NDI, Idle screen and Output.
+  page, Presentations, NDI, Idle screen and Output.
 - **Services**: the add-ons in one list, those that are on first. Each has
   its own page: its state at the top, its settings below.
 - **Device**: settings you change: General (name, time zone), Network,
@@ -97,12 +97,17 @@ Each source has its own page under **Sources**:
   for a smaller or bigger screen), and **Refresh**, which reloads the page
   every minute up to once a day (for dashboards that don't update
   themselves). Zoom and Refresh never apply to the test pattern.
-- **Slides**: the pictures (upload them here; they're shown in name order),
-  how long each stays up, and the transition. A preview at the top steps
-  through the pictures with ‹ and › (or a thumbnail in the list). In the
-  list, each picture's switch turns it off to skip it in the slideshow
-  without deleting it, and **Delete** removes it. The storage bar shows how
-  much room is left on the device.
+- **Presentations**: pictures shown in a loop by the **Presentation**
+  source. The room can have several of its own; **New presentation** makes
+  one. On a presentation's page, upload pictures (they play in the order
+  shown; ↑ and ↓ move one), set **Seconds per picture** and the
+  **Transition**. A preview at the top steps through the pictures with ‹
+  and ›. Each picture's switch turns it off to skip it without deleting
+  it. **Default** chooses the one that plays when the orchestrator doesn't
+  choose one. Presentations from the orchestrator are listed too, but are
+  changed there. The storage bar shows how much room is left on the device.
+  (Pictures uploaded to the old Slides page became a presentation named
+  "Slides" on update.)
 - **NDI**: a card for each NDI source found on the network, with the
   computer it comes from and its address; the one on screen also shows its
   resolution and frame rate. **Show** puts it on screen, and **Refresh**

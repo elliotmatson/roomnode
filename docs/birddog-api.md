@@ -9,7 +9,7 @@ itself as a **PLAY** (decode-only), so the module never asks for
 | Call | Module uses it for | roomnode |
 | --- | --- | --- |
 | `GET :8080/about` | Connection check (needs `HostName`) | `HostName`, `Format: "PLAY"`, firmware, `Status: "Active"`, `NetworkConfigMethod: "DHCP"`, live `IPAddress` and `MacAddress` |
-| `GET :8080/List` | Source dropdown (object keys) | NDI sources + `AirPlay`, `Web`, `Slides`, `Idle` |
+| `GET :8080/List` | Source dropdown (object keys) | NDI sources + `AirPlay`, `Web`, `Idle`, and `Presentation` when the room has one (`Slides` is still accepted by `connectTo`) |
 | `GET :8080/connectTo` | Current source | `{"sourceName": ...}` |
 | `POST :8080/connectTo` | Switch source | Body `{"sourceName": ...}` → `{"sourceName": ...}` (the new source, so the module updates `decode_source` and its feedback straight away) |
 | `GET :8080/refresh` | Rescan sources | Runs the refresh hook |

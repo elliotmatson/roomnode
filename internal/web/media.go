@@ -29,30 +29,9 @@ func limitBody(h http.Handler) http.Handler {
 	})
 }
 
-type mediaFileView struct {
-	media.File
-	Size string
-}
-
-type mediaArea struct {
-	Area, Title, Help string
-	Files             []mediaFileView
-}
-
 type mediaPage struct {
 	Used, Free, Quota string
 	Percent           int
-	Areas             []mediaArea
-}
-
-// mediaAreaData is one area of mp for the "media-area" template.
-func mediaAreaData(mp *mediaPage, area, csrf string) map[string]any {
-	for _, a := range mp.Areas {
-		if a.Area == area {
-			return map[string]any{"Area": a, "CSRF": csrf}
-		}
-	}
-	return map[string]any{"Area": nil, "CSRF": csrf}
 }
 
 // mediaPagePath is the page that holds area's pictures.
@@ -60,7 +39,7 @@ func mediaPagePath(area string) string {
 	if area == media.Logos || area == media.Backgrounds {
 		return "/display/idle"
 	}
-	return "/display/slides"
+	return presentationsPath
 }
 
 func (s *Server) mediaView() *mediaPage {
@@ -75,15 +54,6 @@ func (s *Server) mediaView() *mediaPage {
 		if u.Used > 0 && mp.Percent == 0 {
 			mp.Percent = 1
 		}
-	}
-	for _, a := range []mediaArea{
-		{Area: media.Slides, Title: "Pictures", Help: "Shown in name order. Turn one off to skip it without deleting it."},
-	} {
-		fs, _ := l.List(a.Area)
-		for _, f := range fs {
-			a.Files = append(a.Files, mediaFileView{File: f, Size: humanBytes(float64(f.Size))})
-		}
-		mp.Areas = append(mp.Areas, a)
 	}
 	return mp
 }
@@ -123,6 +93,10 @@ func (s *Server) mediaUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.MultipartForm.RemoveAll()
 	area := r.FormValue("area")
+	if area == media.Presentations { // the presentations' own pages upload there
+		back("", "media")
+		return
+	}
 	files := r.MultipartForm.File["files"]
 	if len(files) == 0 {
 		back("", "media-none")
@@ -158,6 +132,10 @@ func (s *Server) mediaDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	area, name := r.PostFormValue("area"), r.PostFormValue("name")
+	if area == media.Presentations {
+		http.NotFound(w, r)
+		return
+	}
 	if err := s.o.Media.Delete(area, name); err != nil {
 		http.Redirect(w, r, mediaPagePath(area)+"?error="+mediaErrCode(err), http.StatusSeeOther)
 		return
@@ -175,6 +153,10 @@ func (s *Server) mediaOff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	area, name := r.PostFormValue("area"), r.PostFormValue("name")
+	if area == media.Presentations {
+		http.NotFound(w, r)
+		return
+	}
 	off := r.PostFormValue("on") == ""
 	err := s.o.Media.SetOff(area, name, off)
 	if strings.Contains(r.Header.Get("Accept"), "application/json") {
@@ -202,7 +184,7 @@ func (s *Server) mediaFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := s.o.Media.Path(r.PathValue("area"), r.PathValue("name"))
-	if err != nil {
+	if err != nil || r.PathValue("area") == media.Presentations {
 		http.NotFound(w, r)
 		return
 	}

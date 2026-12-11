@@ -39,12 +39,16 @@ var ErrNothingPlaying = errors.New("no presentation is playing")
 var ErrUnknownPresentation = errors.New("this room doesn't have that presentation")
 
 // currentIDLocked is the presentation playing at local time t: the
-// override's while it lasts, else the schedule's.
+// override's while it lasts, else the orchestrator's schedule's, else (the
+// orchestrator chose nothing) the room's own default.
 func (p *Player) currentIDLocked(t time.Time) string {
 	if p.ov.active(t) {
 		return *p.ov.Playing
 	}
-	return p.schedLocked().scheduled(t)
+	if p.set.anyPlays() {
+		return p.schedLocked().scheduled(t)
+	}
+	return p.local.Default
 }
 
 // loopTimeLocked is the time the loop of presentation id is at, at clock

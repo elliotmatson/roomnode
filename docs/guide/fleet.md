@@ -109,7 +109,8 @@ On a device's page in the orchestrator:
 
 - **Sources**: switch what the screen shows.
 - **Presentation**: **Previous**, **Pause** and **Next**; **Play** a
-  presentation the room has (or nothing) for 30 minutes, an hour, until the
+  presentation the room has, including those made on its own dashboard (or
+  nothing), for 30 minutes, an hour, until the
   schedule changes, or until changed; and **Back to schedule**. What a room
   plays instead of its schedule, and who chose it, also shows on its
   **Screens** tile.

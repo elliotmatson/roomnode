@@ -23,12 +23,12 @@ func sourceKind(kind string) string {
 		return "Phones and Macs"
 	case "web":
 		return "Web page"
-	case "slides":
+	case "slides": // rooms before Presentations took over Slides
 		return "Pictures"
 	case "idle":
 		return "Clock and message"
 	case "presentation":
-		return "From the orchestrator"
+		return "Slideshow"
 	case "hdmi":
 		return "HDMI input"
 	}

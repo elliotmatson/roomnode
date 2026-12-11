@@ -92,6 +92,15 @@ type PresentationStatus struct {
 	Paused   bool   `json:"paused,omitempty"`
 	// OwnPlace: Previous or Next moved this room off the shared timing.
 	OwnPlace bool `json:"own_place,omitempty"`
+	// Local lists the room's own presentations (made on its dashboard),
+	// which Play can choose too.
+	Local []PresentationRef `json:"local,omitempty"`
+}
+
+// PresentationRef names a presentation.
+type PresentationRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Status.Display values.
@@ -115,7 +124,7 @@ type Screen struct {
 // Source is one thing the display can show.
 type Source struct {
 	Name string `json:"name"`
-	Kind string `json:"kind"` // "ndi", "airplay", "web", "slides", "idle", "presentation"
+	Kind string `json:"kind"` // "ndi", "airplay", "web", "idle", "presentation"
 }
 
 // Heartbeat is sent periodically by the device.

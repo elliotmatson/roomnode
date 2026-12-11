@@ -12,13 +12,13 @@ import (
 // Rules decide what is actually on screen given what the operator selected
 // and which sources have live signal. They are written one per line:
 //
-//	AirPlay overrides web, slides, idle   # when AirPlay is connected and the
+//	AirPlay overrides web, presentation, idle   # when AirPlay is connected and the
 //	                                      # selection is one of these kinds, show AirPlay
 //	AirPlay overrides all                 # ... whatever is selected
 //	ndi lost after 5s -> Idle             # selected NDI source has no signal for 5s: show Idle
 //	airplay lost -> Idle                  # AirPlay selected but no phone connected: show Idle
 //
-// The left side of "lost" is a source kind (ndi, airplay, web, slides) or a
+// The left side of "lost" is a source kind (ndi, airplay, web, presentation) or a
 // source name. Blank lines and "#" comments are ignored.
 //
 // Order: in "auto" mode the rules are tried top to bottom and the first one
@@ -96,10 +96,13 @@ func rulesFor(s Settings) []Rule {
 	)
 }
 
-var kinds = []sources.Kind{sources.KindNDI, sources.KindAirPlay, sources.KindWeb, sources.KindSlides, sources.KindIdle, sources.KindPresentation}
+var kinds = []sources.Kind{sources.KindNDI, sources.KindAirPlay, sources.KindWeb, sources.KindIdle, sources.KindPresentation}
 
 func parseKind(s string) (sources.Kind, bool) {
 	k := sources.Kind(strings.ToLower(strings.TrimSpace(s)))
+	if k == sources.KindSlides {
+		k = sources.KindPresentation // Slides became the room's own presentations
+	}
 	return k, slices.Contains(kinds, k)
 }
 
@@ -135,7 +138,7 @@ func parseRule(line string) (Rule, error) {
 			for _, f := range strings.Split(rest, ",") {
 				k, ok := parseKind(f)
 				if !ok {
-					return r, fmt.Errorf("unknown kind %q (want ndi, airplay, web, slides, idle)", strings.TrimSpace(f))
+					return r, fmt.Errorf("unknown kind %q (want ndi, airplay, web, presentation, idle)", strings.TrimSpace(f))
 				}
 				r.Over = append(r.Over, k)
 			}

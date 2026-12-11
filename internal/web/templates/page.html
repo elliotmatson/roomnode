@@ -46,7 +46,80 @@
   {{else}}<p class="rn-muted">None found. NDI cameras and computers on this network appear here by themselves, and stay listed when they go offline.</p>{{end}}
 </section>
 
-{{else if eq .Extra "slides"}}{{with .Media}}{{template "media-storage" .}}{{template "media-area" (mediaArea . "slides" $.CSRF)}}{{end}}
+{{else if eq .Extra "presentations"}}{{with .PresList}}
+<section class="rn-card">
+  <h2>Presentations</h2>
+  {{if .All}}
+  <div class="rn-scroll"><table class="rn-table">
+    <thead><tr><th>Name</th><th>Slides</th><th></th></tr></thead>
+    <tbody>{{range .All}}<tr>
+      <td>{{if .Local}}<a href="/display/presentations/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+      <td>{{.Slides}}</td>
+      <td>{{if eq .ID $.PresList.Playing}}<span class="rn-pill ok">Playing</span> {{end}}{{if not .Local}}<span class="rn-badge">Orchestrator</span>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="rn-muted">None yet.</p>{{end}}
+  <form method="post" action="/display/presentations" class="rn-row rn-mt">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="new">
+    <input type="text" name="name" maxlength="100" placeholder="Name" aria-label="Name" required>
+    <button type="submit">New presentation</button>
+  </form>
+</section>
+{{if .Local}}
+<section class="rn-card">
+  <h2>Default</h2>
+  <form method="post" action="/display/presentations" class="rn-narrow" data-no-unsaved>
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="default">
+    <div class="rn-field">
+      <label for="def">Plays</label>
+      <select id="def" name="default">
+        <option value="">None</option>
+        {{range .Local}}<option value="{{.ID}}"{{if eq .ID $.PresList.Default}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <small>When the orchestrator doesn't choose one.</small>
+    </div>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{{end}}
+{{end}}{{with .Media}}{{template "media-storage" .}}{{end}}
+
+{{else if eq .Extra "local-presentation"}}{{with .Pres}}{{$act := printf "/display/presentations/%s" .ID}}
+<section class="rn-card">
+  <h2>Settings</h2>
+  <form method="post" action="{{$act}}" class="rn-narrow">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="save">
+    <div class="rn-field">
+      <label for="name">Name</label>
+      <input id="name" type="text" name="name" value="{{.Name}}" maxlength="100" required>
+    </div>
+    <div class="rn-field">
+      <label for="sec">Seconds per picture</label>
+      <input id="sec" type="number" name="seconds" value="{{.Seconds}}" min="1" max="86400" step="any" placeholder="10">
+    </div>
+    <div class="rn-field">
+      <label for="tr">Transition</label>
+      <select id="tr" name="transition">
+        <option value="fade"{{if eq .Transition "fade"}} selected{{end}}>Fade</option>
+        <option value="none"{{if eq .Transition "none"}} selected{{end}}>Cut</option>
+      </select>
+    </div>
+    <button type="submit">Save</button>
+  </form>
+</section>
+{{template "pres-pictures" (dict "P" . "CSRF" $.CSRF "Act" $act)}}
+<section class="rn-card">
+  <h2>Delete</h2>
+  <form method="post" action="{{$act}}">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="delete">
+    <button type="submit" class="secondary" data-confirm="Delete {{.Name}} and its pictures?">Delete presentation</button>
+  </form>
+</section>
+{{end}}{{with .Media}}{{template "media-storage" .}}{{end}}
 
 {{else if eq .Extra "device"}}{{if .Device.Rows}}
 <section class="rn-card">

@@ -18,8 +18,8 @@ the [wiki](https://github.com/elliotmatson/roomnode/wiki), copied from
 
 ## Goals
 
-**Sources (what's on screen):** NDI · AirPlay mirroring · web page · static or
-rolling slides · idle screen.
+**Sources (what's on screen):** NDI · AirPlay mirroring · web page · presentations
+(pictures, videos, web pages in a loop) · idle screen.
 
 **Add-ons (toggle per device):** Bitfocus Companion · Companion Satellite ·
 USB/IP · network serial (ser2net) · NUT server · Tailscale · Beszel agent.

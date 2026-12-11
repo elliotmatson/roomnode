@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -78,7 +79,8 @@ func main() {
 	display.MediaRoot = *stateDir
 	picturesDir := filepath.Join(*stateDir, "media")
 	logosDir, backgroundsDir := filepath.Join(picturesDir, "logos"), filepath.Join(picturesDir, "backgrounds")
-	lib := media.New(filepath.Join(*stateDir, "slides"), logosDir, backgroundsDir)
+	presDir := filepath.Join(*stateDir, "presentations")
+	lib := media.New(presDir, logosDir, backgroundsDir)
 	pictures := func(area string) []string {
 		fs, _ := lib.List(area)
 		out := make([]string, len(fs))
@@ -117,8 +119,9 @@ func main() {
 	var presPlaying string
 	var presStarted bool
 	pres = presentation.New(presentation.Options{
-		Dir:       filepath.Join(*stateDir, "presentations"),
+		Dir:       presDir,
 		StatePath: filepath.Join(*stateDir, "presentation-override.json"),
+		LocalPath: filepath.Join(*stateDir, "local-presentations.json"),
 		Fetch: fetchFunc(func(ctx context.Context, name string, w io.Writer) error {
 			if fc == nil {
 				return fleet.ErrNotEnrolled
@@ -254,8 +257,14 @@ func main() {
 				return nil
 			}
 			st := pres.Status().(presentation.Status)
-			return &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt,
+			out := &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt,
 				Override: st.Override, By: st.By, Until: st.Until, Paused: st.Paused, OwnPlace: st.OwnPlace}
+			for _, p := range pres.List() {
+				if p.Local {
+					out.Local = append(out.Local, fleetapi.PresentationRef{ID: p.ID, Name: p.Name})
+				}
+			}
+			return out
 		},
 		Addons: func() map[string]string {
 			out := map[string]string{}
@@ -367,6 +376,7 @@ func main() {
 	}
 	sysSec.MarkLoaded()
 	splitPictures(cfg, picturesDir, logosDir, backgroundsDir, log)
+	importSlides(cfg, pres, *stateDir, log)
 
 	webOpts := web.Options{
 		Store:   cfg,
@@ -403,6 +413,7 @@ func main() {
 	webOpts.NetworkPending, webOpts.ConfirmNetwork = sysSec.Pending, sysSec.Confirm
 	webOpts.Zones = sysconf.Zones()
 	webOpts.Media = lib
+	webOpts.Presentations = pres
 	webOpts.Updates = updMgr
 	if *addonHelper != "" {
 		webOpts.BootLog = addons.HelperClient{Socket: *addonHelper}.BootLog
@@ -674,6 +685,50 @@ func splitPictures(cfg *store.Store, oldDir, logosDir, backgroundsDir string, lo
 	b, _ := json.Marshal(d)
 	if err := cfg.Set("display", b); err != nil {
 		log.Warn("pointing the logo and background at their new folders", "err", err)
+	}
+}
+
+// importSlides makes the old Slides source's pictures a presentation of
+// the room's own, once. A room that was showing Slides plays it by default
+// (the remembered "Slides" source is now Presentation).
+func importSlides(cfg *store.Store, pres *presentation.Player, stateDir string, log *slog.Logger) {
+	if pres.HasLocalFile() {
+		return
+	}
+	d := struct {
+		Dir        string `json:"slides_dir"`
+		Interval   int    `json:"slides_interval"`
+		Transition string `json:"slides_transition"`
+	}{Dir: filepath.Join(stateDir, "slides"), Interval: presentation.ImageSeconds, Transition: presentation.TransitionFade}
+	if raw, ok := cfg.Export()["display"]; ok {
+		json.Unmarshal(raw, &d)
+	}
+	if d.Dir == "" || !strings.HasPrefix(filepath.Clean(d.Dir)+"/", filepath.Clean(stateDir)+"/") {
+		d.Dir = filepath.Join(stateDir, "slides")
+	}
+	var paths []string
+	if ents, err := os.ReadDir(d.Dir); err == nil {
+		for _, e := range ents {
+			n := e.Name()
+			switch strings.ToLower(filepath.Ext(n)) {
+			case ".jpg", ".jpeg", ".png", ".webp", ".gif":
+				if e.Type().IsRegular() && !strings.HasPrefix(n, ".") {
+					paths = append(paths, filepath.Join(d.Dir, n))
+				}
+			}
+		}
+	}
+	sort.Slice(paths, func(i, j int) bool { return strings.ToLower(paths[i]) < strings.ToLower(paths[j]) })
+	b, _ := os.ReadFile(filepath.Join(stateDir, "source"))
+	showing := strings.EqualFold(strings.TrimSpace(string(b)), "Slides")
+	err := pres.ImportSlides(paths, media.Hidden(d.Dir), d.Interval, d.Transition, showing)
+	if err != nil {
+		log.Warn("moving Slides pictures to a presentation", "err", err)
+	}
+	if len(paths) > 0 {
+		log.Info("Slides pictures are now the presentation \"Slides\"", "pictures", len(paths), "default", showing)
+		os.Remove(filepath.Join(d.Dir, media.HiddenFile))
+		os.Remove(d.Dir) // only if empty
 	}
 }
 

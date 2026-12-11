@@ -1,6 +1,7 @@
-// Package presentation plays presentations sent by the orchestrator: ordered
-// slides (pictures, videos, web pages, NDI sources) that a room loops. It is
-// the "presentation" config section: it keeps what the orchestrator sent,
+// Package presentation plays presentations: ordered slides (pictures,
+// videos, web pages, NDI sources) that a room loops. They come from the
+// orchestrator or are made on the device itself (local.go). It is the
+// "presentation" config section: it keeps what the orchestrator sent,
 // downloads the media to local disk so playback doesn't need the network,
 // and says which slide is on screen at any moment.
 //
@@ -51,6 +52,8 @@ type Slide struct {
 	// LengthMS is a video's length as the orchestrator read it. The room
 	// reads it itself only when this is missing.
 	LengthMS int64 `json:"length_ms,omitempty"`
+	// Off: kept, but skipped.
+	Off bool `json:"off,omitempty"`
 }
 
 // Presentation is an ordered list of slides.
@@ -58,6 +61,12 @@ type Presentation struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
 	Slides []Slide `json:"slides"`
+	// Seconds is how long a picture shows when its slide doesn't say;
+	// 0: ImageSeconds.
+	Seconds float64 `json:"seconds,omitempty"`
+	// Transition between pictures: TransitionFade ("" too) or
+	// TransitionNone.
+	Transition string `json:"transition,omitempty"`
 }
 
 // Settings is the section's value, as the orchestrator sends it.
@@ -105,6 +114,9 @@ type Options struct {
 	// StatePath keeps the override (override.go) across restarts; "" keeps
 	// it in memory only.
 	StatePath string
+	// LocalPath keeps the room's own presentations (local.go); "" keeps
+	// them in memory only.
+	LocalPath string
 }
 
 // Player is the "presentation" config section.
@@ -122,6 +134,7 @@ type Player struct {
 	syncErr  string
 	lastSync time.Time
 	ov       Override
+	local    localState
 }
 
 // New returns a Player. Call Run to start downloading.
@@ -137,6 +150,7 @@ func New(opt Options) *Player {
 	}
 	p := &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
 	p.loadOverride()
+	p.loadLocal()
 	return p
 }
 
@@ -192,7 +206,7 @@ func Parse(raw json.RawMessage) (Settings, error) {
 	ids := map[string]bool{}
 	for i := range s.Presentations {
 		pr := &s.Presentations[i]
-		if pr.ID == "" || ids[pr.ID] {
+		if pr.ID == "" || ids[pr.ID] || strings.HasPrefix(pr.ID, LocalPrefix) {
 			return Settings{}, fmt.Errorf("presentation %q: missing or repeated id", pr.Name)
 		}
 		ids[pr.ID] = true
@@ -315,12 +329,12 @@ func (p *Player) PlayingID() string {
 	return ""
 }
 
-// Assigned says whether the room plays a presentation now or at some time
-// in its schedule, so the Presentation source stays listed between them.
+// Assigned says whether the room has a presentation (the orchestrator's or
+// its own), so the Presentation source is listed.
 func (p *Player) Assigned() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.set.anyPlays()
+	return len(p.set.Presentations) > 0 || len(p.local.Presentations) > 0
 }
 
 // clockOK says whether the schedule can be followed.
@@ -366,6 +380,9 @@ func (p *Player) byIDLocked(id string) *Presentation {
 			return &p.set.Presentations[i]
 		}
 	}
+	if i := p.localIndexLocked(id); i >= 0 {
+		return &p.local.Presentations[i]
+	}
 	return nil
 }
 
@@ -382,6 +399,9 @@ type Item struct {
 func (p *Player) readyLocked(pr *Presentation) []Item {
 	var out []Item
 	for i, sl := range pr.Slides {
+		if sl.Off {
+			continue
+		}
 		it := Item{Slide: sl, Index: i}
 		switch sl.Type {
 		case TypeImage, TypeVideo:
@@ -398,8 +418,8 @@ func (p *Player) readyLocked(pr *Presentation) []Item {
 			it.Duration = time.Duration(sl.LengthMS) * time.Millisecond
 		case sl.Type == TypeVideo:
 			it.Duration = p.length[sl.SHA256]
-		case sl.Type == TypeImage:
-			it.Duration = ImageSeconds * time.Second
+		case pr.Seconds > 0:
+			it.Duration = time.Duration(pr.Seconds * float64(time.Second))
 		default:
 			it.Duration = ImageSeconds * time.Second
 		}
@@ -426,6 +446,8 @@ type Now struct {
 	Key    string
 	Index  int  // of the slide in the loop
 	Paused bool // held by Pause: a video holds its frame
+	// Transition between pictures (TransitionFade or TransitionNone).
+	Transition string
 }
 
 // At returns the slide on screen at t, or false when nothing can play.
@@ -438,6 +460,10 @@ func (p *Player) At(t time.Time) (Now, bool) {
 	}
 	n, ok := at(pr.ID, p.readyLocked(pr), p.loopTimeLocked(pr.ID, t))
 	n.Paused = ok && p.ov.PosID == pr.ID && p.ov.Paused
+	n.Transition = TransitionFade
+	if pr.Transition == TransitionNone {
+		n.Transition = TransitionNone
+	}
 	return n, ok
 }
 
@@ -591,7 +617,8 @@ func isVideoExt(path string) bool {
 	return slices.Contains([]string{".mp4", ".m4v", ".mov", ".webm"}, strings.ToLower(filepath.Ext(path)))
 }
 
-// needed returns the media every presentation sent uses, by checksum.
+// needed returns the media every presentation the orchestrator sent uses,
+// by checksum.
 func (s Settings) needed() map[string]Slide {
 	out := map[string]Slide{}
 	for _, pr := range s.Presentations {
@@ -620,10 +647,18 @@ func (p *Player) sync(ctx context.Context) error {
 		p.setErr(err)
 		return err
 	}
-	// Prune first, to make room.
+	// Prune first, to make room. The room's own pictures stay; they are
+	// read under the same lock as the files, so a picture just uploaded is
+	// kept.
 	p.mu.Lock()
+	local := map[string]bool{}
+	for _, pr := range p.local.Presentations {
+		for _, sl := range pr.Slides {
+			local[sl.SHA256] = true
+		}
+	}
 	for sum, path := range p.have {
-		if _, ok := need[sum]; !ok {
+		if _, ok := need[sum]; !ok && !local[sum] {
 			os.Remove(path)
 			delete(p.have, sum)
 			delete(p.length, sum)

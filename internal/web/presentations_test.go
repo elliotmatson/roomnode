@@ -1,0 +1,119 @@
+package web
+
+import (
+	"bytes"
+	"image"
+	"image/png"
+	"mime/multipart"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/elliotmatson/roomnode/internal/media"
+	"github.com/elliotmatson/roomnode/internal/presentation"
+)
+
+func TestLocalPresentationPages(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+
+	// The old Slides page leads to Presentations.
+	resp, _ := e.do("GET", "/display/slides", nil, nil)
+	if resp.Header.Get("Location") != "/display/presentations" {
+		t.Fatalf("old page: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	_, body := e.do("GET", "/display/presentations", nil, nil)
+	if !strings.Contains(body, "None yet.") || !strings.Contains(body, "New presentation") {
+		t.Fatal("empty list page")
+	}
+	resp, _ = e.postForm("/display/presentations", map[string][]string{"csrf_token": {csrf}, "op": {"new"}, "name": {"Lobby"}})
+	page := resp.Header.Get("Location")
+	if !strings.HasPrefix(page, "/display/presentations/"+presentation.LocalPrefix) {
+		t.Fatalf("new: %s", page)
+	}
+	id := strings.TrimPrefix(page, "/display/presentations/")
+
+	// Upload two pictures.
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	var other bytes.Buffer
+	png.Encode(&other, image.NewRGBA(image.Rect(0, 0, 3, 3)))
+	var body2 bytes.Buffer
+	mw := multipart.NewWriter(&body2)
+	mw.WriteField("csrf_token", csrf)
+	for name, b := range map[string][]byte{"Welcome.png": pic.Bytes(), "Second.png": other.Bytes()} {
+		fw, _ := mw.CreateFormFile("files", name)
+		fw.Write(b)
+	}
+	mw.Close()
+	req, _ := http.NewRequest("POST", e.srv.URL+page, &body2)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", e.srv.URL)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(resp.Header.Get("Location"), "msg=uploaded") {
+		t.Fatalf("upload: %d %s", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	pr, _ := pres.Local(id)
+	if len(pr.Slides) != 2 {
+		t.Fatalf("slides: %+v", pr.Slides)
+	}
+	_, body = e.do("GET", page, nil, nil)
+	if !strings.Contains(body, "/presentations/media/"+pr.Slides[0].SHA256) || !strings.Contains(body, "Delete presentation") {
+		t.Fatal("presentation page lacks its pictures")
+	}
+	resp, _ = e.do("GET", "/presentations/media/"+pr.Slides[0].SHA256, nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("thumbnail: %d", resp.StatusCode)
+	}
+
+	// Settings, a slide off, moved and removed.
+	resp, _ = e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"save"}, "name": {"Lobby loop"}, "seconds": {"6"}, "transition": {"none"}})
+	if !strings.Contains(resp.Header.Get("Location"), "msg=saved") {
+		t.Fatalf("save: %s", resp.Header.Get("Location"))
+	}
+	resp, _ = e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"save"}, "name": {"Lobby loop"}, "seconds": {"0"}})
+	if !strings.Contains(resp.Header.Get("Location"), "error=pres-seconds") {
+		t.Fatalf("bad seconds: %s", resp.Header.Get("Location"))
+	}
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"off"}, "slide": {"0"}})
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"down"}, "slide": {"0"}})
+	pr, _ = pres.Local(id)
+	if pr.Name != "Lobby loop" || pr.Seconds != 6 || pr.Transition != presentation.TransitionNone || !pr.Slides[1].Off || pr.Slides[0].Off {
+		t.Fatalf("after edits: %+v", pr)
+	}
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"remove"}, "slide": {"1"}})
+	if pr, _ = pres.Local(id); len(pr.Slides) != 1 {
+		t.Fatalf("after remove: %+v", pr.Slides)
+	}
+
+	// The default plays it.
+	e.postForm("/display/presentations", map[string][]string{"csrf_token": {csrf}, "op": {"default"}, "default": {id}})
+	if pres.PlayingID() != id {
+		t.Fatal("default not set")
+	}
+	_, body = e.do("GET", "/display/presentations", nil, nil)
+	if !strings.Contains(body, ">Lobby loop</a>") || !strings.Contains(body, "Playing") {
+		t.Fatal("list page")
+	}
+
+	// Delete.
+	resp, _ = e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"delete"}})
+	if !strings.Contains(resp.Header.Get("Location"), "msg=deleted") || len(pres.List()) != 0 {
+		t.Fatalf("delete: %s", resp.Header.Get("Location"))
+	}
+	resp, _ = e.do("GET", page, nil, nil)
+	if resp.StatusCode != 404 {
+		t.Fatalf("deleted page: %d", resp.StatusCode)
+	}
+}

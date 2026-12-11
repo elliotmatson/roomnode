@@ -74,5 +74,11 @@ func (s *Server) roomPresentations(ctx context.Context, d fleetapi.Device) []idN
 	for _, p := range doc.Presentation.Presentations {
 		out = append(out, idName{p.ID, p.Name})
 	}
+	// The room's own presentations, made on its dashboard.
+	if d.Presentation != nil {
+		for _, p := range d.Presentation.Local {
+			out = append(out, idName{p.ID, p.Name})
+		}
+	}
 	return out
 }

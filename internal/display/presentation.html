@@ -30,12 +30,14 @@ function take(item) {
 
 function show(now) {
   const el = take(now);
+  el.style.transition = now.transition === 'none' ? 'none' : '';
   document.body.appendChild(el);
   const old = front;
   front = el;
   const reveal = () => {
     requestAnimationFrame(() => el.classList.add('on'));
     if (old) {
+      old.style.transition = el.style.transition;
       old.classList.remove('on');
       setTimeout(() => { if (old.tagName === 'VIDEO') old.pause(); old.remove(); }, 500);
     }

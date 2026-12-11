@@ -16,7 +16,7 @@ import (
 func withMedia(lib **media.Library) func(*env, *Options) {
 	return func(e *env, o *Options) {
 		d := e.t.TempDir()
-		*lib = media.New(filepath.Join(d, "slides"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		*lib = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
 		o.Media = *lib
 	}
 }
@@ -48,18 +48,14 @@ func TestMediaUploadListDelete(t *testing.T) {
 	var pic bytes.Buffer
 	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 
-	resp := upload(t, e, csrf, media.Slides, "Welcome.png", pic.Bytes())
+	resp := upload(t, e, csrf, media.Logos, "Welcome.png", pic.Bytes())
 	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.Contains(loc, "msg=uploaded") {
 		t.Fatalf("upload: %d %s", resp.StatusCode, loc)
 	}
-	if !strings.HasPrefix(resp.Header.Get("Location"), "/display/slides?") {
-		t.Fatalf("upload should go back to the Slides page: %s", resp.Header.Get("Location"))
+	if !strings.HasPrefix(resp.Header.Get("Location"), "/display/idle?") {
+		t.Fatalf("upload should go back to the Idle screen page: %s", resp.Header.Get("Location"))
 	}
-	_, body := e.do("GET", "/display/slides", nil, nil)
-	if !strings.Contains(body, `/media/slides/Welcome.png`) {
-		t.Fatal("slides page should list the upload")
-	}
-	resp, _ = e.do("GET", "/media/slides/Welcome.png", nil, nil)
+	resp, _ = e.do("GET", "/media/logos/Welcome.png", nil, nil)
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
 		t.Fatalf("thumbnail: %d", resp.StatusCode)
 	}
@@ -71,8 +67,14 @@ func TestMediaUploadListDelete(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("csrf: %d", resp.StatusCode)
 	}
-	resp, _ = e.postForm("/media/delete", map[string][]string{"csrf_token": {csrf}, "area": {"slides"}, "name": {"Welcome.png"}})
-	if fs, _ := lib.List(media.Slides); len(fs) != 0 || !strings.Contains(resp.Header.Get("Location"), "msg=deleted") {
+	// The presentations' folder is the presentation player's: only its
+	// own pages put pictures there.
+	resp = upload(t, e, csrf, media.Presentations, "a.png", pic.Bytes())
+	if fs, _ := lib.List(media.Presentations); len(fs) != 0 || resp.StatusCode == http.StatusSeeOther && !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatalf("upload to presentations: %d %v", resp.StatusCode, fs)
+	}
+	resp, _ = e.postForm("/media/delete", map[string][]string{"csrf_token": {csrf}, "area": {"logos"}, "name": {"Welcome.png"}})
+	if fs, _ := lib.List(media.Logos); len(fs) != 0 || !strings.Contains(resp.Header.Get("Location"), "msg=deleted") {
 		t.Fatalf("delete: %v", fs)
 	}
 }
