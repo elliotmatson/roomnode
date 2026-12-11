@@ -39,6 +39,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.Handle("GET /patterns/", http.StripPrefix("/patterns/", http.FileServerFS(patterns)))
 	mux.HandleFunc("GET /idle/info", m.idleInfo)
 	mux.HandleFunc("GET /idle/qr.svg", m.idleQR)
+	mux.HandleFunc("GET /idle/pair-qr.svg", m.pairQR)
 	mux.HandleFunc("GET /idle/logo", func(w http.ResponseWriter, r *http.Request) {
 		logo := m.settings().IdleLogo
 		if logo == "" {
@@ -106,6 +107,11 @@ type IdleInfo struct {
 	SetupCode string `json:"setup_code,omitempty"`
 	// Identify: show the name and addresses full screen (Identify).
 	Identify bool `json:"identify,omitempty"`
+	// Pair: a code for a phone to control this screen (Pair a phone);
+	// PairURL is the address to open, PairQR says /idle/pair-qr.svg has it.
+	Pair    string `json:"pair,omitempty"`
+	PairURL string `json:"pair_url,omitempty"`
+	PairQR  bool   `json:"pair_qr,omitempty"`
 	// Timezone the clock shows (IANA name); "" is the browser's own.
 	Timezone string `json:"timezone,omitempty"`
 	// Calendar: upcoming events, shown beside the clock when not empty.
@@ -182,6 +188,9 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 		}
 	}
 	in.Identify = m.identifying(fromPage)
+	if code, u := m.pairing(); code != "" {
+		in.Pair, in.PairURL, in.PairQR = code, u, u != ""
+	}
 	in.Notice = m.currentNotice()
 	if m.opt.Timezone != nil {
 		in.Timezone = m.opt.Timezone()
@@ -205,6 +214,24 @@ func (m *Manager) idleQR(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := qr.Encode(urls[0])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write([]byte(c.SVG()))
+}
+
+// pairQR serves a QR code that opens the phone remote with the pairing
+// code filled in, while one is showing.
+func (m *Manager) pairQR(w http.ResponseWriter, r *http.Request) {
+	code, u := m.pairing()
+	if code == "" || u == "" {
+		http.NotFound(w, r)
+		return
+	}
+	c, err := qr.Encode(u + "#" + code)
 	if err != nil {
 		http.NotFound(w, r)
 		return

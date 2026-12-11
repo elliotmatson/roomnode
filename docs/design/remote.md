@@ -8,8 +8,8 @@ this slide, switch to the laptop) without an orchestrator account, and hand
 it back to the schedule afterwards.
 
 Status: agreed, revised after looking at Renewed Vision's ProDisplay.
-Steps 1 and 2 (overrides on the room, and the orchestrator's controls) are
-built; the rest is being built in the order at the end. The remote follows
+Steps 1 to 3 (overrides on the room, the orchestrator's controls, and the
+phone remote on the room) are built; the rest is being built in the order at the end. The remote follows
 docs/design/rooms-first.md: it works with the room alone, and the
 orchestrator adds links that work from anywhere and links for a group of
 rooms.

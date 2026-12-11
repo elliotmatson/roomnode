@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Remote</title>
+<link rel="stylesheet" href="remote.css">
+<script src="remote.js" defer></script>
+</head>
+<body>
+<main id="loading"><p class="muted center">Loading…</p></main>
+
+<main id="pair" hidden>
+  <h1>Control this screen</h1>
+  <p class="muted">Enter the code shown on the TV.</p>
+  <form id="pair-form" autocomplete="off">
+    <input id="pair-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="000000" aria-label="Code">
+    <button type="submit" class="primary wide">Connect</button>
+  </form>
+  <p id="pair-msg" class="bad" role="status" aria-live="polite"></p>
+</main>
+
+<main id="ended" hidden>
+  <h1 id="ended-title">This link has ended</h1>
+  <p id="ended-text" class="muted">Ask whoever sent it for a new one.</p>
+</main>
+
+<main id="app" hidden>
+  <header>
+    <h1 id="room">Remote</h1>
+    <p id="until" class="muted"></p>
+  </header>
+
+  <section>
+    <div class="frame"><img id="preview" alt="The room's screen" hidden><p id="nopreview">No picture yet</p></div>
+    <p id="now" class="now"></p>
+    <p id="override" class="muted" hidden></p>
+    <p id="offline" class="warn" hidden>The room isn't connected. What you press is sent when it's back.</p>
+    <p id="old" class="warn" hidden>This room's software is too old for the remote. Update it first.</p>
+  </section>
+
+  <section id="pres" hidden>
+    <div class="slides">
+      <figure><div class="thumb" id="cur-thumb"></div><figcaption><b>Now</b> <span id="cur-label"></span></figcaption></figure>
+      <figure><div class="thumb" id="next-thumb"></div><figcaption><b>Next</b> <span id="next-label"></span></figcaption></figure>
+    </div>
+    <div class="row three">
+      <button type="button" data-do="previous" aria-label="Previous slide">‹ Previous</button>
+      <button type="button" id="pause" data-do="pause">Pause</button>
+      <button type="button" data-do="next" aria-label="Next slide">Next ›</button>
+    </div>
+  </section>
+
+  <section id="play">
+    <h2>Play</h2>
+    <label>Presentation <select id="play-id"></select></label>
+    <label>For <select id="play-for">
+      <option value="30">30 minutes</option>
+      <option value="60" selected>1 hour</option>
+      <option value="next">Until the schedule changes</option>
+      <option value="0">Until changed</option>
+    </select></label>
+    <button type="button" id="play-go" class="primary wide">Play</button>
+  </section>
+
+  <section id="sources" hidden>
+    <h2>Sources</h2>
+    <div id="source-list" class="list"></div>
+  </section>
+
+  <button type="button" id="back" class="primary wide" data-do="schedule" hidden>Back to schedule</button>
+
+  <p id="msg" role="status" aria-live="polite"></p>
+</main>
+</body>
+</html>

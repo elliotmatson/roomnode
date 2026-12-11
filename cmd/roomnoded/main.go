@@ -40,6 +40,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/osupdate"
 	"github.com/elliotmatson/roomnode/internal/presentation"
 	"github.com/elliotmatson/roomnode/internal/remote"
+	"github.com/elliotmatson/roomnode/internal/remoteui"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
@@ -108,6 +109,14 @@ func main() {
 		}
 		return sysSec.Zone()
 	}
+	roomZone := func() *time.Location {
+		if z := idleZone(); z != "" {
+			if loc, err := time.LoadLocation(z); err == nil {
+				return loc
+			}
+		}
+		return time.Local
+	}
 	// Presentations from the orchestrator: media comes through the fleet
 	// client (created below), and the display plays them.
 	var fc *fleet.Client
@@ -161,6 +170,7 @@ func main() {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
 	}
 	remoteSet := &remote.Settings{}
+	phones := remote.NewPhones(filepath.Join(*stateDir, "remote-phones.json"), roomZone)
 	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log, Remote: remoteSet}
 	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
@@ -425,6 +435,17 @@ func main() {
 	}
 	if identify != nil {
 		webOpts.Identify = func() error { return identify(ctx, 15*time.Second) }
+	}
+	if dm != nil && pres != nil {
+		webOpts.Phone = &web.PhoneRemote{
+			Phones:   phones,
+			On:       remoteSet.On,
+			State:    func() remoteui.State { return ctl.State(roomZone()) },
+			Media:    ctl.MayShowMedia,
+			ShowCode: dm.ShowPairing,
+			HideCode: dm.HidePairing,
+			Zone:     roomZone,
+		}
 	}
 	dash, err := web.New(webOpts)
 	if err != nil {

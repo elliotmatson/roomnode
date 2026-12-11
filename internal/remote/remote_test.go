@@ -89,3 +89,21 @@ func TestPhoneNeedsRemoteOn(t *testing.T) {
 		t.Fatal("unknown key accepted")
 	}
 }
+
+func TestState(t *testing.T) {
+	c, _, m := setup(t)
+	m.Select("Presentation")
+	st := c.State(time.UTC)
+	if st.Playing != "Lobby" || len(st.Presentations) != 2 || st.Slide == nil || st.Slide.Label != "1 of 1 · a.example" {
+		t.Fatalf("state: %+v slide %+v", st, st.Slide)
+	}
+	for _, s := range st.Sources {
+		if s.Name == "Presentation" {
+			t.Fatal("Presentation listed as a source; Play covers it")
+		}
+	}
+	c.Do(Action{Action: "play", ID: "worship", Minutes: 30, By: "dashboard"})
+	if st = c.State(time.UTC); st.Override == "" || !st.Back {
+		t.Fatalf("override: %+v", st)
+	}
+}

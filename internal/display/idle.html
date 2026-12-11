@@ -66,6 +66,11 @@ main:not(.cal)~#foot{justify-content:center}
 #i-name{font-size:15vh;font-weight:700;line-height:1.05;letter-spacing:-.02em;max-width:90vw;overflow-wrap:anywhere}
 #i-kick{color:#4A6A2A}
 #i-ips{font-family:var(--mono);font-size:5.4vh;color:#57524A}
+#pairl .card{display:flex;align-items:center;gap:5vw;padding:5vh 4vw;border-radius:2.5vh;background:var(--card);border:1px solid var(--line);max-width:88vw}
+#pairl .card>div{text-align:left;min-width:0}
+#p-qr{flex:none;width:36vh;height:36vh;background:#fff;padding:1.5vh;border-radius:1.5vh}
+#p-code{font-family:var(--mono);font-size:16vh;font-weight:500;letter-spacing:.1em;line-height:1;margin:2vh 0}
+#p-url{font-family:var(--mono);font-size:3.4vh;color:var(--accent);overflow-wrap:anywhere}
 #n-title{font-size:9vh;font-weight:700;letter-spacing:-.01em}
 #n-detail{font-size:3.6vh;color:var(--muted)}
 #n-bar{width:40vw;height:.6vh;border-radius:999px;background:var(--line);overflow:hidden;display:none}
@@ -100,6 +105,15 @@ main:not(.cal)~#foot{justify-content:center}
   <div class="kicker" id="i-kick">This is</div>
   <div id="i-name"></div>
   <div id="i-ips"></div>
+</div>
+<div id="pairl" class="layer">
+  <div class="kicker">Phone remote</div>
+  <div class="card"><img id="p-qr" alt=""><div>
+    <div class="label">Scan with a phone on this network, or open</div>
+    <div id="p-url"></div>
+    <div class="label">and enter</div>
+    <div id="p-code"></div>
+  </div></div>
 </div>
 <div id="notice" class="layer">
   <div class="spin" id="n-spin"></div>
@@ -163,9 +177,13 @@ if(i.code){$('code').textContent=i.code;$('pin-who').textContent=i.client?('AirP
 const n=i.notice;$('notice').classList.toggle('on',!!n&&!i.code);
 if(n){$('n-title').textContent=n.title||'';$('n-detail').textContent=n.detail||'';
   const bar=n.percent>=0;$('n-bar').style.display=bar?'block':'none';if(bar)$('n-fill').style.width=Math.min(100,n.percent)+'%';}
-$('ident').classList.toggle('on',!!i.identify&&!i.code&&!n);
+const pr=!!i.pair&&!i.code&&!n;$('pairl').classList.toggle('on',pr);
+if(pr){$('p-code').textContent=i.pair;$('p-url').textContent=i.pair_url||'';
+  const pk=i.pair+'|'+(i.pair_url||'');if(i.pair_qr&&$('p-qr').dataset.k!==pk){$('p-qr').dataset.k=pk;$('p-qr').src='/idle/pair-qr.svg?k='+encodeURIComponent(pk);}
+  $('p-qr').style.display=i.pair_qr?'block':'none';}
+$('ident').classList.toggle('on',!!i.identify&&!i.code&&!n&&!pr);
 if(i.identify){$('i-name').textContent=i.hostname;$('i-ips').textContent=ips.join('   ');}
-$('setup').classList.toggle('on',!!i.setup&&!i.code&&!i.identify&&!n);
+$('setup').classList.toggle('on',!!i.setup&&!i.code&&!i.identify&&!n&&!pr);
 if(i.setup){$('s-host').textContent=i.hostname;
 $('s-code').textContent=i.setup_code||'';$('s-step2').style.display=i.setup_code?'':'none';
 const box=$('s-urls');box.textContent='';let us=i.urls||[];if(us.some(u=>!u.includes('[')))us=us.filter(u=>!u.includes('['));us.slice(0,3).forEach((u,n)=>{const d=document.createElement('div');d.className=n?'url alt':'url';d.textContent=n?'or '+u:u;box.appendChild(d);});

@@ -39,7 +39,7 @@ The dashboard has five tabs along the top:
   its screen, so you can find which TV it is; the button stays lit while it
   does.
 - **Sources**: one page per source and its settings: Live, AirPlay, Web
-  page, Presentations, NDI, Idle screen and Output.
+  page, Presentations, NDI, Idle screen, Output and Phone remote.
 - **Services**: the add-ons in one list, those that are on first. Each has
   its own page: its state at the top, its settings below.
 - **Device**: settings you change: General (name, time zone), Network,
@@ -118,6 +118,14 @@ Each source has its own page under **Sources**:
   comes back. **Forget** removes an offline source, and **Forget offline**
   removes them all. NDI needs NDI's own software: accept its license on this page
   and save, and the device downloads it (about 70 MB).
+- **Phone remote**: lets someone in the room control the screen from a
+  phone: Previous, Pause and Next, play a presentation for a while, switch
+  source, and Back to schedule. It's off until you turn it on here. **Pair
+  a phone** shows a QR code and a six-digit code on the TV for 2 minutes; a
+  phone on the same network that scans it (or opens the address shown and
+  types the code) can control this screen until the end of the day. **Sign
+  out phones** ends that early. Signed in to the dashboard, open
+  `/remote/` and no code is needed. Nothing needs the internet.
 - **Idle screen**: what shows when nothing else is picked: a clock, plus a
   **Message** and a **Calendar** (each with a switch), a **Logo**, a
   **Background**, and the device's name and address. Pick the logo and

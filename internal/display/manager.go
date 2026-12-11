@@ -126,6 +126,10 @@ type Manager struct {
 	// first fetches its info with identify on.
 	identifyUntil time.Time
 	identifySeen  chan struct{}
+	// pairCode is shown on the idle screen until pairUntil, with a QR
+	// code of pairURL (Pair a phone).
+	pairCode, pairURL string
+	pairUntil         time.Time
 
 	// notice, when set, is shown full screen on the idle screen (a
 	// software update in progress, say).
@@ -525,6 +529,15 @@ func (m *Manager) reconcile() error {
 			left = d.Recheck
 		}
 		d = Decision{Show: "Idle", Rule: -1, Reason: "showing this device's name (Identify)", Recheck: left}
+	}
+	// Pair a phone: the idle screen shows the code until it's used or
+	// runs out.
+	if until := m.pairUntil; m.pairCode != "" && now.Before(until) {
+		left := until.Sub(now)
+		if d.Recheck > 0 && d.Recheck < left {
+			left = d.Recheck
+		}
+		d = Decision{Show: "Idle", Rule: -1, Reason: "showing a code to pair a phone", Recheck: left}
 	}
 	// A notice (an update in progress) takes the idle screen; an AirPlay
 	// code, below, still goes above it.
@@ -1133,6 +1146,48 @@ func (m *Manager) Identify(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 	}
 	return nil
+}
+
+// ShowPairing shows a phone pairing code on the TV until until, with a
+// QR code that opens the room's phone remote with the code filled in.
+func (m *Manager) ShowPairing(code string, until time.Time) error {
+	m.setupMu.Lock()
+	port := m.setupPort
+	m.setupMu.Unlock()
+	url := ""
+	if urls := DashboardURLs(setupIPs(localIPs()), port); len(urls) > 0 {
+		url = urls[0] + "remote/"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.started {
+		return errors.New("display: not started")
+	}
+	m.pairCode, m.pairURL, m.pairUntil = code, url, until
+	return m.reconcile()
+}
+
+// HidePairing takes the pairing code off the TV.
+func (m *Manager) HidePairing() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pairCode == "" {
+		return
+	}
+	m.pairCode, m.pairURL, m.pairUntil = "", "", time.Time{}
+	if m.started {
+		m.reconcile()
+	}
+}
+
+// pairing returns the code and its QR link while one is showing.
+func (m *Manager) pairing() (code, url string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pairCode == "" || !m.opt.Now().Before(m.pairUntil) {
+		return "", ""
+	}
+	return m.pairCode, m.pairURL
 }
 
 // identifying reports whether Identify is on; the idle page calling it

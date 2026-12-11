@@ -233,6 +233,34 @@
   </form>
 </section>
 
+{{else if eq .Extra "phone"}}{{with .Phone}}
+<section class="rn-card">
+  <h2>Pair a phone</h2>
+  {{if not .On}}
+  <p class="rn-muted">Turn on the phone remote below first.</p>
+  {{else if .Code}}
+  <p>The TV shows a QR code and the code <b class="rn-code">{{.Code}}</b> until {{.Until}}. Scan it with a phone on this network.</p>
+  <form method="post" action="/display/remote/pair">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit" name="op" value="stop" class="secondary">Stop</button>
+  </form>
+  {{else}}
+  <p>Shows a code on the TV for 2 minutes. A phone that scans it controls this screen until the end of the day.</p>
+  <form method="post" action="/display/remote/pair">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit" name="op" value="start">Pair a phone</button>
+  </form>
+  {{end}}
+  {{if .Phones}}
+  <p class="rn-help">{{.Phones}} {{if eq .Phones 1}}phone is{{else}}phones are{{end}} paired.</p>
+  <form method="post" action="/display/remote/pair">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit" name="op" value="signout" class="secondary" data-confirm="Sign out every paired phone?">Sign out phones</button>
+  </form>
+  {{end}}
+  <p class="rn-help"><a href="/remote/">Open the remote</a>. Signed in here, you don't need a code.</p>
+</section>
+{{end}}
 {{else if eq .Extra "restart"}}
 <div class="rn-grid two">
 <section class="rn-card">

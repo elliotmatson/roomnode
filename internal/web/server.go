@@ -139,6 +139,8 @@ type Options struct {
 	// Remote carries out the presentation controls (Previous, Pause, Next,
 	// Back to schedule); nil hides them.
 	Remote func(remote.Action) error
+	// Phone is the phone remote served at /remote/ (paired phones).
+	Phone *PhoneRemote
 	// Zones lists the time zones setup offers; empty hides the choice.
 	Zones []string
 	// AllowedHosts are extra host names the dashboard answers to (besides
@@ -226,6 +228,8 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)
 	prot.HandleFunc("POST /presentation", s.presentationSubmit)
+	prot.HandleFunc("POST "+phonePath+"/pair", s.phonePairSubmit)
+	s.phoneRoutes(mux)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /ndi/forget", s.forgetNDISubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
@@ -347,6 +351,7 @@ type page struct {
 	Media     *mediaPage
 	// PresList is the Presentations page; Pres one of the room's own.
 	PresList *presListView
+	Phone    *phoneView
 	Pres     *presView
 	Diag     *diagView
 	// SvcOn and SvcOff are the Services list, split by state.
@@ -400,6 +405,11 @@ func (s *Server) specs() []pageSpec {
 			out = append(out, p)
 		}
 	}
+	if _, ok := s.o.Store.Section("remote"); ok && s.o.Phone != nil {
+		out = append(out, pageSpec{Path: phonePath, Nav: "Display", Title: "Phone remote", Extra: "phone",
+			Intro:  "Control this screen from a phone on the same network: Previous, Pause, Next, play a presentation, switch source.",
+			Blocks: []blockSpec{{Section: "remote", Title: "Settings"}}})
+	}
 	if ungrouped {
 		out = append(out, pageSpec{Path: "/settings/display", Nav: "Display", Title: "Display settings",
 			Blocks: []blockSpec{{Section: "display"}}})
@@ -445,13 +455,9 @@ func (s *Server) specs() []pageSpec {
 		out = append(out, upd)
 	}
 	if _, ok := s.o.Store.Section("fleet"); ok {
-		blocks := []blockSpec{{Section: "fleet"}}
-		if _, ok := s.o.Store.Section("remote"); ok {
-			blocks = append(blocks, blockSpec{Section: "remote", Title: "Phone remote"})
-		}
 		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
 			Intro:  "Manages all your roomnode devices in one place.",
-			Blocks: blocks})
+			Blocks: []blockSpec{{Section: "fleet"}}})
 	}
 	out = append(out,
 		pageSpec{Path: "/system/password", Nav: "System", Title: "Password", Extra: "password",
@@ -813,6 +819,9 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		p.PresList = s.presListView()
 		p.Media = s.mediaView()
 	}
+	if sp.Extra == "phone" && s.o.Phone != nil {
+		p.Phone = s.phoneView()
+	}
 	if sp.Extra == "updates" && s.o.Updates != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		in := s.o.Updates.Info(ctx, r.URL.Query().Get("check") == "1")
@@ -1059,6 +1068,10 @@ func errorText(code string) string {
 		return "Couldn't do that: no presentation is playing."
 	case "identify-off":
 		return "Identify isn't available on this device."
+	case "phone-off":
+		return "Turn on the phone remote first."
+	case "phone-show":
+		return "Couldn't show the code on the screen. Check that a screen is connected."
 	case "restart":
 		return "That didn't work. Try again, or turn the device off and on."
 	case "media-none":
