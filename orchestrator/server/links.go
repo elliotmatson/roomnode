@@ -84,8 +84,10 @@ func cleanLinkName(s string) (string, error) {
 	return s, nil
 }
 
-// roomRemote is what the orchestrator's settings say about a room's phone
-// remote, and the room's time zone (for "end of today").
+// roomRemote is whether a room's phone remote is on, and the room's time
+// zone (for "end of today"). The orchestrator's settings win when they set
+// it (they're pushed to the room); otherwise the room's own setting, as it
+// last reported it, counts.
 type roomRemote struct {
 	On   bool
 	Zone *time.Location
@@ -99,7 +101,7 @@ func (s *Server) roomRemote(ctx context.Context, d fleetapi.Device) roomRemote {
 	}
 	var doc struct {
 		Remote struct {
-			Enabled bool `json:"enabled"`
+			Enabled *bool `json:"enabled"`
 		} `json:"remote"`
 		System struct {
 			Timezone string `json:"timezone"`
@@ -108,7 +110,16 @@ func (s *Server) roomRemote(ctx context.Context, d fleetapi.Device) roomRemote {
 	if json.Unmarshal(raw, &doc) != nil {
 		return out
 	}
-	out.On = doc.Remote.Enabled
+	if doc.Remote.Enabled != nil {
+		out.On = *doc.Remote.Enabled
+	} else {
+		secs, _ := s.deviceSections(ctx, d.ID)
+		for _, sec := range secs {
+			if sec.Name == "remote" {
+				out.On = sec.Values["enabled"] == true
+			}
+		}
+	}
 	if doc.System.Timezone != "" {
 		if z, err := time.LoadLocation(doc.System.Timezone); err == nil {
 			out.Zone = z

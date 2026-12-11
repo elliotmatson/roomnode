@@ -21,6 +21,12 @@ import (
 // commands.
 func (h *harness) linkRoom(name string, tags ...string) string {
 	h.t.Helper()
+	id, _ := h.linkRoomKey(name, tags...)
+	return id
+}
+
+func (h *harness) linkRoomKey(name string, tags ...string) (string, string) {
+	h.t.Helper()
 	er := h.enroll(h.token(false, tags...))
 	st := fleetapi.Status{Version: "2.0.0", Hostname: name, CurrentSource: "Presentation",
 		Capabilities: []string{fleetapi.CmdPresentation},
@@ -28,7 +34,7 @@ func (h *harness) linkRoom(name string, tags ...string) string {
 		Presentation: &fleetapi.PresentationStatus{Playing: "Welcome",
 			Slide: &fleetapi.SlideStatus{Label: "2 of 5 · Picture", Number: 2, Count: 5}}}
 	h.do("POST", "/api/v1/device/heartbeat", er.APIKey, st, 200, nil)
-	return er.DeviceID
+	return er.DeviceID, er.APIKey
 }
 
 // phone is a browser with its own cookies.
@@ -176,5 +182,25 @@ func TestRemoteLinkPages(t *testing.T) {
 	}
 	if links, _ := h.srv.activeLinks(t.Context()); len(links) != 0 {
 		t.Fatal("still live")
+	}
+}
+
+// With no orchestrator setting, the room's own Phone remote setting counts.
+func TestRemoteOnInRoom(t *testing.T) {
+	h := newHarness(t)
+	id, key := h.linkRoomKey("hall")
+	d, _ := h.srv.loadDevice(t.Context(), id)
+	if h.srv.roomRemote(t.Context(), d).On {
+		t.Fatal("on with nothing set")
+	}
+	rep := fleetapi.SchemaReport{Hash: "x", Sections: []fleetapi.SectionSchema{{Name: "remote", Values: map[string]any{"enabled": true}}}}
+	h.do("POST", "/api/v1/device/schema", key, rep, 204, nil)
+	if !h.srv.roomRemote(t.Context(), d).On {
+		t.Fatal("the room's own setting was ignored")
+	}
+	// The orchestrator's setting wins.
+	h.do("PUT", "/api/v1/global-config", h.admin, map[string]any{"remote": map[string]any{"enabled": false}}, 200, nil)
+	if h.srv.roomRemote(t.Context(), d).On {
+		t.Fatal("the orchestrator's off was ignored")
 	}
 }
