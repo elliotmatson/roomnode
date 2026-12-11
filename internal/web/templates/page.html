@@ -158,6 +158,14 @@
         <option value="none"{{if eq .Transition "none"}} selected{{end}}>Cut</option>
       </select>
     </div>
+    <div class="rn-field">
+      <label for="adv">Advance</label>
+      <select id="adv" name="advance" aria-describedby="adv-help">
+        <option value=""{{if not .Manual}} selected{{end}}>Timed</option>
+        <option value="manual"{{if .Manual}} selected{{end}}>Manual</option>
+      </select>
+      <small id="adv-help">Manual stays on each picture until someone presses Next.</small>
+    </div>
     <button type="submit">Save</button>
   </form>
 </section>

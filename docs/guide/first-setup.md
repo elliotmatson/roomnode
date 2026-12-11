@@ -101,7 +101,9 @@ Each source has its own page under **Sources**:
   source. The room can have several of its own; **New presentation** makes
   one. On a presentation's page, upload pictures (they play in the order
   shown; ↑ and ↓ move one), set **Seconds per picture** and the
-  **Transition**. A preview at the top steps through the pictures with ‹
+  **Transition**. **Advance** set to **Manual** stays on each picture until
+  someone presses Next (on a phone, the dashboard or the orchestrator); it
+  starts at the first picture each time the presentation comes on. A preview at the top steps through the pictures with ‹
   and ›. Each picture's switch turns it off to skip it without deleting
   it. **Schedule** chooses what plays when: lines for days of the week or
   for dates, each with a start and end time and a presentation (or

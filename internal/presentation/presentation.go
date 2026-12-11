@@ -67,7 +67,16 @@ type Presentation struct {
 	// Transition between pictures: TransitionFade ("" too) or
 	// TransitionNone.
 	Transition string `json:"transition,omitempty"`
+	// Advance is AdvanceManual to hold each slide until Next or Previous;
+	// "" moves on by the slides' times.
+	Advance string `json:"advance,omitempty"`
 }
+
+// AdvanceManual: a presentation that stays on a slide until Next.
+const AdvanceManual = "manual"
+
+// Manual says whether the presentation waits for Next.
+func (pr *Presentation) Manual() bool { return pr.Advance == AdvanceManual }
 
 // Settings is the section's value, as the orchestrator sends it.
 type Settings struct {
@@ -449,6 +458,7 @@ type Now struct {
 	Key    string
 	Index  int  // of the slide in the loop
 	Paused bool // held by Pause: a video holds its frame
+	Manual bool // stays until Next or Previous: Left is 0
 	// Transition between pictures (TransitionFade or TransitionNone).
 	Transition string
 }
@@ -461,7 +471,13 @@ func (p *Player) At(t time.Time) (Now, bool) {
 	if pr == nil {
 		return Now{}, false
 	}
-	n, ok := at(pr.ID, p.readyLocked(pr), p.loopTimeLocked(pr.ID, t))
+	var n Now
+	var ok bool
+	if pr.Manual() {
+		n, ok = p.manualAtLocked(pr.ID, p.readyLocked(pr), t)
+	} else {
+		n, ok = at(pr.ID, p.readyLocked(pr), p.loopTimeLocked(pr.ID, t))
+	}
 	n.Paused = ok && p.ov.PosID == pr.ID && p.ov.Paused
 	n.Transition = TransitionFade
 	if pr.Transition == TransitionNone {

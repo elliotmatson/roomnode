@@ -39,7 +39,7 @@ plainly without it.
 | Feature | In the room | In the orchestrator |
 |---|---|---|
 | Presentations, slides, transitions | Plays them; makes and edits its own | Makes and edits shared ones, sends them to rooms |
-| Manual advance (stays on a slide until Next) | A presentation setting; player and Next/Previous | Same setting in its editor |
+| Manual advance (stays on a slide until Next) | A presentation setting (`advance: "manual"`); player and Next/Previous (built) | Same setting in its editor (not yet) |
 | Placeholder slides (planned, no content yet) | Player skips them; editor makes them | Same |
 | HLS live stream slides | Plays them (hls.js in the presentation page) | Same slide type in its editor |
 | Schedule (weekly and dated entries) | Runs it; **its own schedule for its own presentations** (new) | Schedules for every room, a profile or one room |

@@ -149,7 +149,7 @@ func (p *Player) CreateLocal(name string) (string, error) {
 
 // EditLocal changes a presentation's name, its seconds per picture
 // (0: ImageSeconds) and transition.
-func (p *Player) EditLocal(id, name string, seconds float64, transition string) error {
+func (p *Player) EditLocal(id, name string, seconds float64, transition, advance string) error {
 	name, err := cleanName(name)
 	if err != nil {
 		return err
@@ -160,8 +160,11 @@ func (p *Player) EditLocal(id, name string, seconds float64, transition string) 
 	if transition != TransitionFade && transition != TransitionNone {
 		transition = TransitionFade
 	}
+	if advance != AdvanceManual {
+		advance = ""
+	}
 	return p.updateLocal(id, func(pr *Presentation) error {
-		pr.Name, pr.Seconds, pr.Transition = name, seconds, transition
+		pr.Name, pr.Seconds, pr.Transition, pr.Advance = name, seconds, transition, advance
 		return nil
 	})
 }
@@ -487,10 +490,10 @@ func (p *Player) ImportSlides(paths []string, off map[string]bool, seconds int, 
 			return err
 		}
 		if seconds > 0 && seconds != ImageSeconds {
-			if err := p.EditLocal(id, "Slides", float64(seconds), transition); err != nil {
+			if err := p.EditLocal(id, "Slides", float64(seconds), transition, ""); err != nil {
 				errs = append(errs, err)
 			}
-		} else if err := p.EditLocal(id, "Slides", 0, transition); err != nil {
+		} else if err := p.EditLocal(id, "Slides", 0, transition, ""); err != nil {
 			errs = append(errs, err)
 		}
 		for _, path := range paths {

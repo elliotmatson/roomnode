@@ -22,7 +22,7 @@ type Presentations interface {
 	Default() string
 	PlayingID() string
 	CreateLocal(name string) (string, error)
-	EditLocal(id, name string, seconds float64, transition string) error
+	EditLocal(id, name string, seconds float64, transition, advance string) error
 	DeleteLocal(id string) error
 	SetDefault(id string) error
 	LocalSchedule() []presentation.Entry
@@ -132,12 +132,13 @@ type presSlideView struct {
 // presView is one of the room's own presentations, on its page.
 type presView struct {
 	ID, Name, Seconds, Transition string
+	Manual                        bool
 	Default, Playing              bool
 	Slides                        []presSlideView
 }
 
 func (s *Server) presView(pr presentation.Presentation) *presView {
-	v := &presView{ID: pr.ID, Name: pr.Name, Transition: pr.Transition,
+	v := &presView{ID: pr.ID, Name: pr.Name, Transition: pr.Transition, Manual: pr.Manual(),
 		Default: s.o.Presentations.Default() == pr.ID, Playing: s.o.Presentations.PlayingID() == pr.ID}
 	if v.Transition == "" {
 		v.Transition = presentation.TransitionFade
@@ -280,7 +281,7 @@ func (s *Server) localPresentationSubmit(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
-		err = s.o.Presentations.EditLocal(id, r.PostFormValue("name"), sec, r.PostFormValue("transition"))
+		err = s.o.Presentations.EditLocal(id, r.PostFormValue("name"), sec, r.PostFormValue("transition"), r.PostFormValue("advance"))
 	case "off":
 		err = s.o.Presentations.SlideOff(id, slide, r.PostFormValue("on") == "")
 		msg = ""

@@ -86,8 +86,10 @@ Presentation.
   and schedule, then, when the orchestrator assigns nothing, the room's own
   schedule and its "any other time" (stored as `default` in
   local-presentations.json).
-- A presentation has a seconds-per-picture default and a transition (fade or
-  cut); a slide can be turned off. These fields exist for the orchestrator's
+- A presentation has a seconds-per-picture default, a transition (fade or
+  cut) and an advance (`""` timed, `"manual"`: each slide stays until Next
+  or Previous, starting at the first slide whenever it comes on; a video
+  plays once and holds its last frame); a slide can be turned off. These fields exist for the orchestrator's
   presentations too, though its editor doesn't set them yet.
 - The room reports its own presentations to the orchestrator, so the room's
   page can Play them.

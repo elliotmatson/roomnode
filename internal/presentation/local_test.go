@@ -46,7 +46,7 @@ func TestLocalPresentations(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 3 {
 		t.Fatalf("media files = %d, want 3", len(ents))
 	}
-	if err := p.EditLocal(id, "Lobby", 5, TransitionNone); err != nil {
+	if err := p.EditLocal(id, "Lobby", 5, TransitionNone, ""); err != nil {
 		t.Fatal(err)
 	}
 	p.SlideOff(id, 1, true) // b skipped

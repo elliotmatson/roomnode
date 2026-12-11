@@ -74,7 +74,7 @@ async function tick() {
       // Pause holds a video on its frame; Resume carries on from there.
       if (front && front.tagName === 'VIDEO') {
         if (now.paused && !front.paused) front.pause();
-        else if (!now.paused && front.paused) { front.currentTime = now.elapsed_ms / 1000; front.play().catch(() => {}); }
+        else if (!now.paused && front.paused && !front.ended) { front.currentTime = now.elapsed_ms / 1000; front.play().catch(() => {}); }
       }
       return;
     }
