@@ -212,3 +212,27 @@ input[type=file] { max-width:100%; }
 /* NDI sources that are remembered but not on the network now. */
 .rn-tile.rn-offline { opacity:.6; }
 .rn-card.rn-offline h3 { color:var(--muted); }
+/* Schedule: one bordered line per entry, as on the orchestrator. */
+.rn-sched { display:grid; gap:.5rem; margin:.75rem 0 .5rem; }
+fieldset.rn-sched-row { border:1px solid var(--border); border-radius:var(--radius-sm); padding:.5rem .75rem .65rem; margin:0; display:grid; gap:.5rem; }
+fieldset.rn-sched-row > legend { font:500 11px/1.4 var(--mono); text-transform:uppercase; letter-spacing:.12em; color:var(--muted); padding:0 .25rem; margin:0; }
+fieldset.rn-sched-new { border-style:dashed; }
+.rn-sched .rn-row { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+.rn-sched select { width:auto; min-width:9rem; }
+.rn-sched input[type=time], .rn-sched input[type=date] { min-height:40px; padding:.45rem .65rem; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); color:var(--fg); font:inherit; color-scheme:light dark; }
+.js .rn-sched-row[data-kind=weekly] [data-sched-dates], .js .rn-sched-row[data-kind=dates] [data-sched-weekly] { display:none; }
+.rn-offscreen { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+/* The week view: a column per day, 3 minutes a unit. */
+.rn-week { display:block; width:100%; max-width:56rem; height:auto; margin-top:.5rem; font:11px var(--mono, monospace); }
+.rn-wk-grid { stroke:var(--border); stroke-width:1; }
+.rn-wk-hour { fill:var(--muted); text-anchor:end; }
+.rn-wk-day { fill:var(--muted); text-anchor:middle; text-transform:uppercase; letter-spacing:.08em; }
+.rn-wk-day.today { fill:var(--fg); font-weight:600; }
+.rn-wk-col { fill:none; stroke:var(--border); }
+.rn-wk-label { fill:#fff; font-weight:600; }
+.rn-wk-now { stroke:var(--bad); stroke-width:2; }
+.rn-wk0 { fill:#3b82c4; } .rn-wk1 { fill:#c46a2f; } .rn-wk2 { fill:#3a9a6b; }
+.rn-wk3 { fill:#8a5cc2; } .rn-wk4 { fill:#b8456a; } .rn-wk5 { fill:#6f7f2a; }
+.rn-wk-legend { display:flex; flex-wrap:wrap; gap:1rem; margin:.5rem 0 0; color:var(--muted); font-size:.875rem; }
+.rn-wk-legend span { display:inline-flex; align-items:center; gap:.4rem; }
+.rn-wk-legend svg { width:10px; height:10px; }

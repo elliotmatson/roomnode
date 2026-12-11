@@ -149,6 +149,41 @@ func (s Settings) nextChange(t time.Time) (at time.Time, id string, ok bool) {
 	return time.Time{}, "", false
 }
 
+// Span is a stretch of a day and what plays in it ("" for nothing).
+// Start and End are minutes from midnight; End is at most 1440.
+type Span struct {
+	Start, End int
+	Playing    string
+}
+
+// DaySpans is one day of a schedule.
+type DaySpans struct {
+	Day   time.Time
+	Spans []Span
+}
+
+// day returns what the settings play over the calendar day d (local
+// midnight), in order, joined where the same thing plays on.
+func (s Settings) day(d time.Time) []Span {
+	cuts := []int{0, 1440}
+	for _, e := range s.Schedule {
+		cuts = append(cuts, minutes(e.Start), minutes(e.End))
+	}
+	sort.Ints(cuts)
+	cuts = slices.Compact(cuts)
+	var out []Span
+	for i := 0; i+1 < len(cuts); i++ {
+		a, b := cuts[i], cuts[i+1]
+		id := s.scheduled(time.Date(d.Year(), d.Month(), d.Day(), a/60, a%60, 0, 0, d.Location()))
+		if n := len(out); n > 0 && out[n-1].Playing == id {
+			out[n-1].End = b
+			continue
+		}
+		out = append(out, Span{Start: a, End: b, Playing: id})
+	}
+	return out
+}
+
 // anyPlays says whether the settings ever play something.
 func (s Settings) anyPlays() bool {
 	if s.Playing != "" {

@@ -2,10 +2,12 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/media"
@@ -23,6 +25,10 @@ type Presentations interface {
 	EditLocal(id, name string, seconds float64, transition string) error
 	DeleteLocal(id string) error
 	SetDefault(id string) error
+	LocalSchedule() []presentation.Entry
+	SetLocalSchedule(entries []presentation.Entry) error
+	OrchestratorChooses() bool
+	LocalWeek(start time.Time) []presentation.DaySpans
 	AddPicture(id, path, name string) error
 	SlideOff(id string, i int, off bool) error
 	MoveSlide(id string, i, step int) error
@@ -34,21 +40,86 @@ const presentationsPath = "/display/presentations"
 
 // presListView is the Presentations page.
 type presListView struct {
-	All     []presentation.Info
-	Local   []presentation.Info
-	Default string
-	Playing string
+	All      []presentation.Info
+	Local    []presentation.Info
+	Default  string
+	Playing  string
+	Sched    []presentation.FormRow
+	Days     any
+	Orch     bool // the orchestrator chooses what plays
+	Week     []weekDay
+	Legend   []weekKey
+	HasSched bool
 }
 
+// weekDay is a column of the week view (an SVG, as the dashboard's CSP
+// allows no inline styles): spans in units of 3 minutes, 480 a day.
+type weekDay struct {
+	X     int
+	Label string
+	Today bool
+	NowY  int // where the clock is, on today's column
+	Spans []weekSpan
+}
+
+type weekSpan struct {
+	Y, H  int
+	Class string
+	Label string
+	Title string
+}
+
+type weekKey struct{ Class, Name string }
+
+// weekColors is how many presentation colours the week view has.
+const weekColors = 6
+
 func (s *Server) presListView() *presListView {
-	v := &presListView{All: s.o.Presentations.List(), Default: s.o.Presentations.Default(), Playing: s.o.Presentations.PlayingID()}
-	for _, p := range v.All {
-		if p.Local {
-			v.Local = append(v.Local, p)
+	p := s.o.Presentations
+	v := &presListView{All: p.List(), Default: p.Default(), Playing: p.PlayingID(), Days: presentation.WeekDays, Orch: p.OrchestratorChooses()}
+	names := map[string]string{}
+	class := map[string]string{}
+	for _, pr := range v.All {
+		if pr.Local {
+			class[pr.ID] = "rn-wk" + strconv.Itoa(len(v.Local)%weekColors)
+			v.Local = append(v.Local, pr)
+			names[pr.ID] = pr.Name
+		}
+	}
+	sched := p.LocalSchedule()
+	v.Sched = presentation.FormRows(sched)
+	v.HasSched = len(sched) > 0 || v.Default != ""
+	used := map[string]bool{}
+	now := time.Now()
+	for i, d := range p.LocalWeek(now) {
+		wd := weekDay{X: 40 + i*100, Label: d.Day.Format("Mon 2"), Today: i == 0}
+		if i == 0 {
+			t := now.In(d.Day.Location())
+			wd.NowY = 24 + (t.Hour()*60+t.Minute())/3
+		}
+		for _, sp := range d.Spans {
+			if sp.Playing == "" {
+				continue
+			}
+			used[sp.Playing] = true
+			ws := weekSpan{Y: 24 + sp.Start/3, H: (sp.End - sp.Start) / 3, Class: class[sp.Playing],
+				Title: fmt.Sprintf("%s %s–%s", names[sp.Playing], hhmm(sp.Start), hhmm(sp.End))}
+			if ws.H >= 16 {
+				ws.Label = names[sp.Playing]
+			}
+			wd.Spans = append(wd.Spans, ws)
+		}
+		v.Week = append(v.Week, wd)
+	}
+	for _, pr := range v.Local {
+		if used[pr.ID] {
+			v.Legend = append(v.Legend, weekKey{Class: class[pr.ID], Name: pr.Name})
 		}
 	}
 	return v
 }
+
+func hhmm(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
 // presSlideView is a slide of the room's own presentation on its page.
 type presSlideView struct {
@@ -103,6 +174,31 @@ func (s *Server) presentationsSubmit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		back("?msg=saved")
+	case "schedule":
+		known := map[string]bool{}
+		for _, pr := range s.o.Presentations.List() {
+			if pr.Local {
+				known[pr.ID] = true
+			}
+		}
+		def := r.PostFormValue("default")
+		if def != "" && !known[def] {
+			back("?error=pres-missing")
+			return
+		}
+		sched, err := presentation.ParseForm(r.PostForm, known)
+		if err == nil {
+			err = s.o.Presentations.SetLocalSchedule(sched)
+		}
+		if err == nil {
+			err = s.o.Presentations.SetDefault(def)
+		}
+		if err != nil {
+			back("?error=" + presErrCode(err))
+			return
+		}
+		s.log.Info("schedule saved", "lines", len(sched), "ip", auth.ClientIP(r))
+		back("?msg=saved#schedule")
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
 	}
@@ -266,6 +362,10 @@ var (
 )
 
 func presErrCode(err error) string {
+	var se *presentation.ScheduleError
+	if errors.As(err, &se) {
+		return "pres-sched-" + strconv.Itoa(se.Line)
+	}
 	switch {
 	case errors.Is(err, errTooMuch):
 		return "media-too-much"
@@ -307,6 +407,11 @@ func (s *Server) presentationMedia(w http.ResponseWriter, r *http.Request) {
 
 // presErrorText is the text for the Presentations pages' error codes.
 func presErrorText(code string) (string, bool) {
+	if n, ok := strings.CutPrefix(code, "pres-sched-"); ok {
+		if _, err := strconv.Atoi(n); err == nil {
+			return "Nothing was saved. Check schedule line " + n + ": its days or dates, and a start and end time.", true
+		}
+	}
 	switch code {
 	case "pres-name":
 		return "A presentation needs a name (up to 100 characters).", true

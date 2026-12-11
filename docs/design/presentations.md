@@ -83,8 +83,9 @@ Presentation.
 - The orchestrator's settings never touch them, and its presentation IDs
   can't start with `local-`.
 - What plays: Play (an override) first, then the orchestrator's assignment
-  and schedule, then, when the orchestrator assigns nothing, the room's
-  **Default**.
+  and schedule, then, when the orchestrator assigns nothing, the room's own
+  schedule and its "any other time" (stored as `default` in
+  local-presentations.json).
 - A presentation has a seconds-per-picture default and a transition (fade or
   cut); a slide can be turned off. These fields exist for the orchestrator's
   presentations too, though its editor doesn't set them yet.

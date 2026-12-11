@@ -236,31 +236,10 @@ func (c presChoice) uses(id string) bool {
 	return false
 }
 
-// weekDays are the schedule's days, Monday first, as the form shows them.
-var weekDays = []struct{ Key, Label string }{
-	{"mon", "Mon"}, {"tue", "Tue"}, {"wed", "Wed"}, {"thu", "Thu"}, {"fri", "Fri"}, {"sat", "Sat"}, {"sun", "Sun"},
-}
+// The schedule form is shared with the room's dashboard.
+var weekDays = roompres.WeekDays
 
-// schedRow is one line of the schedule form.
-type schedRow struct {
-	roompres.Entry
-	N     int
-	Dated bool
-	Day   map[string]bool
-	Blank bool // the empty line for adding one
-}
-
-func schedRows(entries []roompres.Entry) []schedRow {
-	rows := make([]schedRow, 0, len(entries)+1)
-	for i, e := range entries {
-		r := schedRow{Entry: e, N: i, Dated: e.From != "", Day: map[string]bool{}}
-		for _, d := range e.Days {
-			r.Day[d] = true
-		}
-		rows = append(rows, r)
-	}
-	return append(rows, schedRow{N: len(entries), Day: map[string]bool{}, Blank: true})
-}
+func schedRows(entries []roompres.Entry) []roompres.FormRow { return roompres.FormRows(entries) }
 
 // presentationForm reads the Presentation card: what plays at any other
 // time and the schedule. A nil section means "not set here". The section
@@ -278,43 +257,9 @@ func (s *Server) presentationForm(r *http.Request) (map[string]any, string) {
 	if playing != presNotSet && playing != "" && !known[playing] {
 		return nil, "That presentation no longer exists."
 	}
-	rows, _ := strconv.Atoi(f.Get("sched_rows"))
-	sched := []roompres.Entry{}
-	moveDown := -1 // index in sched of a line moving down, until the next line
-	for i := 0; i < rows && i <= 200; i++ {
-		k := func(name string) string { return fmt.Sprintf("s%d.%s", i, name) }
-		if f.Get(k("remove")) != "" {
-			continue
-		}
-		e := roompres.Entry{Start: f.Get(k("start")), End: f.Get(k("end")), Playing: f.Get(k("playing"))}
-		if f.Get(k("kind")) == "dates" {
-			e.From, e.To = f.Get(k("from")), f.Get(k("to"))
-			if e.To == e.From {
-				e.To = ""
-			}
-		} else {
-			e.Days = f[k("days")]
-		}
-		if e.Start == "" && e.End == "" && e.From == "" && len(e.Days) == 0 {
-			continue // the empty line
-		}
-		if err := e.Check(known); err != nil {
-			return nil, fmt.Sprintf("Nothing was saved. Schedule line %d %v.", len(sched)+1, err)
-		}
-		if f.Get("move") == fmt.Sprintf("up:%d", i) && len(sched) > 0 {
-			sched = append(sched[:len(sched)-1], e, sched[len(sched)-1])
-			continue
-		}
-		if moveDown >= 0 && moveDown == len(sched)-1 {
-			// The line before this one asked to go down: swap them.
-			sched = append(sched[:moveDown], e, sched[moveDown])
-			moveDown = -1
-			continue
-		}
-		if f.Get("move") == fmt.Sprintf("down:%d", i) {
-			moveDown = len(sched)
-		}
-		sched = append(sched, e)
+	sched, err := roompres.ParseForm(f, known)
+	if err != nil {
+		return nil, "Nothing was saved. Schedule " + err.Error() + "."
 	}
 	if playing == presNotSet {
 		if len(sched) == 0 {

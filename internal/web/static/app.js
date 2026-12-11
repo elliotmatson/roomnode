@@ -432,3 +432,14 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
     }).catch(function () {});
   }, 3000);
 })();
+
+// Schedule lines show the days or the dates, whichever they repeat by.
+(function () {
+  document.documentElement.classList.add('js');
+  document.querySelectorAll('[data-sched-row]').forEach(function (row) {
+    var kind = row.querySelector('[data-sched-kind]');
+    function show() { row.setAttribute('data-kind', kind.value); }
+    kind.addEventListener('change', show);
+    show();
+  });
+})();

@@ -340,15 +340,18 @@ func (p *Player) Assigned() bool {
 // clockOK says whether the schedule can be followed.
 func (p *Player) clockOK() bool { return p.opt.ClockOK == nil || p.opt.ClockOK() }
 
-// schedLocked is the settings as they play now: without the schedule while
-// the clock can't be trusted.
+// schedLocked is the schedule that plays now: the orchestrator's when it
+// chooses anything, else the room's own (its schedule, and its default for
+// any other time); without the schedule while the clock can't be trusted.
 func (p *Player) schedLocked() Settings {
-	if len(p.set.Schedule) > 0 && !p.clockOK() {
-		s := p.set
-		s.Schedule = nil
-		return s
+	s := p.set
+	if !s.anyPlays() {
+		s = Settings{Playing: p.local.Default, Schedule: p.local.Schedule}
 	}
-	return p.set
+	if len(s.Schedule) > 0 && !p.clockOK() {
+		s.Schedule = nil
+	}
+	return s
 }
 
 // localNow is the clock in the room's time zone.

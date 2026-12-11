@@ -59,10 +59,11 @@ plainly without it.
 
 ## What this changes
 
-- The room gets its own schedule. Today a room's own presentations have
-  only a Default; the orchestrator's schedule engine already runs on the
-  room, so the room's dashboard needs an editor for it (the same weekly and
-  dated entries).
+- The room gets its own schedule (built): the same weekly and dated
+  entries and the same form code (internal/presentation/form.go) as the
+  orchestrator's, for its own presentations, with a week view. It plays
+  whenever the orchestrator chooses nothing; its Default became its "any
+  other time".
 - The phone remote is built on the room first (pairing codes on a
   network that reaches the room), then the orchestrator's remote links
   reuse the same page and API. This swaps steps 3 and 4 in

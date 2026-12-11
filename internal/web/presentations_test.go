@@ -117,3 +117,41 @@ func TestLocalPresentationPages(t *testing.T) {
 		t.Fatalf("deleted page: %d", resp.StatusCode)
 	}
 }
+
+func TestLocalSchedulePage(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	id, _ := pres.CreateLocal("Lobby")
+	_, body := e.do("GET", "/display/presentations", nil, nil)
+	if !strings.Contains(body, `name="s0.start"`) || strings.Contains(body, "This week") {
+		t.Fatal("schedule form missing, or a week view with nothing set")
+	}
+	form := map[string][]string{"csrf_token": {csrf}, "op": {"schedule"}, "default": {""}, "sched_rows": {"1"},
+		"s0.kind": {"weekly"}, "s0.days": {"sun", "mon"}, "s0.start": {"09:00"}, "s0.end": {"12:00"}, "s0.playing": {id}}
+	resp, _ := e.postForm("/display/presentations", form)
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "msg=saved") {
+		t.Fatalf("save: %d %s", resp.StatusCode, loc)
+	}
+	if s := pres.LocalSchedule(); len(s) != 1 || s[0].Playing != id {
+		t.Fatalf("schedule: %+v", s)
+	}
+	_, body = e.do("GET", "/display/presentations", nil, nil)
+	if !strings.Contains(body, "This week") || !strings.Contains(body, "Lobby 09:00–12:00") {
+		t.Fatal("week view missing")
+	}
+	form["s0.end"] = []string{""}
+	resp, _ = e.postForm("/display/presentations", form)
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "error=pres-sched-1") {
+		t.Fatalf("bad line: %s", loc)
+	}
+	_, body = e.do("GET", "/display/presentations?error=pres-sched-1", nil, nil)
+	if !strings.Contains(body, "Check schedule line 1") {
+		t.Fatal("error text missing")
+	}
+}

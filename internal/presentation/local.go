@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -24,7 +25,10 @@ import (
 type localState struct {
 	// Default plays when the orchestrator doesn't choose (no assigned
 	// presentation or schedule) and no one pressed Play.
-	Default       string         `json:"default,omitempty"`
+	Default string `json:"default,omitempty"`
+	// Schedule is the room's own schedule (its presentations only), used
+	// like Default when the orchestrator doesn't choose.
+	Schedule      []Entry        `json:"schedule,omitempty"`
 	Presentations []Presentation `json:"presentations"`
 }
 
@@ -175,6 +179,13 @@ func (p *Player) DeleteLocal(id string) error {
 	if p.local.Default == id {
 		p.local.Default = ""
 	}
+	kept := p.local.Schedule[:0]
+	for _, e := range p.local.Schedule {
+		if e.Playing != id {
+			kept = append(kept, e)
+		}
+	}
+	p.local.Schedule = kept
 	p.expireLocked(p.localNow())
 	err := p.saveLocalLocked()
 	p.mu.Unlock()
@@ -372,6 +383,85 @@ func (p *Player) loadLocal() {
 	if st.Default != "" && p.localIndexLocked(st.Default) < 0 {
 		p.local.Default = ""
 	}
+	ids := p.localIDsLocked()
+	sched := p.local.Schedule[:0]
+	for _, e := range p.local.Schedule {
+		if e.Check(ids) == nil {
+			sched = append(sched, e)
+		}
+	}
+	p.local.Schedule = sched
+}
+
+func (p *Player) localIDsLocked() map[string]bool {
+	ids := map[string]bool{}
+	for _, pr := range p.local.Presentations {
+		ids[pr.ID] = true
+	}
+	return ids
+}
+
+// LocalSchedule returns the room's own schedule.
+func (p *Player) LocalSchedule() []Entry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]Entry(nil), p.local.Schedule...)
+}
+
+// SetLocalSchedule replaces the room's own schedule. Entries may play only
+// the room's own presentations (or nothing).
+func (p *Player) SetLocalSchedule(entries []Entry) error {
+	if len(entries) > maxEntries {
+		return fmt.Errorf("a schedule can have %d lines at most", maxEntries)
+	}
+	p.mu.Lock()
+	ids := p.localIDsLocked()
+	for i, e := range entries {
+		if err := e.Check(ids); err != nil {
+			p.mu.Unlock()
+			return &ScheduleError{Line: i + 1, Err: err}
+		}
+	}
+	p.local.Schedule = append([]Entry(nil), entries...)
+	p.expireLocked(p.localNow())
+	err := p.saveLocalLocked()
+	p.mu.Unlock()
+	p.poke()
+	p.changed()
+	return err
+}
+
+// ScheduleError is a bad schedule line.
+type ScheduleError struct {
+	Line int
+	Err  error
+}
+
+func (e *ScheduleError) Error() string { return fmt.Sprintf("line %d %v", e.Line, e.Err) }
+func (e *ScheduleError) Unwrap() error { return e.Err }
+
+// OrchestratorChooses says whether the orchestrator's settings choose what
+// plays, so the room's own schedule and default are set aside.
+func (p *Player) OrchestratorChooses() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.set.anyPlays()
+}
+
+// LocalWeek is what the room's own schedule plays on each of the 7 days
+// from the day of start (the room's time zone): spans of a day.
+func (p *Player) LocalWeek(start time.Time) []DaySpans {
+	p.mu.Lock()
+	s := Settings{Playing: p.local.Default, Schedule: append([]Entry(nil), p.local.Schedule...)}
+	p.mu.Unlock()
+	t := inZone(start, p.opt.Zone)
+	day := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+	out := make([]DaySpans, 7)
+	for i := range out {
+		d := day.AddDate(0, 0, i)
+		out[i] = DaySpans{Day: d, Spans: s.day(d)}
+	}
+	return out
 }
 
 // HasLocalFile says whether the room's own presentations were ever saved

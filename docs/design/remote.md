@@ -210,7 +210,7 @@ orchestrator answers on two names:
    example).
 
 Alongside, in the room first (docs/design/rooms-first.md): manual advance
-presentations, placeholder slides, and the room's own schedule.
+presentations and placeholder slides. The room's own schedule is built.
 
 ## Not in phase 3
 

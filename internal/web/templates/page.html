@@ -67,21 +67,72 @@
   </form>
 </section>
 {{if .Local}}
-<section class="rn-card">
-  <h2>Default</h2>
-  <form method="post" action="/display/presentations" class="rn-narrow" data-no-unsaved>
+<section class="rn-card" id="schedule">
+  <h2>Schedule</h2>
+  {{if .Orch}}<p class="rn-msg info">The orchestrator chooses what plays here. This schedule plays when it stops.</p>{{end}}
+  <form method="post" action="/display/presentations">
     <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
-    <input type="hidden" name="op" value="default">
-    <div class="rn-field">
-      <label for="def">Plays</label>
+    <input type="hidden" name="op" value="schedule">
+    <input type="hidden" name="sched_rows" value="{{len .Sched}}">
+    <button type="submit" class="rn-offscreen" tabindex="-1" aria-hidden="true">Save</button>
+    <div class="rn-field rn-narrow">
+      <label for="def">{{if gt (len .Sched) 1}}Any other time{{else}}Plays{{end}}</label>
       <select id="def" name="default">
-        <option value="">None</option>
+        <option value="">Nothing</option>
         {{range .Local}}<option value="{{.ID}}"{{if eq .ID $.PresList.Default}} selected{{end}}>{{.Name}}</option>{{end}}
       </select>
-      <small>When the orchestrator doesn't choose one.</small>
     </div>
-    <button type="submit">Save</button>
+    <div class="rn-sched">
+      {{range .Sched}}{{$n := printf "s%d." .N}}{{$row := .}}
+      <fieldset class="rn-sched-row{{if .Blank}} rn-sched-new{{end}}" data-sched-row>
+        <legend>{{if .Blank}}New line{{else}}Line {{inc .N}}{{end}}</legend>
+        <div class="rn-row">
+          <select name="{{$n}}kind" aria-label="Repeats" data-sched-kind>
+            <option value="weekly"{{if not .Dated}} selected{{end}}>Weekly</option>
+            <option value="dates"{{if .Dated}} selected{{end}}>Dates</option>
+          </select>
+          <span class="rn-chips" data-sched-weekly>
+            {{range $.PresList.Days}}<label class="rn-chip"><input type="checkbox" name="{{$n}}days" value="{{.Key}}"{{if index $row.Day .Key}} checked{{end}}><span>{{.Label}}</span></label>{{end}}
+          </span>
+          <span class="rn-row" data-sched-dates>
+            <input type="date" name="{{$n}}from" value="{{.From}}" aria-label="From">
+            <span>to</span>
+            <input type="date" name="{{$n}}to" value="{{.To}}" aria-label="To">
+          </span>
+        </div>
+        <div class="rn-row">
+          <input type="time" name="{{$n}}start" value="{{.Start}}" aria-label="Start">
+          <span>to</span>
+          <input type="time" name="{{$n}}end" value="{{.End}}" aria-label="End">
+          <select name="{{$n}}playing" aria-label="Plays">
+            <option value=""{{if eq .Playing ""}} selected{{end}}>Nothing</option>
+            {{range $.PresList.Local}}<option value="{{.ID}}"{{if eq $row.Playing .ID}} selected{{end}}>{{.Name}}</option>{{end}}
+          </select>
+          {{if not .Blank}}
+          <label class="rn-check"><input type="checkbox" name="{{$n}}remove" value="1"> Remove</label>
+          {{if gt .N 0}}<button type="submit" name="move" value="up:{{.N}}" class="secondary small" aria-label="Move line {{inc .N}} up">Up</button>{{end}}
+          {{if lt (inc .N) (dec (len $.PresList.Sched))}}<button type="submit" name="move" value="down:{{.N}}" class="secondary small" aria-label="Move line {{inc .N}} down">Down</button>{{end}}
+          {{end}}
+        </div>
+      </fieldset>
+      {{end}}
+    </div>
+    <small class="rn-help">Dated lines win over weekly ones, and higher lines over lower ones. An end before the start runs past midnight; 00:00 to 00:00 is the whole day.</small>
+    <div class="rn-row rn-mt"><button type="submit">Save</button></div>
   </form>
+  {{if .HasSched}}
+  <h3>This week</h3>
+  <svg class="rn-week" viewBox="0 0 740 508" role="img" aria-label="What plays this week">
+    {{range $h := hours}}<line class="rn-wk-grid" x1="40" x2="740" y1="{{add 24 (mul $h 20)}}" y2="{{add 24 (mul $h 20)}}"/><text class="rn-wk-hour" x="34" y="{{add 28 (mul $h 20)}}">{{printf "%02d" $h}}</text>{{end}}
+    {{range .Week}}{{$x := .X}}
+    <text class="rn-wk-day{{if .Today}} today{{end}}" x="{{add $x 50}}" y="15">{{.Label}}</text>
+    <rect class="rn-wk-col" x="{{add $x 2}}" y="24" width="96" height="480"/>
+    {{range .Spans}}<g><title>{{.Title}}</title><rect class="{{.Class}}" x="{{add $x 2}}" y="{{.Y}}" width="96" height="{{.H}}" rx="3"/>{{if .Label}}<text class="rn-wk-label" x="{{add $x 7}}" y="{{add .Y 13}}">{{.Label}}</text>{{end}}</g>{{end}}
+    {{if .Today}}<line class="rn-wk-now" x1="{{$x}}" x2="{{add $x 100}}" y1="{{.NowY}}" y2="{{.NowY}}"><title>Now</title></line>{{end}}
+    {{end}}
+  </svg>
+  {{if .Legend}}<p class="rn-wk-legend">{{range .Legend}}<span><svg viewBox="0 0 10 10" aria-hidden="true"><rect class="{{.Class}}" width="10" height="10" rx="2"/></svg>{{.Name}}</span>{{end}}</p>{{end}}
+  {{end}}
 </section>
 {{end}}
 {{end}}{{with .Media}}{{template "media-storage" .}}{{end}}

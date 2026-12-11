@@ -11,8 +11,8 @@ import (
 )
 
 // Settings is the "remote" config section: whether people may control the
-// room from a phone (remote links from the orchestrator, and later pairing
-// codes). Off by default; the orchestrator can turn it on for every room,
+// room from a phone (paired on the room, or with remote links from the
+// orchestrator). Off by default; the orchestrator can turn it on for every room,
 // a profile or one room.
 type Settings struct {
 	mu      sync.Mutex
@@ -47,11 +47,11 @@ func (s *Settings) Set(raw json.RawMessage) error {
 	return nil
 }
 
-func (s *Settings) Status() any { return s.Get() }
+func (s *Settings) Status() any { return nil }
 
 func (s *Settings) Fields() []config.Field {
 	return []config.Field{{Key: "enabled", Label: "Phone remote", Type: "bool",
-		Help: "Lets the orchestrator send links that control this room from a phone."}}
+		Help: "Lets phones control this screen: paired here, or with links from the orchestrator."}}
 }
 
 // On says whether the phone remote is allowed.

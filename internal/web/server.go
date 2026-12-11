@@ -171,7 +171,11 @@ func New(o Options) (*Server, error) {
 	}
 	s := &Server{o: o, log: o.Log, pages: map[string]*template.Template{}}
 	funcs := template.FuncMap{"join": strings.Join, "vercmp": osupdate.Compare, "kindLabel": kindLabel, "itoa": itoa, "logLevel": logLevel, "ndiName": ndiName, "hasNDI": hasNDI,
-		"inc": func(i int) int { return i + 1 },
+		"inc":   func(i int) int { return i + 1 },
+		"dec":   func(i int) int { return i - 1 },
+		"add":   func(a, b int) int { return a + b },
+		"mul":   func(a, b int) int { return a * b },
+		"hours": func() []int { return []int{0, 3, 6, 9, 12, 15, 18, 21, 24} },
 		"dict": func(kv ...any) map[string]any {
 			m := map[string]any{}
 			for i := 0; i+1 < len(kv); i += 2 {

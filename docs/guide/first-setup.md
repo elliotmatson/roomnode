@@ -103,9 +103,12 @@ Each source has its own page under **Sources**:
   shown; ↑ and ↓ move one), set **Seconds per picture** and the
   **Transition**. A preview at the top steps through the pictures with ‹
   and ›. Each picture's switch turns it off to skip it without deleting
-  it. **Default** chooses the one that plays when the orchestrator doesn't
-  choose one. Presentations from the orchestrator are listed too, but are
-  changed there. The storage bar shows how much room is left on the device.
+  it. **Schedule** chooses what plays when: lines for days of the week or
+  for dates, each with a start and end time and a presentation (or
+  Nothing), and what plays at **Any other time**. **This week** draws the
+  next seven days. The room follows its own schedule whenever the
+  orchestrator doesn't choose what plays. Presentations from the
+  orchestrator are listed too, but are changed there. The storage bar shows how much room is left on the device.
   (Pictures uploaded to the old Slides page became a presentation named
   "Slides" on update.)
 - **NDI**: a card for each NDI source found on the network, with the
