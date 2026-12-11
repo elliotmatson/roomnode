@@ -69,7 +69,7 @@ func (p *Player) stepManualLocked(id string, items []Item, step int, t time.Time
 	}
 	p.ownPositionLocked(id, t)
 	n := len(items)
-	p.ov.Slide = (((cur+step)%n)+n)%n
+	p.ov.Slide = (((cur + step) % n) + n) % n
 	p.ov.SlideAt, p.ov.Steps = t, p.ov.Steps+1
 	p.ov.Paused, p.ov.PausedAt = false, time.Time{}
 }
