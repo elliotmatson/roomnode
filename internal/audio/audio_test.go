@@ -12,7 +12,8 @@ import (
 // HDMI profile (active: activeProfile), its sink when a profile is on,
 // a network sink and the default metadata.
 func dump(activeProfile int, hdmiAvailable string, defaultSink string) []byte {
-	sinkClasses := []any{1, "Audio/Sink", 1, []any{"card.profile.devices", []int{1}}}
+	// As pw-dump 1.4 writes it: each class a struct of its own.
+	sinkClasses := []any{1, []any{"Audio/Sink", 1, "card.profile.devices", []int{1}}}
 	objs := []any{
 		map[string]any{"id": 0, "type": "PipeWire:Interface:Core", "info": map[string]any{"props": map[string]any{}}},
 		map[string]any{"id": 40, "type": "PipeWire:Interface:Device", "info": map[string]any{

@@ -250,19 +250,28 @@ type profile struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Available   string `json:"available"`
-	// Classes is [n, class, count, props, class, count, props, ...].
-	Classes []json.RawMessage `json:"classes"`
+	// Classes lists the node classes the profile makes. pw-dump writes
+	// it as [n, [class, count, key, value…], …] (older versions flat).
+	Classes json.RawMessage `json:"classes"`
 }
 
 // hasSink: the profile has an output.
 func (p profile) hasSink() bool {
-	for _, c := range p.Classes {
-		var s string
-		if json.Unmarshal(c, &s) == nil && s == "Audio/Sink" {
-			return true
-		}
+	var v any
+	if json.Unmarshal(p.Classes, &v) != nil {
+		return false
 	}
-	return false
+	var find func(any) bool
+	find = func(v any) bool {
+		switch t := v.(type) {
+		case string:
+			return t == "Audio/Sink"
+		case []any:
+			return slices.ContainsFunc(t, find)
+		}
+		return false
+	}
+	return find(v)
 }
 
 type device struct {
