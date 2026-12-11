@@ -7,9 +7,12 @@ screen from their phone for a while (show the welcome slides now, hold on
 this slide, switch to the laptop) without an orchestrator account, and hand
 it back to the schedule afterwards.
 
-Status: agreed. Steps 1 and 2 (overrides on the room, and the
-orchestrator's controls) are built; the rest is being built in the order at
-the end.
+Status: agreed, revised after looking at Renewed Vision's ProDisplay.
+Steps 1 and 2 (overrides on the room, and the orchestrator's controls) are
+built; the rest is being built in the order at the end. The remote follows
+docs/design/rooms-first.md: it works with the room alone, and the
+orchestrator adds links that work from anywhere and links for a group of
+rooms.
 
 ## Who
 
@@ -19,42 +22,50 @@ one room, for a limited time.
 
 ## Two ways in
 
-1. **Remote link** (main way): an admin makes a link for a room in the
+1. **Pairing code** (every room, no orchestrator needed): staff press
+   **Pair a phone** on the room's own dashboard; the TV shows a QR code and
+   a six-digit code for 2 minutes. The phone must be on a network that can
+   reach the room. It keeps working with the orchestrator or internet down.
+2. **Remote link** (with an orchestrator): an admin makes a link in the
    orchestrator and sends it (text, email, chat). Whoever opens it controls
-   that room until the link runs out. It works from any network, because it
-   goes through the orchestrator's public remote address (below). Nothing
-   is shown on the TV, so nobody in the room can scan their way in.
-2. **Pairing code** (for rooms without internet): staff press **Pair a
-   phone** on the room's own dashboard; the TV shows a QR code and a
-   six-digit code for 2 minutes. This only works on a network that can
-   reach the room, and keeps working with the orchestrator or internet
-   down.
+   the link's rooms until it runs out. It works from any network, because
+   it goes through the orchestrator's public remote address (below).
+   Nothing is shown on the TV, so nobody in the room can scan their way in.
+   A link is for one room or for a group: every room with a tag or in a
+   profile ("every kids room"), so one person can run a whole wing.
 
 Both open the same phone page and use the same small remote API (below),
-served by the orchestrator for links and by the room for pairing codes.
+served by the room for pairing codes and by the orchestrator for links.
+The page is one set of files, built into both.
 
 Decisions:
 
 - Access lasts until the end of the day in the room's time zone, unless the
   admin picks a shorter time (1 hour, 4 hours) for a link.
-- Only staff start it: the orchestrator for links, the room's password
-  protected dashboard for pairing codes. Nothing on the idle screen invites
+- Only staff start it: the room's password protected dashboard for pairing
+  codes, the orchestrator for links. Nothing on the idle screen invites
   pairing.
 - The remote offers all of the room's sources.
-- Remote is **off** in every room until an admin turns it on (a setting, so
-  every room, a profile or one room can turn it on). Off means no links can
-  be made for the room and the room refuses pairing and remote commands.
+- Remote is **off** in every room until it's turned on: the **Phone
+  remote** setting on the room's dashboard, which the orchestrator can also
+  set for every room, a profile or one room. Off means the room refuses
+  pairing and commands from phones, and no links can be made for it. The
+  room enforces it, so it holds whatever the orchestrator does.
 
 ## What the remote can do
 
 One phone-sized page:
 
-- **Now playing**: the source, the presentation and slide, and the screen
-  picture.
-- **Presentation**: Previous, Pause/Resume, Next.
-- **Play**: the presentations this room has (the ones its schedule names)
-  and **Nothing**, for 30 minutes, 1 hour, until the schedule's next
-  change, or until stopped.
+- **Rooms** (group links only): pick the room; each shows what it plays.
+- **Now playing**: the source, the presentation, the slide on screen and
+  the **next slide**, and the screen picture.
+- **Presentation**: Previous, Pause/Resume, Next. For a presentation set to
+  advance by hand, Next and Previous are the main controls.
+- **Play**: every presentation the room has (its own, and those the
+  orchestrator sent it, including ones tagged for the room so they're
+  downloaded ahead) and **Nothing**, for 30 minutes, 1 hour, until the
+  schedule's next change, or until stopped. Long lists can be filtered by
+  tag.
 - **Sources**: the room's other sources (Phones and Macs, Web page, NDI
   sources), each one tap.
 - **Back to schedule**: drop every override.
@@ -98,8 +109,10 @@ screen, a video included.
 
 The phone page is static HTML and JavaScript. It talks to:
 
-- `GET  …/state`: source, sources, presentation, slide, paused, override
-  and until, the presentations it may play, and when access ends.
+- `GET  …/state`: source, sources, presentation, slide and next slide (with
+  thumbnails), paused, override and until, the presentations it may play,
+  and when access ends. On the orchestrator, for a group link, a list of
+  rooms; the other calls then name the room.
 - `POST …/do` with `{"action": "next" | "previous" | "pause" | "resume" |
   "play" | "source" | "schedule", …}`.
 - `GET  …/preview`: the screen picture.
@@ -108,7 +121,9 @@ On the room (pairing codes) this is `/remote/api/…`, answered directly. On
 the orchestrator (links) it is `/r/api/…`: the orchestrator checks the link,
 sends the action to the room as a `presentation` command over the command
 channel (rooms hold it open, so it arrives within a second) and answers
-from the room's latest heartbeat and preview. While a remote page is open
+from the room's latest heartbeat and preview. The room reports what the
+phone needs (next slide, the presentations it has, their tags) in its
+heartbeat, so both servers give the same answer. While a remote page is open
 the room counts as watched, so its picture refreshes every 4 s.
 
 ## Public remote address and Cloudflare Zero Trust
@@ -140,17 +155,19 @@ the orchestrator answers on two names:
 ### Links
 
 - A link is `https://remote.example.org/r/<token>`, the token 128 random
-  bits, stored hashed with the room, an optional name ("Sam", "Youth
-  night"), who made it and when it ends.
+  bits, stored hashed with its rooms (one room, a tag or a profile, worked
+  out when it's used so a room added to the tag is included), an optional
+  name ("Sam", "Youth night"), who made it and when it ends.
 - Opening it sets a cookie for `/r/` and redirects to `/r/`, so the token
   leaves the address bar and history and isn't sent as a Referer. The link
   itself keeps working until it ends, so the same person can open it on a
   second device. Anyone holding the link can use it: send it only to the
   person running the event.
-- The room's page in the orchestrator lists its links with who they're
-  for and when they end, each with **Revoke**; **Revoke all** ends them
-  all. Making a link is **Send a remote link**: name, how long, then Copy
-  and, on phones, Share.
+- The room's page in the orchestrator lists the links that reach it with
+  who they're for and when they end, each with **Revoke**; **Revoke all**
+  ends them all. Making a link is **Send a remote link**: name, which rooms
+  (this room, or a tag or profile it's in), how long, then Copy and, on
+  phones, Share. A **Remote links** page lists every link.
 - Remote API calls are rate-limited per link; every action is logged with
   the link's name and shown in the room's command history ("Next, from
   Sam's link").
@@ -166,14 +183,20 @@ the orchestrator answers on two names:
 ## Order of work
 
 1. Overrides on the room: Previous/Pause/Next, play for a time, hand-picked
-   sources holding, Back to schedule; shown on the room's dashboard.
+   sources holding, Back to schedule; shown on the room's dashboard. Built.
 2. The `presentation` command, the orchestrator's controls on a room's page,
-   and overrides in heartbeats and on Screens.
-3. Remote links: the phone page, `/r/` on the orchestrator, link list,
-   host routing and `ROOMNODE_REMOTE_URL`, the Remote setting, and a setup
-   guide for the Cloudflare side.
-4. Pairing codes on the room for rooms without internet, reusing the phone
-   page.
+   and overrides in heartbeats and on Screens. Built.
+3. The phone remote on the room: the Phone remote setting, the phone page
+   and `/remote/api/` served by the room, the next slide, Play listing
+   everything the room has, and **Pair a phone** (QR code and six-digit
+   code on the TV, a cookie for the phone until the end of the day).
+4. Remote links on the orchestrator: the same page at `/r/`, links for one
+   room or a group, link lists and Revoke, host routing and
+   `ROOMNODE_REMOTE_URL`, presentations tagged for a room sent to it, and a
+   setup guide for the Cloudflare side.
+
+Alongside, in the room first (docs/design/rooms-first.md): manual advance
+presentations, placeholder slides, and the room's own schedule.
 
 ## Not in phase 3
 

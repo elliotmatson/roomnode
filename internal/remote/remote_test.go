@@ -69,3 +69,23 @@ func TestScheduleMayShow(t *testing.T) {
 		}
 	}
 }
+
+func TestPhoneNeedsRemoteOn(t *testing.T) {
+	c, _, _ := setup(t)
+	if err := c.Do(Action{Action: "next", By: "link: Sam"}); err != ErrRemoteOff {
+		t.Fatalf("remote off: %v", err)
+	}
+	c.Remote = &Settings{}
+	if err := c.Remote.Set(json.RawMessage(`{"enabled":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(Action{Action: "next", By: "link: Sam"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(Action{Action: "next", By: "orchestrator"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Remote.Set(json.RawMessage(`{"enabled":true,"x":1}`)); err == nil {
+		t.Fatal("unknown key accepted")
+	}
+}

@@ -160,7 +160,8 @@ func main() {
 	} else {
 		mgr = sources.NewManager(display.Command{Path: *switchCmd})
 	}
-	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log}
+	remoteSet := &remote.Settings{}
+	ctl := &remote.Controller{Pres: pres, Sources: mgr, Log: log, Remote: remoteSet}
 	disc := ndi.NewDiscovery(ndi.MDNSBrowser{}, mgr.SetNDISources, log)
 	if *ndiSources != "" {
 		disc.Static = strings.Split(*ndiSources, ",")
@@ -358,7 +359,7 @@ func main() {
 		}
 	}
 
-	sections := []config.Section{authn, fc, ndiRuntime, sysSec, updMgr, pres}
+	sections := []config.Section{authn, fc, ndiRuntime, sysSec, updMgr, pres, remoteSet}
 	if dm != nil {
 		sections = append(sections, dm)
 	}

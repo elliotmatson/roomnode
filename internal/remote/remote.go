@@ -35,6 +35,9 @@ type Controller struct {
 	Sources *sources.Manager
 	Log     *slog.Logger
 	Now     func() time.Time // default time.Now
+	// Remote is the Phone remote setting: while it's off, actions from a
+	// phone (FromPhone) are refused. nil: off.
+	Remote *Settings
 }
 
 // ErrUnknownAction is an action name this room doesn't know.
@@ -44,6 +47,12 @@ var ErrUnknownAction = errors.New("unknown action")
 func (c *Controller) Do(a Action) error {
 	if c.Pres == nil || c.Sources == nil {
 		return errors.New("remote: not wired")
+	}
+	if FromPhone(a.By) && !c.Remote.On() {
+		if c.Log != nil {
+			c.Log.Warn("room control refused: phone remote is off", "action", a.Action, "by", a.By)
+		}
+		return ErrRemoteOff
 	}
 	now := time.Now
 	if c.Now != nil {
@@ -79,7 +88,7 @@ func (c *Controller) Do(a Action) error {
 	case "schedule":
 		c.Pres.BackToSchedule()
 		name := "Idle"
-		if c.Pres.Assigned() {
+		if c.Pres.PlayingID() != "" {
 			name = sources.Presentation.Name
 		}
 		err = c.show(name)

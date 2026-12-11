@@ -369,7 +369,7 @@ var displayGroups = []struct{ Group, Slug, Title, Intro string }{
 
 // core sections have their own place in the tabs; every other section
 // is a service (add-on).
-var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true, "updates": true}
+var core = map[string]bool{"auth": true, "fleet": true, "display": true, "ndi": true, "system": true, "updates": true, "remote": true}
 
 func (s *Server) specs() []pageSpec {
 	out := []pageSpec{{Path: "/display/sources", Nav: "Display", Title: "Live", Extra: "sources",
@@ -445,9 +445,13 @@ func (s *Server) specs() []pageSpec {
 		out = append(out, upd)
 	}
 	if _, ok := s.o.Store.Section("fleet"); ok {
+		blocks := []blockSpec{{Section: "fleet"}}
+		if _, ok := s.o.Store.Section("remote"); ok {
+			blocks = append(blocks, blockSpec{Section: "remote", Title: "Phone remote"})
+		}
 		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
 			Intro:  "Manages all your roomnode devices in one place.",
-			Blocks: []blockSpec{{Section: "fleet"}}})
+			Blocks: blocks})
 	}
 	out = append(out,
 		pageSpec{Path: "/system/password", Nav: "System", Title: "Password", Extra: "password",
