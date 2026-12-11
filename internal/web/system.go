@@ -235,3 +235,52 @@ func humanBytes(b float64) string {
 	}
 	return fmt.Sprintf("%.0f MB", b/(1<<20))
 }
+
+// AboutRows reads the hardware for the Device page's About card: the
+// model and BIOS from the firmware's DMI table (readable without root;
+// the serial number isn't) and the processor from /proc/cpuinfo. root is
+// "/" outside tests.
+func AboutRows(root string) []InfoRow {
+	read := func(name string) string {
+		b, _ := os.ReadFile(filepath.Join(root, "sys/class/dmi/id", name))
+		v := strings.Join(strings.Fields(string(b)), " ")
+		switch strings.ToLower(v) {
+		case "", "to be filled by o.e.m.", "default string", "system product name", "not applicable", "none":
+			return ""
+		}
+		return v
+	}
+	var rows []InfoRow
+	vendor, model := read("sys_vendor"), read("product_name")
+	if model == "" {
+		vendor, model = read("board_vendor"), read("board_name")
+	}
+	if model != "" {
+		v := vendor
+		if strings.HasPrefix(v, "Intel") {
+			v = "Intel"
+		}
+		if v != "" && !strings.HasPrefix(model, v) {
+			model = v + " " + model
+		}
+		if b := read("board_name"); b != "" && !strings.HasSuffix(model, b) {
+			model += " (board " + b + ")"
+		}
+		rows = append(rows, InfoRow{"Model", model})
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "proc/cpuinfo")); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) == "model name" {
+				rows = append(rows, InfoRow{"Processor", strings.Join(strings.Fields(v), " ")})
+				break
+			}
+		}
+	}
+	if v := read("bios_version"); v != "" {
+		if d := read("bios_date"); d != "" {
+			v += " (" + d + ")"
+		}
+		rows = append(rows, InfoRow{"BIOS", v})
+	}
+	return rows
+}

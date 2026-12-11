@@ -411,6 +411,7 @@ func main() {
 	splitPictures(cfg, picturesDir, logosDir, backgroundsDir, log)
 	importSlides(cfg, pres, *stateDir, log)
 
+	about := web.AboutRows("/") // hardware doesn't change while running
 	webOpts := web.Options{
 		Store:   cfg,
 		Auth:    authn,
@@ -418,7 +419,7 @@ func main() {
 		Remote:  ctl.Do,
 		Device: func() web.DeviceInfo {
 			h, _ := os.Hostname()
-			return web.DeviceInfo{Hostname: h, Version: version, System: web.ReadSystem("/", runtime.NumCPU())}
+			return web.DeviceInfo{Hostname: h, Version: version, System: web.ReadSystem("/", runtime.NumCPU()), Rows: about}
 		},
 		RestartDisplay: mgr.Restart,
 		Reboot:         reboot,

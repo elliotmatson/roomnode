@@ -74,3 +74,46 @@ func TestDiagnosticsShowsSensors(t *testing.T) {
 		}
 	}
 }
+
+func TestAboutRows(t *testing.T) {
+	root := t.TempDir()
+	dmi := filepath.Join(root, "sys/class/dmi/id")
+	os.MkdirAll(dmi, 0o755)
+	os.MkdirAll(filepath.Join(root, "proc"), 0o755)
+	for k, v := range map[string]string{"sys_vendor": "Intel(R) Client Systems", "product_name": "NUC7i3BNH",
+		"board_name": "NUC7i3BNB", "bios_version": "BNKBL357.86A.0090", "bios_date": "05/20/2022"} {
+		os.WriteFile(filepath.Join(dmi, k), []byte(v+"\n"), 0o644)
+	}
+	os.WriteFile(filepath.Join(root, "proc/cpuinfo"), []byte("processor\t: 0\nmodel name\t: Intel(R) Core(TM) i3-7100U  CPU @ 2.40GHz\n"), 0o644)
+	got := AboutRows(root)
+	want := []InfoRow{{"Model", "Intel NUC7i3BNH (board NUC7i3BNB)"}, {"Processor", "Intel(R) Core(TM) i3-7100U CPU @ 2.40GHz"},
+		{"BIOS", "BNKBL357.86A.0090 (05/20/2022)"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("row %d: got %v, want %v", i, got[i], want[i])
+		}
+	}
+
+	// A board with filler in the product name falls back to the board.
+	os.WriteFile(filepath.Join(dmi, "product_name"), []byte("To be filled by O.E.M.\n"), 0o644)
+	os.WriteFile(filepath.Join(dmi, "board_vendor"), []byte("ASUSTeK COMPUTER INC.\n"), 0o644)
+	if r := AboutRows(root); r[0].Value != "ASUSTeK COMPUTER INC. NUC7i3BNB" {
+		t.Errorf("fallback model %q", r[0].Value)
+	}
+	if r := AboutRows(t.TempDir()); r != nil {
+		t.Errorf("empty root gave %v", r)
+	}
+}
+
+func TestDevicePageAbout(t *testing.T) {
+	e := newEnv(t, func(e *env, o *Options) {
+		o.Device = func() DeviceInfo { return DeviceInfo{Hostname: "room", Rows: []InfoRow{{"Model", "Intel NUC7i3BNH"}}} }
+	})
+	e.setupAndLogin()
+	if _, page := e.do("GET", "/system", nil, nil); !strings.Contains(page, "<dt>Model</dt><dd>Intel NUC7i3BNH</dd>") {
+		t.Error("the Device page lacks the model")
+	}
+}
