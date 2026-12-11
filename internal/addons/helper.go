@@ -77,11 +77,11 @@ type helperResponse struct {
 var managedUnits = map[string]bool{
 	CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true, Ser2netUnit: true,
 	NUTUnit: true, TailscaleUnit: true, BeszelUnit: true, BeszelHubUnit: true,
-	UptimeKumaUnit: true,
+	UptimeKumaUnit: true, AES67Unit: true, PTP4LUnit: true,
 }
 
 // generatedUnits are the unit files the helper will write into UnitDir.
-var generatedUnits = map[string]bool{CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true}
+var generatedUnits = map[string]bool{CompanionUnit: true, SatelliteUnit: true, USBIPUnit: true, AES67Unit: true, PTP4LUnit: true}
 
 // fileRule is the mode and group an add-on file must be written with.
 type fileRule struct {
@@ -99,6 +99,7 @@ var baseFiles = map[string]fileRule{
 	"tailscale/authkey":                {0o600, ""},
 	"beszel/beszel-agent.env":          {0o600, ""},
 	"satellite/" + satelliteConfigFile: {0o644, ""},
+	"aes67/ptp4l.conf":                 {0o644, ""},
 }
 
 // Helper serves add-on side effects as root over a unix socket.
@@ -320,7 +321,7 @@ func (h *Helper) handle(ctx context.Context, req helperRequest) helperResponse {
 var (
 	usbipListArgs = [][]string{{"list", "-l"}, {"list", "-p", "-l"}, {"list", "--parsable", "--local"}}
 	versionProbes = map[string][]string{
-		"usbip": {"version"}, "tailscale": {"version"}, "upsd": {"-V"}, "ser2net": {"-v"},
+		"usbip": {"version"}, "tailscale": {"version"}, "upsd": {"-V"}, "ser2net": {"-v"}, "ptp4l": {"-v"},
 	}
 )
 
@@ -609,6 +610,15 @@ func (h *Helper) checkUnitBody(unit, body string) error {
 		}
 	case SatelliteUnit:
 		if body == satelliteUnit(path.Join(h.BaseDir, "satellite")) {
+			return nil
+		}
+	case AES67Unit:
+		if body == aes67Unit(AES67ConfDir) {
+			return nil
+		}
+	case PTP4LUnit:
+		if m := ptp4lUnitRe.FindStringSubmatch(body); m != nil && ifaceRe.MatchString(m[1]) &&
+			body == ptp4lUnit(path.Join(h.BaseDir, "aes67"), m[1]) {
 			return nil
 		}
 	case CompanionUnit:

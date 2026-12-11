@@ -41,6 +41,7 @@ func All(env Env) []config.Section {
 		NewBeszel(env),
 		NewBeszelHub(env),
 		NewUptimeKuma(env),
+		NewAES67(env),
 	}
 }
 

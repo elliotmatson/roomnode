@@ -39,7 +39,7 @@ func sourceKind(kind string) string {
 var addonTitles = map[string]string{
 	"tailscale": "Tailscale", "satellite": "Companion Satellite", "companion": "Companion",
 	"beszel": "Beszel agent", "beszelhub": "Beszel hub", "uptimekuma": "Uptime Kuma", "nut": "UPS sharing",
-	"ser2net": "Serial ports over the network", "usbip": "USB over the network", "ndi": "NDI",
+	"ser2net": "Serial ports over the network", "usbip": "USB over the network", "ndi": "NDI", "aes67": "AES67",
 }
 
 type addonRow struct {

@@ -1,0 +1,3 @@
+# PipeWire's AES67 driver (run as roomnode, in the audio group) reads the
+# network card's PTP hardware clock; ptp4l, as root, sets it.
+SUBSYSTEM=="ptp", GROUP="audio", MODE="0660"

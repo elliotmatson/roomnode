@@ -116,6 +116,27 @@ update. Its monitors and history stay on the device across updates; a factory
 reset removes them. To reach it from outside the building, share it with your
 tailnet (below).
 
+## AES67
+
+AES67 carries audio over the network between devices such as Dante (in AES67
+mode), Q-SYS, Ravenna and Livewire+. The device can send the room's sound as
+a stream, and play a stream from the network in the room.
+
+1. Turn it on and choose the wired **Network port** on the audio network. The
+   port needs a PTP hardware clock (most Intel network cards have one); ports
+   without one are marked.
+2. To send, turn on **Send this room's sound** and give the stream a name.
+   Then choose **AES67 network** under Sources › Output › Sound output. Other
+   devices find the stream by its name (SAP).
+3. To receive, pick a stream under **Play a stream**. The list shows streams
+   announced on the network.
+
+The device follows the network's PTP clock (domain 0). With no other clock on
+the network it becomes the clock itself, at the lowest priority. Streams are
+48 kHz, 24-bit stereo with 1 ms packets, sent to an address in 239.69.x.x
+unless you set one under More settings. On Dante devices, turn on AES67 mode
+in Dante Controller and use the same multicast range.
+
 ## NDI support
 
 NDI is a way to send video over the network, used by many production tools.

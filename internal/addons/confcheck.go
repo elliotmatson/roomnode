@@ -39,6 +39,10 @@ func checkGeneratedConfig(key string, data []byte) error {
 		if RenderNUT(s)[name] != body {
 			return fmt.Errorf("%s is not a file roomnode generates", key)
 		}
+	case "aes67/ptp4l.conf":
+		if body != ptp4lConf {
+			return fmt.Errorf("%s is not a file roomnode generates", key)
+		}
 	case "ser2net/ser2net.yaml":
 		s, err := parseSer2net(body)
 		if err != nil {
