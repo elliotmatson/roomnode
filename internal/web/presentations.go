@@ -30,6 +30,8 @@ type Presentations interface {
 	OrchestratorChooses() bool
 	LocalWeek(start time.Time) []presentation.DaySpans
 	AddPicture(id, path, name string) error
+	AddPlaceholder(id, note string) error
+	FillPlaceholder(id string, i int, path, name string) error
 	SlideOff(id string, i int, off bool) error
 	MoveSlide(id string, i, step int) error
 	RemoveSlide(id string, i int) error
@@ -123,10 +125,11 @@ func hhmm(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
 // presSlideView is a slide of the room's own presentation on its page.
 type presSlideView struct {
-	Index int
-	Name  string
-	Src   string
-	Off   bool
+	Index       int
+	Name        string
+	Src         string
+	Off         bool
+	Placeholder bool
 }
 
 // presView is one of the room's own presentations, on its page.
@@ -135,6 +138,8 @@ type presView struct {
 	Manual                        bool
 	Default, Playing              bool
 	Slides                        []presSlideView
+	First                         *presSlideView // the first picture, for the preview
+	Pictures                      int
 }
 
 func (s *Server) presView(pr presentation.Presentation) *presView {
@@ -147,7 +152,18 @@ func (s *Server) presView(pr presentation.Presentation) *presView {
 		v.Seconds = strconv.FormatFloat(pr.Seconds, 'f', -1, 64)
 	}
 	for i, sl := range pr.Slides {
+		if sl.Type == presentation.TypePlaceholder {
+			v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Off: sl.Off, Placeholder: true})
+			continue
+		}
 		v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Src: "/presentations/media/" + sl.SHA256, Off: sl.Off})
+		v.Pictures++
+	}
+	for i := range v.Slides {
+		if !v.Slides[i].Placeholder {
+			v.First = &v.Slides[i]
+			break
+		}
 	}
 	return v
 }
@@ -282,6 +298,8 @@ func (s *Server) localPresentationSubmit(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		err = s.o.Presentations.EditLocal(id, r.PostFormValue("name"), sec, r.PostFormValue("transition"), r.PostFormValue("advance"))
+	case "placeholder":
+		err = s.o.Presentations.AddPlaceholder(id, r.PostFormValue("note"))
 	case "off":
 		err = s.o.Presentations.SlideOff(id, slide, r.PostFormValue("on") == "")
 		msg = ""
@@ -335,6 +353,32 @@ func (s *Server) presUpload(w http.ResponseWriter, r *http.Request, id string, b
 		back("", errNoFiles)
 		return
 	}
+	if fill := r.MultipartForm.Value["fill"]; len(fill) == 1 {
+		// One picture in place of a placeholder.
+		at, err := strconv.Atoi(fill[0])
+		if err != nil || len(files) != 1 {
+			back("", errNoFiles)
+			return
+		}
+		f, err := files[0].Open()
+		if err != nil {
+			back("", errNoFiles)
+			return
+		}
+		saved, err := s.o.Media.Save(media.Presentations, files[0].Filename, f)
+		f.Close()
+		if err == nil {
+			err = s.o.Presentations.FillPlaceholder(id, at, saved.Path, saved.Name)
+		}
+		if err != nil {
+			s.log.Warn("picture upload refused", "file", files[0].Filename, "err", err)
+			back("", err)
+			return
+		}
+		s.log.Info("placeholder filled", "presentation", id, "slide", at+1, "ip", auth.ClientIP(r))
+		back("uploaded", nil)
+		return
+	}
 	n := 0
 	for _, fh := range files {
 		f, err := fh.Open()
@@ -376,6 +420,8 @@ func presErrCode(err error) string {
 		return "pres-seconds"
 	case errors.Is(err, presentation.ErrName):
 		return "pres-name"
+	case errors.Is(err, presentation.ErrNote):
+		return "pres-note"
 	case errors.Is(err, presentation.ErrTooMany):
 		return "pres-many"
 	case errors.Is(err, presentation.ErrFull):
@@ -416,6 +462,8 @@ func presErrorText(code string) (string, bool) {
 	switch code {
 	case "pres-name":
 		return "A presentation needs a name (up to 100 characters).", true
+	case "pres-note":
+		return "A placeholder needs a note (up to 100 characters).", true
 	case "pres-seconds":
 		return "Seconds per picture must be between 1 and 86400.", true
 	case "pres-many":

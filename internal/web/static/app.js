@@ -370,7 +370,8 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
   var stage = box.querySelector('.rn-carousel-stage'), img = box.querySelector('[data-carousel-img]');
   var count = box.querySelector('[data-carousel-count]'), label = box.querySelector('[data-carousel-name]');
   var i = 0;
-  function rows() { return Array.prototype.slice.call(list.children); }
+  // Placeholders have no picture: the preview steps over them.
+  function rows() { return Array.prototype.slice.call(list.children).filter(function (x) { return x.hasAttribute('data-src'); }); }
   function show(n) {
     var r = rows();
     if (!r.length) { box.hidden = true; return; }
@@ -404,7 +405,7 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
       .then(function (r) { if (!r.ok) throw new Error(); })
       .then(function () {
         li.classList.toggle('rn-off', !on);
-        if (rows()[i] === li) stage.classList.toggle('rn-off', !on);
+        if (stage && rows()[i] === li) stage.classList.toggle('rn-off', !on);
       })
       .catch(function () { sw.checked = !on; alert("Couldn't change " + li.getAttribute('data-name') + '.'); });
   });

@@ -204,6 +204,9 @@ input[type=file] { max-width:100%; }
 .rn-slide-thumb { flex:none; width:6rem; padding:0; border:2px solid transparent; border-radius:var(--radius-sm); overflow:hidden; background:#000; cursor:pointer; }
 .rn-slide-thumb img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block; }
 .rn-slides li.rn-current .rn-slide-thumb { border-color:var(--accent); }
+.rn-slide-ph { display:flex; align-items:center; justify-content:center; aspect-ratio:16/9; border:1px dashed var(--muted); background:transparent; color:var(--muted); font:500 10px/1 var(--mono, monospace); text-transform:uppercase; letter-spacing:.08em; cursor:default; }
+.rn-fill { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin-top:.35rem !important; }
+.rn-fill input[type=file] { max-width:14rem; font-size:.8rem; }
 .rn-slide-meta { flex:1; min-width:0; display:flex; flex-direction:column; font-size:13px; }
 .rn-slide-meta span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rn-slides li.rn-off .rn-slide-thumb img, .rn-slides li.rn-off .rn-slide-meta span { opacity:.45; }

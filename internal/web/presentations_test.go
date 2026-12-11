@@ -155,3 +155,48 @@ func TestLocalSchedulePage(t *testing.T) {
 		t.Fatal("error text missing")
 	}
 }
+
+func TestPlaceholderPage(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	id, _ := pres.CreateLocal("Lobby")
+	page := "/display/presentations/" + id
+	resp, _ := e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"placeholder"}, "note": {"Christmas times"}})
+	if !strings.Contains(resp.Header.Get("Location"), "msg=saved") {
+		t.Fatalf("add: %s", resp.Header.Get("Location"))
+	}
+	_, body := e.do("GET", page, nil, nil)
+	if !strings.Contains(body, "Christmas times") || !strings.Contains(body, `name="fill" value="0"`) || strings.Contains(body, "data-carousel") {
+		t.Fatal("placeholder not listed, or a preview with no pictures")
+	}
+	// Fill it with a picture.
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mw.WriteField("csrf_token", csrf)
+	mw.WriteField("fill", "0")
+	fw, _ := mw.CreateFormFile("files", "Christmas.png")
+	fw.Write(pic.Bytes())
+	mw.Close()
+	req, _ := http.NewRequest("POST", e.srv.URL+page, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", e.srv.URL)
+	r, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if !strings.Contains(r.Header.Get("Location"), "msg=uploaded") {
+		t.Fatalf("fill: %s", r.Header.Get("Location"))
+	}
+	if pr, _ := pres.Local(id); len(pr.Slides) != 1 || pr.Slides[0].Type != presentation.TypeImage {
+		t.Fatalf("slides: %+v", pr.Slides)
+	}
+}

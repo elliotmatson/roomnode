@@ -49,6 +49,7 @@ var (
 	ErrName     = errors.New("a presentation needs a name (up to 100 characters)")
 	ErrTooMany  = fmt.Errorf("a room can have %d presentations of its own at most", maxLocal)
 	ErrFull     = fmt.Errorf("a presentation can have %d slides at most", maxLocalSlides)
+	ErrNote     = errors.New("a placeholder needs a note (up to 100 characters)")
 )
 
 // Transitions between pictures.
@@ -213,10 +214,38 @@ func (p *Player) SetDefault(id string) error {
 	return err
 }
 
+// AddPlaceholder appends a placeholder slide with note (what the slide
+// will be) to presentation id.
+func (p *Player) AddPlaceholder(id, note string) error {
+	note, err := cleanName(note)
+	if err != nil {
+		return ErrNote
+	}
+	return p.updateLocal(id, func(pr *Presentation) error {
+		if len(pr.Slides) >= maxLocalSlides {
+			return ErrFull
+		}
+		pr.Slides = append(pr.Slides, Slide{Type: TypePlaceholder, Content: note})
+		return nil
+	})
+}
+
+// FillPlaceholder puts the picture at path in place of placeholder slide
+// i, keeping its place and whether it's off.
+func (p *Player) FillPlaceholder(id string, i int, path, name string) error {
+	return p.addPicture(id, path, name, i)
+}
+
 // AddPicture moves the picture at path (already checked, in the media
 // folder or on the same disk) into the media folder under its checksum and
 // appends it to presentation id as a slide named name.
 func (p *Player) AddPicture(id, path, name string) error {
+	return p.addPicture(id, path, name, -1)
+}
+
+// addPicture stores the picture and appends it, or (at >= 0) puts it in
+// place of placeholder slide at.
+func (p *Player) addPicture(id, path, name string, at int) error {
 	sum, err := fileSum(path)
 	if err != nil {
 		os.Remove(path)
@@ -242,7 +271,11 @@ func (p *Player) AddPicture(id, path, name string) error {
 		return ErrNotLocal
 	}
 	pr := &p.local.Presentations[i]
-	if len(pr.Slides) >= maxLocalSlides {
+	if at >= 0 && (at >= len(pr.Slides) || pr.Slides[at].Type != TypePlaceholder) {
+		os.Remove(path)
+		return ErrNoSlide
+	}
+	if at < 0 && len(pr.Slides) >= maxLocalSlides {
 		os.Remove(path)
 		return ErrFull
 	}
@@ -257,7 +290,13 @@ func (p *Player) AddPicture(id, path, name string) error {
 	if name = strings.TrimSpace(name); name == "" || !contentRE.MatchString(name) {
 		name = sum[:12] + ext
 	}
-	pr.Slides = append(pr.Slides, Slide{Type: TypeImage, Content: name, SHA256: sum})
+	sl := Slide{Type: TypeImage, Content: name, SHA256: sum}
+	if at >= 0 {
+		sl.Off = pr.Slides[at].Off
+		pr.Slides[at] = sl
+	} else {
+		pr.Slides = append(pr.Slides, sl)
+	}
 	return p.saveLocalLocked()
 }
 
@@ -374,7 +413,7 @@ func (p *Player) loadLocal() {
 		}
 		slides := pr.Slides[:0]
 		for _, sl := range pr.Slides {
-			if sl.Type == TypeImage && shaRE.MatchString(sl.SHA256) {
+			if (sl.Type == TypeImage && shaRE.MatchString(sl.SHA256)) || sl.Type == TypePlaceholder {
 				slides = append(slides, sl)
 			}
 		}

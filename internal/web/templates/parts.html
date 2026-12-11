@@ -117,22 +117,42 @@
     <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" multiple required>
     <button type="submit">Upload</button>
   </form>
-  {{if .Slides}}{{$first := index .Slides 0}}{{$n := len .Slides}}
+  <form method="post" action="{{$act}}" class="rn-row rn-mt">
+    <input type="hidden" name="csrf_token" value="{{$csrf}}">
+    <input type="hidden" name="op" value="placeholder">
+    <input type="text" name="note" maxlength="100" placeholder="Note, e.g. Christmas service times" aria-label="Placeholder note" required>
+    <button type="submit" class="secondary">Add placeholder</button>
+  </form>
+  {{if .Slides}}{{$n := len .Slides}}
+  {{with .First}}
   <div class="rn-carousel" data-carousel>
-    <div class="rn-carousel-stage{{if $first.Off}} rn-off{{end}}">
-      <img src="{{$first.Src}}" alt="" data-carousel-img>
+    <div class="rn-carousel-stage{{if .Off}} rn-off{{end}}">
+      <img src="{{.Src}}" alt="" data-carousel-img>
       <span class="rn-badge warn" data-carousel-off>Off</span>
     </div>
     <div class="rn-carousel-bar">
       <button type="button" class="secondary" data-carousel-prev aria-label="Previous picture">‹</button>
-      <span class="rn-carousel-caption" aria-live="polite"><span data-carousel-count>1 of {{$n}}</span> · <span data-carousel-name title="{{$first.Name}}">{{$first.Name}}</span></span>
+      <span class="rn-carousel-caption" aria-live="polite"><span data-carousel-count>1 of {{$.P.Pictures}}</span> · <span data-carousel-name title="{{.Name}}">{{.Name}}</span></span>
       <button type="button" class="secondary" data-carousel-next aria-label="Next picture">›</button>
     </div>
   </div>
+  {{end}}
   <ul class="rn-slides" data-slide-list>
-    {{range .Slides}}<li class="{{if .Off}}rn-off{{end}}" data-src="{{.Src}}" data-name="{{.Name}}">
+    {{range .Slides}}<li class="{{if .Off}}rn-off{{end}}{{if .Placeholder}} rn-placeholder{{end}}"{{if not .Placeholder}} data-src="{{.Src}}"{{end}} data-name="{{.Name}}">
+      {{if .Placeholder}}
+      <div class="rn-slide-thumb rn-slide-ph" aria-hidden="true">To come</div>
+      <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span>
+        <form method="post" action="{{$act}}" enctype="multipart/form-data" class="rn-fill">
+          <input type="hidden" name="csrf_token" value="{{$csrf}}">
+          <input type="hidden" name="fill" value="{{.Index}}">
+          <input type="file" name="files" accept="image/jpeg,image/png,image/webp,image/gif" required aria-label="Picture for {{.Name}}">
+          <button type="submit" class="secondary small">Add picture</button>
+        </form>
+      </div>
+      {{else}}
       <button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="{{.Src}}" alt="" loading="lazy"></button>
       <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span></div>
+      {{end}}
       <form method="post" action="{{$act}}" class="rn-slide-on">
         <input type="hidden" name="csrf_token" value="{{$csrf}}">
         <input type="hidden" name="op" value="off">

@@ -89,7 +89,10 @@ Presentation.
 - A presentation has a seconds-per-picture default, a transition (fade or
   cut) and an advance (`""` timed, `"manual"`: each slide stays until Next
   or Previous, starting at the first slide whenever it comes on; a video
-  plays once and holds its last frame); a slide can be turned off. These fields exist for the orchestrator's
+  plays once and holds its last frame); a slide can be turned off.
+- A placeholder slide (`type: "placeholder"`, `content`: its note) holds a
+  place for a slide not made yet. Rooms skip it; filling it puts a picture
+  in its place, keeping its position and whether it's off. These fields exist for the orchestrator's
   presentations too, though its editor doesn't set them yet.
 - The room reports its own presentations to the orchestrator, so the room's
   page can Play them.

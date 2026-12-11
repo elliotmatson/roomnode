@@ -35,6 +35,9 @@ const (
 	TypeVideo = "video"
 	TypeWeb   = "web"
 	TypeNDI   = "ndi"
+	// TypePlaceholder is a slide planned but not made yet: Content is its
+	// note. Rooms skip it; the editor fills it with a picture later.
+	TypePlaceholder = "placeholder"
 )
 
 // Slide is one step of a presentation.
@@ -241,6 +244,8 @@ func Parse(raw json.RawMessage) (Settings, error) {
 				if strings.TrimSpace(sl.Source) == "" {
 					return Settings{}, fmt.Errorf("presentation %q, slide %d: no NDI source", pr.Name, j+1)
 				}
+			case TypePlaceholder:
+				sl.SHA256, sl.URL, sl.Source = "", "", ""
 			default:
 				continue
 			}
@@ -411,7 +416,7 @@ type Item struct {
 func (p *Player) readyLocked(pr *Presentation) []Item {
 	var out []Item
 	for i, sl := range pr.Slides {
-		if sl.Off {
+		if sl.Off || sl.Type == TypePlaceholder {
 			continue
 		}
 		it := Item{Slide: sl, Index: i}

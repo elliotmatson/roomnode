@@ -40,7 +40,7 @@ plainly without it.
 |---|---|---|
 | Presentations, slides, transitions | Plays them; makes and edits its own | Makes and edits shared ones, sends them to rooms |
 | Manual advance (stays on a slide until Next) | A presentation setting (`advance: "manual"`); player and Next/Previous (built) | Same setting in its editor (not yet) |
-| Placeholder slides (planned, no content yet) | Player skips them; editor makes them | Same |
+| Placeholder slides (planned, no content yet) | Player skips them; editor makes and fills them (built) | Same (not yet; rooms already accept `type: "placeholder"`) |
 | HLS live stream slides | Plays them (hls.js in the presentation page) | Same slide type in its editor |
 | Schedule (weekly and dated entries) | Runs it; **its own schedule for its own presentations** (new) | Schedules for every room, a profile or one room |
 | Calendar view of a schedule | Week view of the room's schedule | Week view across rooms and profiles |
