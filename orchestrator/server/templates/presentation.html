@@ -2,6 +2,7 @@
 {{- $p := .D.P}}{{$csrf := .CSRF}}{{$act := printf "/ui/presentations/%s" $p.ID}}{{$n := len .D.Slides}}
 <div class="rn-head">
   <h1>{{$p.Name}}</h1>
+  <a class="rn-btn secondary small" href="/ui/presentations/{{$p.ID}}/export" download>Export</a>
   <p>{{if .D.Users}}Playing in {{join .D.Users ", "}}.{{else}}Not playing anywhere. Choose it under Presentation in a room's, a profile's or every room's settings.{{end}}</p>
 </div>
 <div class="rn-card">

@@ -417,8 +417,11 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 		// Cap the body before uiSession reads the CSRF field (which parses
 		// the whole form): uploads get the upload cap, all else a small one.
 		limit := int64(uiFormLimit)
-		if p == "POST /ui/content" {
+		switch p {
+		case "POST /ui/content":
 			limit = maxUpload
+		case "PUT /ui/presentations/import":
+			limit = roompres.MaxBundle + 64<<20
 		}
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -468,6 +471,8 @@ func (s *Server) uiRoutes(mux *http.ServeMux) {
 	h("GET /ui/presentations", s.uiPresentations)
 	h("POST /ui/presentations", s.uiPresentationCreate)
 	h("GET /ui/presentations/{id}", s.uiPresentation)
+	h("GET /ui/presentations/{id}/export", s.uiPresentationExport)
+	h("PUT /ui/presentations/import", s.uiPresentationImport)
 	h("POST /ui/presentations/{id}", s.uiPresentationEdit)
 	h("GET /ui/releases", s.uiReleases)
 	h("POST /ui/releases", s.uiReleaseCreate)
