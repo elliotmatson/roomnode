@@ -459,3 +459,36 @@ document.addEventListener('change', function (e) {
     .then(function (r) { if (!r.ok) throw new Error(); sel.setAttribute('data-was', sel.value); })
     .catch(function () { sel.value = was; alert("Couldn't save that."); });
 });
+
+// Import a presentation file (.zip): sent as the request body, with
+// progress, then on to the new presentation.
+(function () {
+  var form = document.querySelector('form[data-bundle-import]');
+  if (!form) return;
+  var status = form.querySelector('[data-upload-status]');
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var file = form.querySelector('input[type=file]').files[0];
+    if (!file) return;
+    var btn = form.querySelector('button');
+    btn.disabled = true;
+    var xhr = new XMLHttpRequest();
+    xhr.open('PUT', '/display/presentations/import');
+    xhr.setRequestHeader('X-CSRF-Token', form.getAttribute('data-csrf'));
+    xhr.setRequestHeader('Content-Type', 'application/zip');
+    xhr.upload.onprogress = function (ev) {
+      if (ev.lengthComputable) status.textContent = 'Uploading… ' + Math.round(ev.loaded * 100 / ev.total) + '%';
+    };
+    xhr.upload.onload = function () { status.textContent = 'Importing…'; };
+    xhr.onload = function () {
+      if (xhr.status === 200) {
+        try { location.href = JSON.parse(xhr.responseText).next; } catch (err) { location.reload(); }
+      } else {
+        btn.disabled = false;
+        status.textContent = xhr.responseText || "Couldn't import that file.";
+      }
+    };
+    xhr.onerror = function () { btn.disabled = false; status.textContent = "Couldn't import that file. Try again."; };
+    xhr.send(file);
+  });
+})();

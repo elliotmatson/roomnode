@@ -55,11 +55,12 @@
   <h2>Presentations</h2>
   {{if .All}}
   <div class="rn-scroll"><table class="rn-table">
-    <thead><tr><th>Name</th><th>Slides</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Slides</th><th></th><th></th></tr></thead>
     <tbody>{{range .All}}<tr>
       <td>{{if .Local}}<a href="/display/presentations/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
       <td>{{.Slides}}</td>
       <td>{{if eq .ID $.PresList.Playing}}<span class="rn-pill ok">Playing</span> {{end}}{{if not .Local}}<span class="rn-badge">Orchestrator</span>{{end}}</td>
+      <td><a class="rn-btn secondary small" href="/display/presentations/{{.ID}}/export" download>Export</a></td>
     </tr>{{end}}</tbody>
   </table></div>
   {{else}}<p class="rn-muted">None yet.</p>{{end}}
@@ -68,6 +69,11 @@
     <input type="hidden" name="op" value="new">
     <input type="text" name="name" maxlength="100" placeholder="Name" aria-label="Name" required>
     <button type="submit">New presentation</button>
+  </form>
+  <form class="rn-row rn-mt" data-bundle-import data-csrf="{{$.CSRF}}">
+    <input type="file" accept=".zip,application/zip" aria-label="Presentation file (.zip)" required>
+    <button type="submit" class="secondary">Import</button>
+    <small data-upload-status aria-live="polite"></small>
   </form>
 </section>
 {{if .Local}}

@@ -9,6 +9,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/osupdate"
+	"github.com/elliotmatson/roomnode/internal/presentation"
 )
 
 // maxUpload bounds one upload request (several pictures at once).
@@ -23,6 +24,8 @@ func limitBody(h http.Handler) http.Handler {
 			limit = maxUpload
 		case r.Method == http.MethodPut && r.URL.Path == "/system/update/bundle":
 			limit = osupdate.MaxBundle
+		case r.Method == http.MethodPut && r.URL.Path == presentationsPath+"/import":
+			limit = presentation.MaxBundle + 64<<20
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		h.ServeHTTP(w, r)

@@ -281,3 +281,35 @@ func TestStreamOnRoomPage(t *testing.T) {
 		t.Error("Storage doesn't count presentations")
 	}
 }
+
+func TestExportImportPages(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	id, _ := pres.CreateLocal("Lobby: main/side")
+	pres.AddStream(id, "https://live.example/hls/live.m3u8")
+	resp, body := e.do("GET", "/display/presentations/"+id+"/export", nil, nil)
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Disposition"), `filename="Lobby- main-side.zip"`) {
+		t.Fatalf("export: %d %q", resp.StatusCode, resp.Header.Get("Content-Disposition"))
+	}
+	resp, out := e.do("PUT", "/display/presentations/import", strings.NewReader(body), map[string]string{"X-CSRF-Token": csrf, "Content-Type": "application/zip"})
+	if resp.StatusCode != 200 || !strings.Contains(out, `"next":"/display/presentations/local-`) {
+		t.Fatalf("import: %d %s", resp.StatusCode, out)
+	}
+	if n := len(pres.List()); n != 2 {
+		t.Fatalf("%d presentations after import", n)
+	}
+	resp, out = e.do("PUT", "/display/presentations/import", strings.NewReader("hello"), map[string]string{"X-CSRF-Token": csrf})
+	if resp.StatusCode != 400 || !strings.Contains(out, "Not a roomnode presentation file") {
+		t.Fatalf("bad file: %d %s", resp.StatusCode, out)
+	}
+	resp, _ = e.do("PUT", "/display/presentations/import", strings.NewReader(body), nil)
+	if resp.StatusCode != 403 {
+		t.Fatalf("import without the token: %d", resp.StatusCode)
+	}
+}

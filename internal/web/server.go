@@ -230,6 +230,8 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST "+presentationsPath, s.presentationsSubmit)
 	prot.HandleFunc("GET "+presentationsPath+"/{id}", s.localPresentationPage)
 	prot.HandleFunc("POST "+presentationsPath+"/{id}", s.localPresentationSubmit)
+	prot.HandleFunc("GET "+presentationsPath+"/{id}/export", s.presentationExport)
+	prot.HandleFunc("PUT "+presentationsPath+"/import", s.presentationImport)
 	prot.HandleFunc("GET /presentations/media/{sum}", s.presentationMedia)
 	prot.HandleFunc("POST /select", s.selectSubmit)
 	prot.HandleFunc("POST /identify", s.identifySubmit)

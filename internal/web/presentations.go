@@ -3,6 +3,8 @@ package web
 import (
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -32,6 +34,9 @@ type Presentations interface {
 	AddPicture(id, path, name string) error
 	AddPlaceholder(id, note string) error
 	AddStream(id, url string) error
+	Export(id string, w io.Writer) (string, error)
+	HasAllMedia(id string) bool
+	ImportReader(r io.Reader) (string, []string, error)
 	FillPlaceholder(id string, i int, path, name string) error
 	SlideOff(id string, i int, off bool) error
 	SetFit(id, fit string) error
@@ -140,9 +145,12 @@ type presSlideView struct {
 	Src         string
 	Off         bool
 	Placeholder bool
-	Stream      bool // Name is its host; URL the address
-	URL         string
-	Fit         string // "" uses the presentation's
+	// Box names a slide shown without a picture ("Stream", "Video", "Web
+	// page", "NDI"); URL is its address, when it has one.
+	Box  string
+	URL  string
+	Fits bool   // has a scaling (pictures, videos, streams)
+	Fit  string // "" uses the presentation's
 }
 
 // presView is one of the room's own presentations, on its page.
@@ -169,20 +177,103 @@ func (s *Server) presView(pr presentation.Presentation) *presView {
 			v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Off: sl.Off, Placeholder: true})
 			continue
 		}
-		if sl.Type == presentation.TypeStream {
-			v.Slides = append(v.Slides, presSlideView{Index: i, Name: presentation.StreamHost(sl.URL), URL: sl.URL, Off: sl.Off, Fit: sl.Fit, Stream: true})
+		sv := presSlideView{Index: i, Name: sl.Content, Off: sl.Off, Fit: sl.Fit, Fits: true}
+		switch sl.Type {
+		case presentation.TypeStream:
+			sv.Box, sv.Name, sv.URL = "Stream", presentation.StreamHost(sl.URL), sl.URL
+		case presentation.TypeWeb:
+			sv.Box, sv.Name, sv.URL, sv.Fits = "Web page", presentation.StreamHost(sl.URL), sl.URL, false
+		case presentation.TypeNDI:
+			sv.Box, sv.Name, sv.Fits = "NDI", sl.Source, false
+		case presentation.TypeVideo:
+			sv.Box = "Video"
+		default:
+			sv.Src = "/presentations/media/" + sl.SHA256
+		}
+		v.Slides = append(v.Slides, sv)
+		if sv.Box != "" {
 			continue
 		}
-		v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Src: "/presentations/media/" + sl.SHA256, Off: sl.Off, Fit: sl.Fit})
 		v.Pictures++
 	}
 	for i := range v.Slides {
-		if !v.Slides[i].Placeholder && !v.Slides[i].Stream {
+		if v.Slides[i].Src != "" {
 			v.First = &v.Slides[i]
 			break
 		}
 	}
 	return v
+}
+
+// presentationExport sends presentation id as a bundle (.zip).
+func (s *Server) presentationExport(w http.ResponseWriter, r *http.Request) {
+	if s.o.Presentations == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	if !s.o.Presentations.HasAllMedia(id) {
+		http.Error(w, "Not all of this presentation's pictures and videos are downloaded yet. Try again later.", http.StatusConflict)
+		return
+	}
+	// Streamed: the name comes from the presentation itself.
+	name := "presentation"
+	for _, p := range s.o.Presentations.List() {
+		if p.ID == id {
+			name = p.Name
+		}
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName(name) + ".zip"}))
+	if _, err := s.o.Presentations.Export(id, w); err != nil {
+		s.log.Warn("presentation export", "id", id, "err", err)
+		return
+	}
+	s.log.Info("presentation exported", "id", id, "ip", auth.ClientIP(r))
+}
+
+// fileName makes a presentation's name safe as a download's file name.
+func fileName(name string) string {
+	out := strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '-'
+		}
+		return r
+	}, name)
+	if out = strings.Trim(out, " .-"); out == "" {
+		out = "presentation"
+	}
+	return out
+}
+
+// presentationImport takes a bundle as the request body (PUT, with
+// X-CSRF-Token) and makes it one of the room's presentations. It answers
+// {"next": its page} or the reason it can't.
+func (s *Server) presentationImport(w http.ResponseWriter, r *http.Request) {
+	if s.o.Presentations == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id, skipped, err := s.o.Presentations.ImportReader(r.Body)
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		msg := sentence(err.Error())
+		if errors.As(err, &tooBig) {
+			msg = fmt.Sprintf("The file is too big: %d GB at most.", presentation.MaxBundle>>30)
+		}
+		s.log.Warn("presentation import refused", "err", err)
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	s.log.Info("presentation imported", "id", id, "skipped", len(skipped), "ip", auth.ClientIP(r))
+	v := url.Values{"msg": {"imported"}}
+	if len(skipped) > 10 {
+		skipped = append(skipped[:10], fmt.Sprintf("and %d more", len(skipped)-10))
+	}
+	if len(skipped) > 0 {
+		v.Set("skipped", strings.Join(skipped, "; "))
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"next": presentationsPath + "/" + id + "?" + v.Encode()})
 }
 
 // presentationsSubmit handles the Presentations page: a new presentation
@@ -267,6 +358,11 @@ func (s *Server) localPresentationPage(w http.ResponseWriter, r *http.Request) {
 	p.Pres = s.presView(pr)
 	p.Media = s.mediaView()
 	switch r.URL.Query().Get("msg") {
+	case "imported":
+		p.Notice = "Imported."
+		if sk := r.URL.Query().Get("skipped"); sk != "" && len(sk) < 2000 {
+			p.Notice = "Imported, with some slides left out: " + sk + "."
+		}
 	case "saved":
 		p.Notice = "Saved."
 	case "uploaded":

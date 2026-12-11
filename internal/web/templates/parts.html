@@ -167,9 +167,10 @@
         </form>
       </div>
       {{else}}
-      {{if .Stream}}<div class="rn-slide-thumb rn-slide-ph" aria-hidden="true">Stream</div>
+      {{if .Box}}<div class="rn-slide-thumb rn-slide-ph" aria-hidden="true">{{.Box}}</div>
       {{else}}<button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="{{.Src}}" alt="" loading="lazy"></button>{{end}}
-      <div class="rn-slide-meta"><span title="{{if .Stream}}{{.URL}}{{else}}{{.Name}}{{end}}">{{if .Stream}}Stream · {{end}}{{.Name}}</span>
+      <div class="rn-slide-meta"><span title="{{or .URL .Name}}">{{if .Box}}{{.Box}} · {{end}}{{.Name}}</span>
+        {{- if .Fits}}
         <form method="post" action="{{$act}}" class="rn-fill">
           <input type="hidden" name="csrf_token" value="{{$csrf}}">
           <input type="hidden" name="op" value="fit">
@@ -182,6 +183,7 @@
           </select>
           <noscript><button type="submit" class="secondary small">Save</button></noscript>
         </form>
+        {{- end}}
       </div>
       {{end}}
       <form method="post" action="{{$act}}" class="rn-slide-on">
