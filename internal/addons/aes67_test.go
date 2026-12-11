@@ -39,7 +39,7 @@ func TestAES67Apply(t *testing.T) {
 		t.Errorf("ptp4l unit:\n%s", unit)
 	}
 	main, _ := r.fs.ReadFile("/run/systemd/system/" + AES67Unit)
-	if !strings.Contains(string(main), "User=roomnode") || !strings.Contains(string(main), "$$(id -u)") {
+	if !strings.Contains(string(main), "User=roomnode") || !strings.Contains(string(main), "$$(id -u)") || !strings.Contains(string(main), "LimitRTPRIO=95") {
 		t.Errorf("aes67 unit:\n%s", main)
 	}
 	if c, _ := r.fs.ReadFile("/var/lib/roomnode/addons/aes67/ptp4l.conf"); string(c) != ptp4lConf {

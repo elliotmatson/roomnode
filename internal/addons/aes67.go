@@ -113,6 +113,11 @@ User=roomnode
 ExecStart=/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$$(id -u) exec /usr/bin/pipewire -c ` + path.Join(confDir, "pipewire-aes67.conf") + `'
 Restart=always
 RestartSec=5
+# PipeWire's PTP driver needs realtime scheduling to keep 1 ms packets on
+# time; there's no RTKit, so allow it directly.
+LimitRTPRIO=95
+LimitNICE=-15
+LimitMEMLOCK=64M
 
 [Install]
 WantedBy=multi-user.target
