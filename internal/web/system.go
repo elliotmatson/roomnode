@@ -32,6 +32,19 @@ type SystemInfo struct {
 	Memory     string        `json:"memory,omitempty"` // "1.2 GB of 7.6 GB used"
 	CPUs       int           `json:"cpus,omitempty"`
 	Interfaces []Interface   `json:"interfaces"`
+	// CPUTemp is the CPU package temperature ("52 °C"); Fans are the
+	// speeds of fans that are turning ("2100 RPM"). Sensors is every
+	// reading the kernel's hwmon drivers give.
+	CPUTemp string   `json:"cpu_temp,omitempty"`
+	Fans    []string `json:"fans,omitempty"`
+	Sensors []Sensor `json:"sensors,omitempty"`
+}
+
+// Sensor is one hwmon reading: a temperature or a fan speed.
+type Sensor struct {
+	Chip  string `json:"chip"`  // the driver, e.g. "coretemp"
+	Label string `json:"label"` // e.g. "Package id 0" or "fan1"
+	Value string `json:"value"` // e.g. "52 °C" or "2100 RPM"
 }
 
 // ReadSystem reads SystemInfo. root is "/" outside tests.
@@ -64,7 +77,87 @@ func ReadSystem(root string, cpus int) SystemInfo {
 		}
 	}
 	si.Interfaces = interfaces(root)
+	si.Sensors, si.CPUTemp, si.Fans = sensors(root)
 	return si
+}
+
+// sensors reads /sys/class/hwmon. The CPU temperature is coretemp's
+// package reading (else its hottest core, else the hottest of k10temp
+// or zenpower); a fan counts when it reads above 0 RPM, since unused fan
+// headers read 0.
+func sensors(root string) (all []Sensor, cpu string, fans []string) {
+	dirs, _ := filepath.Glob(filepath.Join(root, "sys/class/hwmon/hwmon*"))
+	sort.Slice(dirs, func(i, j int) bool { return natLess(filepath.Base(dirs[i]), filepath.Base(dirs[j])) })
+	read := func(p string) string {
+		b, _ := os.ReadFile(p)
+		return strings.TrimSpace(string(b))
+	}
+	pkg, hottest := -1, -1
+	for _, d := range dirs {
+		chip := read(filepath.Join(d, "name"))
+		if chip == "" {
+			continue
+		}
+		inputs, _ := filepath.Glob(filepath.Join(d, "*_input"))
+		sort.Slice(inputs, func(i, j int) bool {
+			return natLess(strings.TrimSuffix(filepath.Base(inputs[i]), "_input"), strings.TrimSuffix(filepath.Base(inputs[j]), "_input"))
+		})
+		for _, in := range inputs {
+			base := strings.TrimSuffix(filepath.Base(in), "_input")
+			n, err := strconv.Atoi(read(in))
+			if err != nil {
+				continue
+			}
+			label := read(filepath.Join(d, base+"_label"))
+			if label == "" {
+				label = base
+			}
+			switch {
+			case strings.HasPrefix(base, "temp"):
+				c := int(math.Round(float64(n) / 1000))
+				all = append(all, Sensor{chip, label, fmt.Sprintf("%d °C", c)})
+				switch chip {
+				case "coretemp", "k10temp", "zenpower":
+					if strings.HasPrefix(label, "Package") || label == "Tctl" {
+						pkg = max(pkg, c)
+					}
+					hottest = max(hottest, c)
+				}
+			case strings.HasPrefix(base, "fan"):
+				v := fmt.Sprintf("%d RPM", n)
+				all = append(all, Sensor{chip, label, v})
+				if n > 0 {
+					fans = append(fans, v)
+				}
+			}
+		}
+	}
+	if pkg < 0 {
+		pkg = hottest
+	}
+	if pkg >= 0 {
+		cpu = fmt.Sprintf("%d °C", pkg)
+	}
+	return all, cpu, fans
+}
+
+// natLess orders "temp2" before "temp10".
+func natLess(a, b string) bool {
+	ta, na := splitNum(a)
+	tb, nb := splitNum(b)
+	if ta != tb {
+		return ta < tb
+	}
+	return na < nb
+}
+
+func splitNum(s string) (string, int) {
+	i := len(s)
+	for i > 0 && s[i-1] >= '0' && s[i-1] <= '9' {
+		i--
+	}
+	n, _ := strconv.Atoi(s[i:])
+	return s[:i], n
 }
 
 func interfaces(root string) []Interface {

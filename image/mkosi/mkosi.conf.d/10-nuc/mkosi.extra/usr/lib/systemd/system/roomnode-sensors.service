@@ -1,0 +1,18 @@
+# Loads the driver for the Nuvoton chip that many Intel NUCs use for fan
+# speeds and board temperatures, for the dashboard's Diagnostics tab. It
+# is a Super I/O driver, so nothing loads it by itself; on boards without
+# the chip modprobe fails, which is fine (hence the "-"). The driver only
+# reads: the fan is run by the board's firmware (BIOS → Cooling).
+[Unit]
+Description=Load the NUC's fan and temperature sensor driver
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=-/sbin/modprobe -q nct6683
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

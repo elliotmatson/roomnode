@@ -32,14 +32,20 @@
 </section>
 {{end}}
 
-{{with .Device.System}}{{if or .UptimeText .Load .Memory}}
+{{with .Device.System}}{{if or .UptimeText .Load .Memory .Sensors}}
 <section class="rn-section">
   <h2 class="rn-section-title">System</h2>
   <div class="rn-stats">
     {{if .UptimeText}}<div class="rn-stat-tile"><b>{{.UptimeText}}</b><span>Uptime</span></div>{{end}}
     {{if .Load}}<div class="rn-stat-tile"><b>{{.Load}}</b><span>Load{{if .CPUs}} ({{.CPUs}} cores){{end}}</span></div>{{end}}
     {{if .Memory}}<div class="rn-stat-tile"><b>{{.Memory}}</b><span>Memory</span></div>{{end}}
+    {{if .CPUTemp}}<div class="rn-stat-tile"><b>{{.CPUTemp}}</b><span>CPU temperature</span></div>{{end}}
+    {{range $i, $f := .Fans}}<div class="rn-stat-tile"><b>{{$f}}</b><span>Fan{{if $i}} {{itoa (inc $i)}}{{end}}</span></div>{{end}}
   </div>
+  {{if .Sensors}}<details class="rn-more rn-mt-s"><summary>Sensors</summary><div class="rn-scroll"><table class="rn-table rn-mono">
+    <thead><tr><th>Chip</th><th>Sensor</th><th>Reading</th></tr></thead>
+    <tbody>{{range .Sensors}}<tr><td>{{.Chip}}</td><td>{{.Label}}</td><td>{{.Value}}</td></tr>{{end}}</tbody>
+  </table></div></details>{{end}}
 </section>
 {{end}}{{end}}
 

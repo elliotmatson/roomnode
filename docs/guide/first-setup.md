@@ -45,8 +45,8 @@ The dashboard has five tabs along the top:
 - **Device**: settings you change: General (name, time zone), Network,
   Updates, Nearby rooms, Orchestrator, Password and Restart.
 - **Diagnostics**: read-only health for troubleshooting: what each player is
-  doing and its output, system load, the system log, and every section's
-  raw status.
+  doing and its output, system load, CPU temperature and fan speed, the
+  system log, and every section's raw status.
 
 The bar at the bottom always shows what's on screen, AirPlay, and the
 device's addresses. The sun button switches between light and dark. On a

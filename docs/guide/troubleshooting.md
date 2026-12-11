@@ -34,6 +34,14 @@ There's no password recovery. Choose one:
 - **Reinstall:** install it again from the USB stick (NUC) or rewrite the SD
   card (Pi). See the install guides.
 
+## The device is hot or loud
+
+**Diagnostics** › **System** shows the CPU temperature and how fast the fan
+turns; **Sensors** lists every reading. roomnode can't set the fan: the
+NUC's firmware runs it. To change how it behaves, restart the device, press
+**F2** for the BIOS setup, and choose a fan profile under **Cooling**
+(Quiet, Balanced or Cool). Make sure the vents aren't blocked.
+
 ## The installer doesn't appear
 
 The installer only appears when the NUC **started from the USB stick** and has

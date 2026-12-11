@@ -68,6 +68,8 @@ if unit_exists roomnoded.service; then systemctl enable roomnoded.service; fi
 if unit_exists roomnode-helper.service; then systemctl enable roomnode-helper.service; fi
 # NUC only: install from a USB stick to the internal disk.
 if unit_exists roomnode-installer.service; then systemctl enable roomnode-installer.service roomnode-installer-check.service; fi
+# NUC only: the fan and board temperature driver, for Diagnostics.
+if unit_exists roomnode-sensors.service; then systemctl enable roomnode-sensors.service; fi
 if unit_exists greetd.service && [ -f /etc/greetd/config.toml ]; then
   systemctl enable greetd.service
   systemctl disable getty@tty1.service || true
