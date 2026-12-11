@@ -113,8 +113,6 @@ User=roomnode
 ExecStart=/bin/sh -c 'XDG_RUNTIME_DIR=/run/user/$$(id -u) exec /usr/bin/pipewire -c ` + path.Join(confDir, "pipewire-aes67.conf") + `'
 Restart=always
 RestartSec=5
-# TEMPORARY: the PTP driver's rate and drift every 3 s.
-Environment=PIPEWIRE_DEBUG=2,spa.driver:4
 # PipeWire's PTP driver needs realtime scheduling to keep 1 ms packets on
 # time; there's no RTKit, so allow it directly.
 LimitRTPRIO=95
@@ -164,9 +162,10 @@ context.objects = [
             priority.driver = 100000
             clock.name      = "clock.system.ptp0"
             clock.interface = "` + s.Port + `"
-            # PipeWire's default, not upstream AES67's 1.5: a NIC clock that
-            # runs fast or slow (the NUC's I218 as grandmaster) otherwise
-            # resets the follower before it learns the drift.
+            # PipeWire's default, not upstream AES67's 1.5. The driver times
+            # itself on CLOCK_MONOTONIC, which NTP slews by up to 500 ppm
+            # (after boot, say); 1.5 ms resets the follower before it
+            # catches up, so it never locks.
             resync.ms       = 10
             object.export   = true
         }
