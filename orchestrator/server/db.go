@@ -149,6 +149,8 @@ var migrations = []string{
 	CREATE INDEX IF NOT EXISTS remote_links_target ON remote_links(kind,target);`,
 	// 7: presentation tags (rooms with one of them get it ahead of time).
 	`ALTER TABLE presentations ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';`,
+	// 8: how a presentation plays (seconds per picture, transition, advance).
+	`ALTER TABLE presentations ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}';`,
 }
 
 func openDB(path string) (*sql.DB, error) {

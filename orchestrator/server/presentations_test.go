@@ -200,6 +200,7 @@ func TestGroupsMigrateToProfiles(t *testing.T) {
 		`INSERT INTO groups(name,priority,config_json) VALUES('Low',1,'{"display":{"rotation":90}}'),('High',10,'{"display":{"rotation":270}}'),('Empty',5,'{}')`,
 		`ALTER TABLE content DROP COLUMN media_json`,
 		`ALTER TABLE presentations DROP COLUMN tags_json`,
+		`ALTER TABLE presentations DROP COLUMN options_json`,
 		`PRAGMA user_version=3`,
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -278,5 +279,62 @@ func TestTaggedPresentations(t *testing.T) {
 	}
 	if p, _ := h.srv.loadPresentation(t.Context(), id); len(p.Tags) != 0 {
 		t.Fatalf("tags after delete: %v", p.Tags)
+	}
+}
+
+// How a presentation plays, and placeholders, reach rooms in their format.
+func TestPresentationOptionsAndPlaceholders(t *testing.T) {
+	h := newHarness(t)
+	er := h.enroll(h.token(false))
+	h.upload("a.png", "image/png", tinyPNG())
+	resp, _ := h.ui("POST", "/ui/presentations", url.Values{"name": {"Talk"}}, true)
+	at := resp.Header.Get("Location")
+	id := strings.TrimPrefix(at, "/ui/presentations/")
+	post := func(v url.Values) string {
+		t.Helper()
+		resp, _ := h.ui("POST", at, v, true)
+		return resp.Header.Get("Location")
+	}
+	post(url.Values{"do": {"add"}, "type": {"media"}, "content": {"a.png"}})
+	if loc := post(url.Values{"do": {"add"}, "type": {"placeholder"}, "note": {" "}}); !strings.Contains(loc, "error=") {
+		t.Fatal("a blank note was accepted")
+	}
+	post(url.Values{"do": {"add"}, "type": {"placeholder"}, "note": {"Christmas times"}})
+	if loc := post(url.Values{"do": {"settings"}, "name": {"Talk"}, "seconds": {"0.5"}}); !strings.Contains(loc, "error=") {
+		t.Fatal("half a second per picture was accepted")
+	}
+	post(url.Values{"do": {"settings"}, "name": {"Sermon"}, "seconds": {"20"}, "transition": {"none"}, "advance": {"manual"}})
+	if loc := post(url.Values{"do": {"fill"}, "i": {"0"}, "content": {"a.png"}}); !strings.Contains(loc, "error=") {
+		t.Fatal("filled a picture")
+	}
+	_, body := h.ui("GET", at, nil, false)
+	for _, want := range []string{"<h1>Sermon</h1>", "Christmas times", "skipped until filled", `value="manual" selected`, `value="none" selected`, `value="20"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	h.ui("POST", "/ui/config", url.Values{"presentation": {id}}, true)
+	sent := func() map[string]any {
+		var dc fleetapi.DesiredConfig
+		h.do("GET", "/api/v1/device/config", er.APIKey, nil, 200, &dc)
+		var doc map[string]any
+		json.Unmarshal(dc.Config, &doc)
+		return doc["presentation"].(map[string]any)
+	}
+	sec := sent()
+	set, err := roompres.Parse(mustJSON(t, sec))
+	if err != nil {
+		t.Fatalf("rooms refuse it: %v", err)
+	}
+	pr := set.Presentations[0]
+	if !pr.Manual() || pr.Seconds != 20 || pr.Transition != "none" || len(pr.Slides) != 2 ||
+		pr.Slides[1].Type != roompres.TypePlaceholder || pr.Slides[1].Content != "Christmas times" {
+		t.Fatalf("sent: %+v", pr)
+	}
+	// Filled, it's a picture in the same place.
+	post(url.Values{"do": {"fill"}, "i": {"1"}, "content": {"a.png"}})
+	set, _ = roompres.Parse(mustJSON(t, sent()))
+	if sl := set.Presentations[0].Slides; len(sl) != 2 || sl[1].Type != roompres.TypeImage {
+		t.Fatalf("filled: %+v", sl)
 	}
 }

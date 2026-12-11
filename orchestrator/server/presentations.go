@@ -43,7 +43,10 @@ type presSlide struct {
 	Seconds float64 `json:"seconds,omitempty"` // 0: a picture's default, a video's length
 }
 
-const slideMedia = "media"
+const (
+	slideMedia       = "media"
+	slidePlaceholder = "placeholder" // planned: Content is its note
+)
 
 // presNotSet is the fleet settings form's "not set here" choice.
 const presNotSet = "-"
@@ -55,7 +58,16 @@ type presentation struct {
 	// Tags: rooms with one of them get it ahead of time, so a phone or
 	// the room can play it, even when nothing schedules it there.
 	Tags      []string
+	Options   presOptions
 	UpdatedAt time.Time
+}
+
+// presOptions is how a presentation plays, in the room's own terms
+// (internal/presentation.Presentation).
+type presOptions struct {
+	Seconds    float64 `json:"seconds,omitempty"`    // per picture; 0: the room's default (10)
+	Transition string  `json:"transition,omitempty"` // "" (fade) or "none"
+	Advance    string  `json:"advance,omitempty"`    // "" (timed) or "manual"
 }
 
 const (
@@ -65,7 +77,7 @@ const (
 )
 
 func (s *Server) listPresentations(ctx context.Context) ([]presentation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,slides_json,tags_json,updated_at FROM presentations ORDER BY name COLLATE NOCASE, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,slides_json,tags_json,options_json,updated_at FROM presentations ORDER BY name COLLATE NOCASE, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -83,11 +95,12 @@ func (s *Server) listPresentations(ctx context.Context) ([]presentation, error) 
 
 func scanPresentation(sc interface{ Scan(...any) error }) (presentation, error) {
 	var p presentation
-	var slides, tags string
+	var slides, tags, opts string
 	var up int64
-	if err := sc.Scan(&p.ID, &p.Name, &slides, &tags, &up); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &slides, &tags, &opts, &up); err != nil {
 		return p, err
 	}
+	json.Unmarshal([]byte(opts), &p.Options)
 	json.Unmarshal([]byte(slides), &p.Slides)
 	json.Unmarshal([]byte(tags), &p.Tags)
 	p.UpdatedAt = time.Unix(up, 0)
@@ -95,7 +108,7 @@ func scanPresentation(sc interface{ Scan(...any) error }) (presentation, error) 
 }
 
 func (s *Server) loadPresentation(ctx context.Context, id string) (presentation, error) {
-	return scanPresentation(s.db.QueryRowContext(ctx, `SELECT id,name,slides_json,tags_json,updated_at FROM presentations WHERE id=?`, id))
+	return scanPresentation(s.db.QueryRowContext(ctx, `SELECT id,name,slides_json,tags_json,options_json,updated_at FROM presentations WHERE id=?`, id))
 }
 
 func (s *Server) savePresentation(ctx context.Context, p presentation) error {
@@ -110,9 +123,11 @@ func (s *Server) savePresentation(ctx context.Context, p presentation) error {
 		return err
 	}
 	t, _ := json.Marshal(p.Tags)
-	_, err = s.db.ExecContext(ctx, `INSERT INTO presentations(id,name,slides_json,tags_json,updated_at) VALUES(?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, slides_json=excluded.slides_json, tags_json=excluded.tags_json, updated_at=excluded.updated_at`,
-		p.ID, p.Name, string(b), string(t), s.now().Unix())
+	o, _ := json.Marshal(p.Options)
+	_, err = s.db.ExecContext(ctx, `INSERT INTO presentations(id,name,slides_json,tags_json,options_json,updated_at) VALUES(?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, slides_json=excluded.slides_json, tags_json=excluded.tags_json,
+		options_json=excluded.options_json, updated_at=excluded.updated_at`,
+		p.ID, p.Name, string(b), string(t), string(o), s.now().Unix())
 	return err
 }
 
@@ -134,6 +149,10 @@ func validSlide(sl presSlide) error {
 	case slideNDI:
 		if strings.TrimSpace(sl.Source) == "" || len(sl.Source) > 200 {
 			return errors.New("enter an NDI source name")
+		}
+	case slidePlaceholder:
+		if strings.TrimSpace(sl.Content) == "" || len([]rune(sl.Content)) > 100 {
+			return errors.New("enter a note (100 characters at most)")
 		}
 	default:
 		return errors.New("unknown slide type")
@@ -202,7 +221,17 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any, roo
 			return false, err
 		}
 		sent[id] = true
-		pres = append(pres, map[string]any{"id": p.ID, "name": p.Name, "slides": deviceSlides(p, byName)})
+		m := map[string]any{"id": p.ID, "name": p.Name, "slides": deviceSlides(p, byName)}
+		if o := p.Options; o.Seconds > 0 {
+			m["seconds"] = o.Seconds
+		}
+		if o := p.Options; o.Transition != "" {
+			m["transition"] = o.Transition
+		}
+		if o := p.Options; o.Advance != "" {
+			m["advance"] = o.Advance
+		}
+		pres = append(pres, m)
 		return true, nil
 	}
 	if ok, err := send(choice.Playing); err != nil {
@@ -319,6 +348,8 @@ func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 			m["type"], m["url"] = slideWeb, sl.URL
 		case slideNDI:
 			m["type"], m["source"] = slideNDI, sl.Source
+		case slidePlaceholder:
+			m["type"], m["content"] = roompres.TypePlaceholder, sl.Content
 		default:
 			continue
 		}
@@ -446,6 +477,8 @@ func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss sessi
 			row.Kind = "Web page"
 		case slideNDI:
 			row.Kind = "NDI"
+		case slidePlaceholder:
+			row.Kind = "Placeholder"
 		}
 		rows[i] = row
 	}
@@ -509,6 +542,8 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 			sl.URL = strings.TrimSpace(r.FormValue("url"))
 		case slideNDI:
 			sl.Source = strings.TrimSpace(r.FormValue("source"))
+		case slidePlaceholder:
+			sl.Content, sl.Seconds = strings.TrimSpace(r.FormValue("note")), 0
 		}
 		if err := validSlide(sl); err != nil {
 			back(w, r, here, "", "Slide not added: "+err.Error()+".")
@@ -516,6 +551,41 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 		}
 		pr.Slides = append(pr.Slides, sl)
 		notice = "Slide added. Rooms pick up the change within a minute."
+	case "settings":
+		name := strings.TrimSpace(r.FormValue("name"))
+		if name == "" || len(name) > 100 {
+			back(w, r, here, "", "Enter a name (100 characters at most).")
+			return
+		}
+		o := presOptions{}
+		if v := strings.TrimSpace(r.FormValue("seconds")); v != "" {
+			f, err := strconv.ParseFloat(v, 64)
+			if err != nil || f < 1 || f > maxSlideSeconds {
+				back(w, r, here, "", "Seconds per picture must be a number from 1 to 86400.")
+				return
+			}
+			o.Seconds = f
+		}
+		if r.FormValue("transition") == "none" {
+			o.Transition = "none"
+		}
+		if r.FormValue("advance") == roompres.AdvanceManual {
+			o.Advance = roompres.AdvanceManual
+		}
+		pr.Name, pr.Options = name, o
+	case "fill":
+		// A placeholder becomes a picture or video, in its place.
+		if !slideAt() || pr.Slides[idx].Type != slidePlaceholder {
+			back(w, r, here, "", "That slide isn't a placeholder.")
+			return
+		}
+		sl := presSlide{Type: slideMedia, Content: r.FormValue("content")}
+		if err := validSlide(sl); err != nil {
+			back(w, r, here, "", "Not filled: "+err.Error()+".")
+			return
+		}
+		pr.Slides[idx] = sl
+		notice = "Placeholder filled. Rooms pick up the change within a minute."
 	case "save":
 		sec, ok := seconds()
 		if !slideAt() || !ok {

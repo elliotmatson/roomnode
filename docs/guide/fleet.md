@@ -59,6 +59,11 @@ and videos from **Content**, web pages, and NDI sources.
 2. In **Presentations**, make a presentation and add slides. Each slide
    shows for its seconds; left blank, a picture, web page or NDI source
    shows for 10 seconds and a video for its own length.
+   **Add a placeholder** holds a place for a slide not made yet, with a
+   note; rooms skip it until **Fill** puts a picture or video in its
+   place. Under **Presentation**, set its seconds per picture, transition
+   (Fade or Cut) and advance: **Manual** stays on each slide until someone
+   presses Next.
 3. Choose it under **Presentation** on the *every room*, profile or room
    settings page. These choices win in the same order as other settings.
    Choose **Nothing** to stop a room playing.

@@ -14,12 +14,19 @@
     {{- range .D.Slides}}
     <tr>
       <td>{{inc .Index}}</td>
-      <td>{{if eq .Type "media"}}{{if .Missing}}<span class="rn-bad-text">{{.Content}}: file missing or can't be shown, so it's skipped</span>{{else}}<a href="/content/{{pathesc .Content}}">{{.Content}}</a>{{if .Problem}}<br><small class="rn-bad-text">{{.Problem}}</small>{{end}}{{end}}{{else if eq .Type "web"}}<a href="{{.URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.Source}}{{end}}</td>
+      <td>{{if eq .Type "placeholder"}}{{.Content}} <small class="rn-muted">skipped until filled</small>
+        {{- if $.D.Media}}
+        <form class="rn-slide-row" method="post" action="{{$act}}">
+          <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="fill"><input type="hidden" name="i" value="{{.Index}}">
+          <select name="content" aria-label="File for {{.Content}}">{{range $.D.Media}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select>
+          <button type="submit" class="secondary small">Fill</button></form>
+        {{- end}}
+      {{- else if eq .Type "media"}}{{if .Missing}}<span class="rn-bad-text">{{.Content}}: file missing or can't be shown, so it's skipped</span>{{else}}<a href="/content/{{pathesc .Content}}">{{.Content}}</a>{{if .Problem}}<br><small class="rn-bad-text">{{.Problem}}</small>{{end}}{{end}}{{else if eq .Type "web"}}<a href="{{.URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.Source}}{{end}}</td>
       <td>{{.Kind}}</td>
-      <td><form class="rn-slide-row" method="post" action="{{$act}}">
+      <td>{{if ne .Type "placeholder"}}<form class="rn-slide-row" method="post" action="{{$act}}">
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="save"><input type="hidden" name="i" value="{{.Index}}">
         <input type="number" name="seconds" min="0" max="86400" step="any" class="rn-short" value="{{if .Seconds}}{{.Seconds}}{{end}}" placeholder="{{if eq .Kind "Video"}}{{or .Length "Length"}}{{else}}10{{end}}" aria-label="Seconds for slide {{inc .Index}}">
-        <button type="submit" class="secondary small">Save</button></form></td>
+        <button type="submit" class="secondary small">Save</button></form>{{end}}</td>
       <td><div class="rn-slide-row">
         {{- if gt .Index 0}}<form class="inline" method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="up"><input type="hidden" name="i" value="{{.Index}}"><button type="submit" class="secondary small" aria-label="Move slide {{inc .Index}} up">Up</button></form>{{end}}
         {{- if lt (inc .Index) $n}}<form class="inline" method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="down"><input type="hidden" name="i" value="{{.Index}}"><button type="submit" class="secondary small" aria-label="Move slide {{inc .Index}} down">Down</button></form>{{end}}
@@ -30,7 +37,7 @@
     </tbody>
   </table>
   </div>
-  <p class="rn-help">Blank seconds: 10 for pictures, web pages and NDI; a video's own length.</p>
+  <p class="rn-help">Blank seconds: the presentation's seconds per picture (10 unless set below) for pictures, web pages and NDI; a video's own length.</p>
   {{- else}}
   <p class="rn-muted">No slides yet.</p>
   {{- end}}
@@ -69,6 +76,15 @@
     <button type="submit">Add</button>
   </form>
 </div>
+<div class="rn-card">
+  <h2>Add a placeholder</h2>
+  <form method="post" action="{{$act}}">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="add"><input type="hidden" name="type" value="placeholder">
+    <div class="rn-field"><label for="note">Note</label><input type="text" id="note" name="note" required maxlength="100" placeholder="e.g. Christmas service times"></div>
+    <button type="submit">Add</button>
+  </form>
+  <p class="rn-help">Holds a place for a slide not made yet. Rooms skip it until it's filled.</p>
+</div>
 </div>
 
 <div class="rn-card narrow">
@@ -92,10 +108,18 @@
 
 <div class="rn-card narrow">
   <h2>Presentation</h2>
-  <form method="post" action="{{$act}}" class="rn-field">
-    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="rename">
-    <label for="name">Name</label>
-    <div class="rn-row"><input type="text" id="name" name="name" value="{{$p.Name}}" required maxlength="100"><button type="submit" class="secondary small">Rename</button></div>
+  <form method="post" action="{{$act}}">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="settings">
+    <div class="rn-field"><label for="name">Name</label><input type="text" id="name" name="name" value="{{$p.Name}}" required maxlength="100"></div>
+    <div class="rn-field"><label for="p-seconds">Seconds per picture</label><input type="number" id="p-seconds" name="seconds" min="1" max="86400" step="any" class="rn-short" value="{{if $p.Options.Seconds}}{{$p.Options.Seconds}}{{end}}" placeholder="10"></div>
+    <div class="rn-field"><label for="p-transition">Transition</label><select id="p-transition" name="transition">
+      <option value="fade"{{if ne $p.Options.Transition "none"}} selected{{end}}>Fade</option>
+      <option value="none"{{if eq $p.Options.Transition "none"}} selected{{end}}>Cut</option></select></div>
+    <div class="rn-field"><label for="p-advance">Advance</label><select id="p-advance" name="advance" aria-describedby="p-advance-help">
+      <option value=""{{if ne $p.Options.Advance "manual"}} selected{{end}}>Timed</option>
+      <option value="manual"{{if eq $p.Options.Advance "manual"}} selected{{end}}>Manual</option></select>
+      <small id="p-advance-help">Manual stays on each slide until someone presses Next.</small></div>
+    <button type="submit">Save</button>
   </form>
   <form method="post" action="{{$act}}" data-confirm="Delete {{$p.Name}}?{{if .D.Users}} Rooms playing it stop.{{end}}">
     <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="delete">
