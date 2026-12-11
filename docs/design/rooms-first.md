@@ -3,18 +3,26 @@
 A roomnode must do its whole job on its own. A small church with two
 screens runs them from each room's dashboard and never installs an
 orchestrator. The orchestrator is an add-on for organizations with many
-rooms: it writes the same settings to many rooms at once, gathers their
-status in one place, and gives them a public address. It never becomes
-something a room needs in order to play.
+rooms: it writes the same settings to many rooms at once and gathers their
+status in one place. It never becomes something a room needs in order to
+play.
+
+Both are self-hosted. Nothing may assume the internet: a room may be on a
+network with no way out, and an orchestrator may be reachable only on the
+local network or over Tailscale. A public address, Cloudflare, or any
+cloud service is something an organization can add, never something a
+feature depends on. A feature that needs the internet by its nature (an
+HLS stream from a streaming service) says so where it's chosen and fails
+plainly without it.
 
 ## The rule
 
 - **The room owns playback and everything a person in the room touches.**
   Players, presentations, schedules, storage, the phone remote and its
   pairing all live on the room, with the room's dashboard as their editor.
-- **The orchestrator owns what spans rooms or needs the internet.** Shared
-  libraries, settings for many rooms, a fleet view, accounts, public links
-  and relaying commands from off-site.
+- **The orchestrator owns what spans rooms.** Shared libraries, settings
+  for many rooms, a fleet view, accounts, remote links and relaying
+  commands to rooms the phone can't reach directly.
 - **The orchestrator writes into the room's own structures; it doesn't
   replace them.** It sends presentations, schedules and settings in the same
   formats the room's dashboard edits. A room cut off from the orchestrator
@@ -43,10 +51,10 @@ something a room needs in order to play.
 | Library folders and tags | No: a room has few presentations | Folders, tags, colours |
 | Calendars as named things rooms follow | No: a room has one schedule | Profiles, shown as calendars ("Kids calendar") |
 | Location (campus, building) | No | A field on each room, for grouping |
-| Joining | Shows a code on the TV when asked | Claims the room by its code (later) |
+| Joining | Its dashboard takes the orchestrator's address and a joining code (as today) | Makes joining codes |
 | Phone remote page and API | Serves them; pairing by QR code on the TV | Serves the same page for remote links, relays commands |
 | Phone remote setting | On/off, enforced here | Can turn it on for many rooms |
-| Links that work off-site, and links for a group of rooms | No | Yes |
+| Remote links, for one room or a group, at whatever address the orchestrator is reached (LAN, Tailscale, or a public name if the org adds one) | No | Yes |
 | What a phone may play | Everything the room has | Also sends the presentations tagged for the room, so they're on hand |
 
 ## What this changes

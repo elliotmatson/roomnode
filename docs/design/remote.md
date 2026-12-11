@@ -28,8 +28,10 @@ one room, for a limited time.
    reach the room. It keeps working with the orchestrator or internet down.
 2. **Remote link** (with an orchestrator): an admin makes a link in the
    orchestrator and sends it (text, email, chat). Whoever opens it controls
-   the link's rooms until it runs out. It works from any network, because
-   it goes through the orchestrator's public remote address (below).
+   the link's rooms until it runs out. It works on any network that can
+   reach the orchestrator: the local network, Tailscale, or, if the
+   organization adds one, a public remote address (below). The phone no
+   longer has to reach the room itself.
    Nothing is shown on the TV, so nobody in the room can scan their way in.
    A link is for one room or for a group: every room with a tag or in a
    profile ("every kids room"), so one person can run a whole wing.
@@ -126,19 +128,28 @@ phone needs (next slide, the presentations it has, their tags) in its
 heartbeat, so both servers give the same answer. While a remote page is open
 the room counts as watched, so its picture refreshes every 4 s.
 
-## Public remote address and Cloudflare Zero Trust
+## Addresses
 
-The orchestrator's admin pages will go behind a Cloudflare Access login.
-Remote links must not, since the people using them have no account. So
-the orchestrator answers on two names:
+By default links use the address admins use (`ROOMNODE_PUBLIC_URL`, or the
+address the link was made from), so a link made on the local network or
+over Tailscale works for phones on that network. Nothing else is needed,
+and nothing assumes the internet.
+
+### Optional: a public remote address (for example Cloudflare)
+
+An organization that wants links to work from phones on any network can
+give the orchestrator a second, public name for the remote only. If its
+admin pages also go behind a login such as Cloudflare Access, remote links
+must not, since the people using them have no account. So the
+orchestrator answers on two names:
 
 | Name | Example | In front | Serves |
 |---|---|---|---|
 | Admin | `roomnode.example.org` (today the Tailscale name) | Cloudflare Access application | everything but `/r/` |
 | Remote | `remote.example.org` | Cloudflare Tunnel, no Access app (or an Access *Bypass* policy) | only `/r/` and its static files |
 
-- `ROOMNODE_REMOTE_URL` sets the remote name; links use it. Unset, links use
-  the admin address (fine on Tailscale, for testing).
+- `ROOMNODE_REMOTE_URL` sets the remote name; links use it. Unset (the
+  default), links use the admin address and nothing below applies.
 - The orchestrator routes by host: on the remote name every path except
   `/r/…` is 404, so a mistake in the Access setup can't expose the admin
   pages, and `/r/` on the admin name is 404 too once a remote name is set.
@@ -147,6 +158,8 @@ the orchestrator answers on two names:
   orchestrator as they do now (they're unaffected by Access as long as
   their API paths are given a Bypass policy or reached over Tailscale; the
   setup guide will say which).
+- The setup guide covers Cloudflare as one example; any reverse proxy or
+  tunnel that sends the remote name to the orchestrator works.
 - Later (phase 4), the orchestrator can accept the Cloudflare Access login
   itself (the `Cf-Access-Jwt-Assertion` header, checked against the team's
   keys) instead of its own password, with the e-mail as the user, like the
@@ -154,7 +167,7 @@ the orchestrator answers on two names:
 
 ### Links
 
-- A link is `https://remote.example.org/r/<token>`, the token 128 random
+- A link is `<address>/r/<token>`, the token 128 random
   bits, stored hashed with its rooms (one room, a tag or a profile, worked
   out when it's used so a room added to the tag is included), an optional
   name ("Sam", "Youth night"), who made it and when it ends.
@@ -192,8 +205,9 @@ the orchestrator answers on two names:
    code on the TV, a cookie for the phone until the end of the day).
 4. Remote links on the orchestrator: the same page at `/r/`, links for one
    room or a group, link lists and Revoke, host routing and
-   `ROOMNODE_REMOTE_URL`, presentations tagged for a room sent to it, and a
-   setup guide for the Cloudflare side.
+   the optional `ROOMNODE_REMOTE_URL`, presentations tagged for a room sent
+   to it, and a guide for adding a public remote address (Cloudflare as the
+   example).
 
 Alongside, in the room first (docs/design/rooms-first.md): manual advance
 presentations, placeholder slides, and the room's own schedule.
