@@ -72,6 +72,8 @@ func slideView(it presentation.Item, i, count int) *remoteui.Slide {
 		}
 	case presentation.TypeNDI:
 		what = it.Source
+	case presentation.TypeStream:
+		what = "Stream · " + presentation.StreamHost(it.URL)
 	}
 	if count > 0 {
 		s.Label = fmt.Sprintf("%d of %d · %s", s.Number, count, what)

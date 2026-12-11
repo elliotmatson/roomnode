@@ -21,12 +21,12 @@
           <select name="content" aria-label="File for {{.Content}}">{{range $.D.Media}}<option value="{{.Name}}">{{.Name}}</option>{{end}}</select>
           <button type="submit" class="secondary small">Fill</button></form>
         {{- end}}
-      {{- else if eq .Type "media"}}{{if .Missing}}<span class="rn-bad-text">{{.Content}}: file missing or can't be shown, so it's skipped</span>{{else}}<a href="/content/{{pathesc .Content}}">{{.Content}}</a>{{if .Problem}}<br><small class="rn-bad-text">{{.Problem}}</small>{{end}}{{end}}{{else if eq .Type "web"}}<a href="{{.URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.Source}}{{end}}</td>
+      {{- else if eq .Type "media"}}{{if .Missing}}<span class="rn-bad-text">{{.Content}}: file missing or can't be shown, so it's skipped</span>{{else}}<a href="/content/{{pathesc .Content}}">{{.Content}}</a>{{if .Problem}}<br><small class="rn-bad-text">{{.Problem}}</small>{{end}}{{end}}{{else if or (eq .Type "web") (eq .Type "stream")}}<a href="{{.URL}}" rel="noopener noreferrer">{{.URL}}</a>{{else}}{{.Source}}{{end}}</td>
       <td>{{.Kind}}</td>
       <td>{{if ne .Type "placeholder"}}<form class="rn-slide-row" method="post" action="{{$act}}">
         <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="save"><input type="hidden" name="i" value="{{.Index}}">
         <input type="number" name="seconds" min="0" max="86400" step="any" class="rn-short" value="{{if .Seconds}}{{.Seconds}}{{end}}" placeholder="{{if eq .Kind "Video"}}{{or .Length "Length"}}{{else}}10{{end}}" aria-label="Seconds for slide {{inc .Index}}">
-        {{- if eq .Type "media"}}
+        {{- if or (eq .Type "media") (eq .Type "stream")}}
         <select name="fit" aria-label="Scaling for slide {{inc .Index}}">
           <option value=""{{if eq .Fit ""}} selected{{end}}>Presentation's scaling</option>
           <option value="fit"{{if eq .Fit "fit"}} selected{{end}}>Fit</option>
@@ -74,6 +74,16 @@
     <div class="rn-field"><label for="w-seconds">Seconds</label><input type="number" id="w-seconds" name="seconds" min="0" max="86400" step="any" class="rn-short" placeholder="10"></div>
     <button type="submit">Add</button>
   </form>
+</div>
+<div class="rn-card">
+  <h2>Add a stream</h2>
+  <form method="post" action="{{$act}}">
+    <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="do" value="add"><input type="hidden" name="type" value="stream">
+    <div class="rn-field"><label for="s-url">URL</label><input type="url" id="s-url" name="url" required maxlength="2000" placeholder="https://…/live.m3u8"></div>
+    <div class="rn-field"><label for="s-seconds">Seconds</label><input type="number" id="s-seconds" name="seconds" min="0" max="86400" step="any" class="rn-short" placeholder="10"></div>
+    <button type="submit">Add</button>
+  </form>
+  <p class="rn-help">A live HLS stream, shown muted.</p>
 </div>
 <div class="rn-card">
   <h2>Add an NDI source</h2>

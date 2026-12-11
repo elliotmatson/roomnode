@@ -27,10 +27,11 @@ import (
 
 // Slide types, as the device understands them.
 const (
-	slideImage = "image"
-	slideVideo = "video"
-	slideWeb   = "web"
-	slideNDI   = "ndi"
+	slideImage  = "image"
+	slideVideo  = "video"
+	slideWeb    = "web"
+	slideNDI    = "ndi"
+	slideStream = "stream" // a live HLS stream (URL)
 )
 
 // presSlide is one stored slide. Pictures and videos name a content file;
@@ -147,6 +148,11 @@ func validSlide(sl presSlide) error {
 		u, err := url.Parse(sl.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return errors.New("enter a web address starting with http:// or https://")
+		}
+	case slideStream:
+		u, err := url.Parse(sl.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(sl.URL) > 2000 {
+			return errors.New("enter a stream address starting with http:// or https:// (usually ending in .m3u8)")
 		}
 	case slideNDI:
 		if strings.TrimSpace(sl.Source) == "" || len(sl.Source) > 200 {
@@ -359,6 +365,11 @@ func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 			m["type"], m["url"] = slideWeb, sl.URL
 		case slideNDI:
 			m["type"], m["source"] = slideNDI, sl.Source
+		case slideStream:
+			m["type"], m["url"] = roompres.TypeStream, sl.URL
+			if sl.Fit != "" {
+				m["fit"] = sl.Fit
+			}
 		case slidePlaceholder:
 			m["type"], m["content"] = roompres.TypePlaceholder, sl.Content
 		default:
@@ -488,6 +499,8 @@ func (s *Server) uiPresentation(w http.ResponseWriter, r *http.Request, ss sessi
 			row.Kind = "Web page"
 		case slideNDI:
 			row.Kind = "NDI"
+		case slideStream:
+			row.Kind = "Stream"
 		case slidePlaceholder:
 			row.Kind = "Placeholder"
 		}
@@ -549,7 +562,7 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 		switch sl.Type {
 		case slideMedia:
 			sl.Content = r.FormValue("content")
-		case slideWeb:
+		case slideWeb, slideStream:
 			sl.URL = strings.TrimSpace(r.FormValue("url"))
 		case slideNDI:
 			sl.Source = strings.TrimSpace(r.FormValue("source"))
@@ -607,7 +620,7 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 			return
 		}
 		pr.Slides[idx].Seconds = sec
-		if pr.Slides[idx].Type == slideMedia {
+		if t := pr.Slides[idx].Type; t == slideMedia || t == slideStream {
 			pr.Slides[idx].Fit = roompres.CleanFit(r.FormValue("fit"))
 		}
 	case "up", "down":

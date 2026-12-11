@@ -18,7 +18,47 @@ const preload = new Map();
 // (cropped) or stretch.
 const objectFit = (fit) => ({fill: 'cover', stretch: 'fill'})[fit] || 'contain';
 
+// A stream's trouble goes back to roomnoded, which lists it under Problems.
+function report(url, error) {
+  fetch('/presentation/stream', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url: url, error: error})}).catch(() => {});
+}
+
+const mediaErrors = {2: 'network error', 3: "the video couldn't be decoded", 4: "the address doesn't give a stream this room can play"};
+
+// A live HLS stream, muted. While it fails it says so, shows black and
+// tries again every 10 seconds; once it plays it says that too.
+function makeStream(item) {
+  const el = document.createElement('video');
+  el.className = 'layer';
+  el.muted = true; el.playsInline = true; el.autoplay = true;
+  el.dataset.stream = item.stream;
+  const url = item.stream;
+  if (!el.canPlayType('application/vnd.apple.mpegurl')) {
+    report(url, "this room's browser can't play HLS streams");
+  }
+  let ok = false;
+  const retry = () => setTimeout(() => {
+    if (front !== el) return;
+    el.src = url; el.load(); el.play().catch(() => {});
+    watch();
+  }, 10000);
+  const watch = () => setTimeout(() => {
+    if (front === el && el.readyState < 2) { report(url, 'no picture after 20 seconds'); ok = false; }
+  }, 20000);
+  el.addEventListener('error', () => {
+    ok = false;
+    report(url, mediaErrors[el.error && el.error.code] || 'it stopped');
+    retry();
+  });
+  el.addEventListener('playing', () => { if (!ok) { ok = true; report(url, ''); } });
+  el.src = url;
+  watch();
+  return el;
+}
+
 function make(item) {
+  if (item.type === 'stream') return makeStream(item);
   const el = document.createElement(item.type === 'video' ? 'video' : 'img');
   el.className = 'layer';
   if (item.type === 'video') { el.preload = 'auto'; el.playsInline = true; }
@@ -28,6 +68,7 @@ function make(item) {
 }
 
 function take(item) {
+  if (item.type === 'stream') return make(item);
   const el = preload.get(item.media) || make(item);
   preload.delete(item.media);
   return el;
@@ -48,7 +89,16 @@ function show(now) {
       setTimeout(() => { if (old.tagName === 'VIDEO') old.pause(); old.remove(); }, 500);
     }
   };
-  if (now.type === 'video') {
+  if (now.type === 'stream') {
+    // Black until the stream comes: the slide before doesn't linger.
+    el.play().catch(() => {});
+    if (el.readyState >= 2) reveal();
+    else {
+      el.addEventListener('loadeddata', reveal, {once: true});
+      el.addEventListener('error', reveal, {once: true});
+      setTimeout(() => { if (front === el && !el.classList.contains('on')) reveal(); }, 5000);
+    }
+  } else if (now.type === 'video') {
     el.currentTime = now.elapsed_ms / 1000;
     if (!now.paused) el.play().catch(() => {});
     if (el.readyState >= 2) reveal(); else el.addEventListener('loadeddata', reveal, {once: true});
@@ -77,16 +127,20 @@ async function tick() {
       preload.set(now.next.media, make(now.next));
     }
     if (now.key === key) {
-      if (front && now.media) front.style.objectFit = objectFit(now.fit); // a changed setting shows at once
-      // Pause holds a video on its frame; Resume carries on from there.
-      if (front && front.tagName === 'VIDEO') {
+      if (front && (now.media || now.stream)) front.style.objectFit = objectFit(now.fit); // a changed setting shows at once
+      // Pause holds a video on its frame; Resume carries on from there. A
+      // stream is live: it only stops and starts.
+      if (front && front.dataset.stream) {
+        if (now.paused && !front.paused) front.pause();
+        else if (!now.paused && front.paused) front.play().catch(() => {});
+      } else if (front && front.tagName === 'VIDEO') {
         if (now.paused && !front.paused) front.pause();
         else if (!now.paused && front.paused && !front.ended) { front.currentTime = now.elapsed_ms / 1000; front.play().catch(() => {}); }
       }
       return;
     }
     key = now.key;
-    if (now.media) show(now);
+    if (now.media || now.stream) show(now);
     else if (front && front.tagName === 'VIDEO') front.pause(); // a web or NDI slide is on screen
   } catch (e) {
     // roomnoded restarting: try again

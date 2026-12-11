@@ -34,6 +34,8 @@ type mediaPage struct {
 	Percent           int
 	// KeepFree (GB) shows the Keep free field, on the Presentations page.
 	KeepFree, CSRF string
+	// Line replaces the usual line under the meter.
+	Line string
 }
 
 // mediaPagePath is the page that holds area's pictures.

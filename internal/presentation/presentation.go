@@ -156,6 +156,9 @@ type Options struct {
 	LocalPath string
 	// Free reads the disk's free space; default statfs.
 	Free FreeFunc
+	// OnProblems is called when Status's problems change, so they can be
+	// reported at once.
+	OnProblems func()
 }
 
 // Player is the "presentation" config section.
@@ -171,7 +174,9 @@ type Player struct {
 	total    int
 	syncing  bool
 	syncErr  string
-	problems []string // from the last download pass
+	problems []string                 // from the last download pass
+	streams  map[string]streamTrouble // by URL
+	lastSig  string                   // the problems last told to OnProblems
 	lastSync time.Time
 	ov       Override
 	local    localState
@@ -277,6 +282,10 @@ func Parse(raw json.RawMessage) (Settings, error) {
 				if strings.TrimSpace(sl.Source) == "" {
 					return Settings{}, fmt.Errorf("presentation %q, slide %d: no NDI source", pr.Name, j+1)
 				}
+			case TypeStream:
+				if _, err := streamURL(sl.URL); err != nil {
+					return Settings{}, fmt.Errorf("presentation %q, slide %d: %q isn't a stream address", pr.Name, j+1, sl.URL)
+				}
 			case TypePlaceholder:
 				sl.SHA256, sl.URL, sl.Source = "", "", ""
 			default:
@@ -327,6 +336,7 @@ func (p *Player) Status() any {
 	defer p.mu.Unlock()
 	st := Status{Downloaded: p.done, ToDownload: p.total, Error: p.syncErr, Storage: p.storageLocked()}
 	st.Problems = append(st.Problems, p.problems...)
+	st.Problems = append(st.Problems, p.streamProblemsLocked()...)
 	if s := st.Storage; s.Total > 0 && s.Free < s.Reserve {
 		st.Problems = append(st.Problems, fmt.Sprintf("Storage almost full: %s free.", GB(s.Free)))
 	}
@@ -844,6 +854,7 @@ func (p *Player) sync(ctx context.Context) error {
 	// Download failures are problems; Error is for the room not being
 	// able to download at all.
 	p.setErr(connErr)
+	p.checkProblems()
 	err := errors.Join(errs...)
 	if err != nil && connErr == nil {
 		p.opt.Log.Warn("presentation media download", "err", err)

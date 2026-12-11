@@ -31,6 +31,7 @@ type Presentations interface {
 	LocalWeek(start time.Time) []presentation.DaySpans
 	AddPicture(id, path, name string) error
 	AddPlaceholder(id, note string) error
+	AddStream(id, url string) error
 	FillPlaceholder(id string, i int, path, name string) error
 	SlideOff(id string, i int, off bool) error
 	SetFit(id, fit string) error
@@ -139,6 +140,8 @@ type presSlideView struct {
 	Src         string
 	Off         bool
 	Placeholder bool
+	Stream      bool // Name is its host; URL the address
+	URL         string
 	Fit         string // "" uses the presentation's
 }
 
@@ -166,11 +169,15 @@ func (s *Server) presView(pr presentation.Presentation) *presView {
 			v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Off: sl.Off, Placeholder: true})
 			continue
 		}
+		if sl.Type == presentation.TypeStream {
+			v.Slides = append(v.Slides, presSlideView{Index: i, Name: presentation.StreamHost(sl.URL), URL: sl.URL, Off: sl.Off, Fit: sl.Fit, Stream: true})
+			continue
+		}
 		v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Src: "/presentations/media/" + sl.SHA256, Off: sl.Off, Fit: sl.Fit})
 		v.Pictures++
 	}
 	for i := range v.Slides {
-		if !v.Slides[i].Placeholder {
+		if !v.Slides[i].Placeholder && !v.Slides[i].Stream {
 			v.First = &v.Slides[i]
 			break
 		}
@@ -328,6 +335,8 @@ func (s *Server) localPresentationSubmit(w http.ResponseWriter, r *http.Request)
 		msg = ""
 	case "placeholder":
 		err = s.o.Presentations.AddPlaceholder(id, r.PostFormValue("note"))
+	case "stream":
+		err = s.o.Presentations.AddStream(id, r.PostFormValue("url"))
 	case "off":
 		err = s.o.Presentations.SlideOff(id, slide, r.PostFormValue("on") == "")
 		msg = ""
@@ -450,6 +459,8 @@ func presErrCode(err error) string {
 		return "pres-name"
 	case errors.Is(err, presentation.ErrNote):
 		return "pres-note"
+	case errors.Is(err, presentation.ErrStreamURL):
+		return "pres-stream"
 	case errors.Is(err, presentation.ErrTooMany):
 		return "pres-many"
 	case errors.Is(err, presentation.ErrFull):
@@ -490,6 +501,8 @@ func presErrorText(code string) (string, bool) {
 	switch code {
 	case "pres-name":
 		return "A presentation needs a name (up to 100 characters).", true
+	case "pres-stream":
+		return sentence(presentation.ErrStreamURL.Error()), true
 	case "pres-note":
 		return "A placeholder needs a note (up to 100 characters).", true
 	case "pres-seconds":

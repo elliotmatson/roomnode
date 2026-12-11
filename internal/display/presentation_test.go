@@ -1,6 +1,7 @@
 package display
 
 import (
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -12,8 +13,18 @@ import (
 
 // fakePresentation shows whatever slide the test sets.
 type fakePresentation struct {
-	mu  sync.Mutex
-	now *presentation.Now
+	mu       sync.Mutex
+	now      *presentation.Now
+	problems map[string]string // stream URL -> what the page said
+}
+
+func (f *fakePresentation) StreamProblem(url, msg string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.problems == nil {
+		f.problems = map[string]string{}
+	}
+	f.problems[url] = msg
 }
 
 func (f *fakePresentation) set(n *presentation.Now) {
@@ -32,6 +43,35 @@ func (f *fakePresentation) At(time.Time) (presentation.Now, bool) {
 }
 
 func (f *fakePresentation) MediaPath(string) (string, bool) { return "", false }
+
+// A stream plays in the presentation page, and the page's word on it is
+// kept only for the stream on screen, sent as JSON.
+func TestPresentationStream(t *testing.T) {
+	pres := &fakePresentation{}
+	m := newRigWith(t, "", func(o *Options) { o.Presentation = pres }).m
+	const u = "https://live.example/hls/live.m3u8"
+	pres.set(&presentation.Now{Item: presentation.Item{Slide: presentation.Slide{Type: presentation.TypeStream, URL: u, Fit: "fit"}}, Key: "k"})
+	if src, _ := m.resolve(sources.Source{Name: "Presentation", Kind: sources.KindPresentation}, time.Now()); src.Kind != sources.KindPresentation {
+		t.Fatalf("a stream goes to %v", src.Kind)
+	}
+	h := m.Handler()
+	get := httptest.NewRecorder()
+	h.ServeHTTP(get, httptest.NewRequest("GET", "http://127.0.0.1/presentation/now", nil))
+	if !strings.Contains(get.Body.String(), `"stream":"`+u+`"`) {
+		t.Fatalf("now: %s", get.Body)
+	}
+	post := func(ctype, body string) {
+		r := httptest.NewRequest("POST", "http://127.0.0.1/presentation/stream", strings.NewReader(body))
+		r.Header.Set("Content-Type", ctype)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	post("text/plain", `{"url":"`+u+`","error":"form post"}`)
+	post("application/json", `{"url":"https://other.example/x.m3u8","error":"not on screen"}`)
+	post("application/json", `{"url":"`+u+`","error":"network error"}`)
+	if len(pres.problems) != 1 || pres.problems[u] != "network error" {
+		t.Fatalf("problems: %v", pres.problems)
+	}
+}
 
 func slide(typ, url, src string) *presentation.Now {
 	return &presentation.Now{Item: presentation.Item{Slide: presentation.Slide{Type: typ, URL: url, Source: src}}, Left: time.Hour}

@@ -255,3 +255,29 @@ func TestStoragePage(t *testing.T) {
 		t.Fatal("a negative Keep free was accepted")
 	}
 }
+
+func TestStreamOnRoomPage(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	id, _ := pres.CreateLocal("Lobby")
+	page := "/display/presentations/" + id
+	resp, _ := e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"stream"}, "url": {"live.m3u8"}})
+	if !strings.Contains(resp.Header.Get("Location"), "error=pres-stream") {
+		t.Fatalf("bad address: %s", resp.Header.Get("Location"))
+	}
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"stream"}, "url": {"https://live.example/hls/live.m3u8"}})
+	_, body := e.do("GET", page, nil, nil)
+	if !strings.Contains(body, "Stream · live.example") || strings.Contains(body, "data-carousel") {
+		t.Fatal("stream not listed, or a picture preview with no pictures")
+	}
+	_, list := e.do("GET", "/display/presentations", nil, nil)
+	if !strings.Contains(list, "used by presentations") {
+		t.Error("Storage doesn't count presentations")
+	}
+}

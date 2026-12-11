@@ -137,8 +137,13 @@ func main() {
 			}
 			return fc.Download(ctx, name, w)
 		}),
-		Log:     log,
-		Zone:    idleZone,
+		Log:  log,
+		Zone: idleZone,
+		OnProblems: func() {
+			if fc != nil {
+				fc.Poke()
+			}
+		},
 		ClockOK: clock.Trusted(*stateDir),
 		OnChange: func() {
 			if mgr != nil {

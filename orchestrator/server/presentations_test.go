@@ -360,3 +360,34 @@ func TestRoomProblems(t *testing.T) {
 		}
 	}
 }
+
+// A stream slide reaches rooms in their format, with its scaling.
+func TestStreamSlide(t *testing.T) {
+	h := newHarness(t)
+	er := h.enroll(h.token(false))
+	resp, _ := h.ui("POST", "/ui/presentations", url.Values{"name": {"Lobby"}}, true)
+	at := resp.Header.Get("Location")
+	id := strings.TrimPrefix(at, "/ui/presentations/")
+	if resp, _ := h.ui("POST", at, url.Values{"do": {"add"}, "type": {"stream"}, "url": {"rtmp://x/live"}}, true); !strings.Contains(resp.Header.Get("Location"), "error=") {
+		t.Fatal("an rtmp stream was accepted")
+	}
+	const u = "https://live.example/hls/live.m3u8"
+	h.ui("POST", at, url.Values{"do": {"add"}, "type": {"stream"}, "url": {u}, "seconds": {"60"}}, true)
+	h.ui("POST", at, url.Values{"do": {"save"}, "i": {"0"}, "seconds": {"60"}, "fit": {"fill"}}, true)
+	_, page := h.ui("GET", at, nil, false)
+	if !strings.Contains(page, ">Stream<") || !strings.Contains(page, u) {
+		t.Fatal("the page doesn't list the stream")
+	}
+	h.ui("POST", "/ui/config", url.Values{"presentation": {id}}, true)
+	var dc fleetapi.DesiredConfig
+	h.do("GET", "/api/v1/device/config", er.APIKey, nil, 200, &dc)
+	var doc map[string]any
+	json.Unmarshal(dc.Config, &doc)
+	set, err := roompres.Parse(mustJSON(t, doc["presentation"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sl := set.Presentations[0].Slides; len(sl) != 1 || sl[0].Type != roompres.TypeStream || sl[0].URL != u || sl[0].Seconds != 60 || sl[0].Fit != "fill" {
+		t.Fatalf("sent: %+v", sl)
+	}
+}

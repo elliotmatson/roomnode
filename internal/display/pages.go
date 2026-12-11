@@ -31,6 +31,7 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("GET /presentation/{$}", page(presentationHTML))
 	mux.HandleFunc("GET /presentation/now", m.presentationNow)
 	mux.HandleFunc("GET /presentation/media/{sum}", m.presentationMedia)
+	mux.HandleFunc("POST /presentation/stream", m.presentationStream)
 	// The design system's fonts, shared with the dashboard.
 	brand, _ := fs.Sub(ui.Static, "brand")
 	mux.Handle("GET /brand/", http.StripPrefix("/brand/", http.FileServerFS(brand)))

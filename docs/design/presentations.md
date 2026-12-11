@@ -38,8 +38,16 @@ the presentations that room needs:
   length it read as `length_ms`; when that's missing, the device reads the
   length itself when it downloads the file (`gst-discoverer-1.0`, which
   misreads some fragmented MP4s).
-- Types are `image`, `video`, `web` and `ndi`. Anything else is skipped, so
-  later types don't break older devices.
+- Types are `image`, `video`, `web`, `ndi`, `stream` and `placeholder`.
+  Anything else is skipped, so later types don't break older devices.
+- A `stream` slide is a live HLS stream (`url`, usually ending in `.m3u8`).
+  The presentation page plays it muted, with the browser's own HLS
+  playback, and takes its `fit`. Without seconds it shows for the
+  presentation's seconds per picture, like a web page. When it can't play,
+  the page shows black, tries again every 10 seconds and tells roomnoded
+  (`POST /presentation/stream`, JSON), which lists "Can't play the stream
+  from host: why" under the section's problems until the stream plays or
+  two minutes pass without news.
 - The section is the orchestrator's; the device dashboard shows it but
   doesn't edit it.
 
@@ -150,4 +158,5 @@ Schedules and the Screens page are built; see docs/design/scheduling.md. The pho
 ## Not in phase 1
 
 Scheduling, per-slide transitions, a phone remote, pairing codes, roles,
-ProPresenter or Planning Center imports, HLS streams (not planned).
+ProPresenter or Planning Center imports. (HLS streams came later: see
+`stream` above.)

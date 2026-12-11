@@ -107,6 +107,9 @@ Each source has its own page under **Sources**:
   scaling, under its name, overrides the presentation's. **Advance** set to **Manual** stays on each picture until
   someone presses Next (on a phone, the dashboard or the orchestrator); it
   starts at the first picture each time the presentation comes on.
+  **Add stream** adds a live HLS stream (an address ending in `.m3u8`),
+  shown muted; if it won't play, the screen shows black and the problem is
+  listed at the top of the Presentations page.
   **Add placeholder** holds a place for a picture you don't have yet,
   with a note saying what it will be; the screen skips it until **Add
   picture** on it puts a picture in its place. A preview at the top steps through the pictures with ‹

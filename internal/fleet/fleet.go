@@ -348,6 +348,10 @@ func (c *Client) Fields() []config.Field {
 
 // ---- loop ----
 
+// Poke sends a heartbeat now, for news the orchestrator should see at
+// once (a room's problems changed).
+func (c *Client) Poke() { c.poke() }
+
 func (c *Client) poke() {
 	select {
 	case c.wake <- struct{}{}:

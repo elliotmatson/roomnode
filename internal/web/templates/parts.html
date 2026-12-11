@@ -104,8 +104,8 @@
 {{define "media-storage"}}
 <section class="rn-card" id="storage">
   <h2>Storage</h2>
-  <div class="rn-meter" role="img" aria-label="{{.Used}} of {{.Quota}} used"><span class="rn-meter-{{.Percent}}"></span></div>
-  <p class="rn-muted rn-mt-s"><small>{{.Used}} of {{.Quota}} used by pictures · {{.Free}} free on the device.</small></p>
+  <div class="rn-meter" role="img" aria-label="{{or .Line (printf "%s of %s used" .Used .Quota)}}"><span class="rn-meter-{{.Percent}}"></span></div>
+  <p class="rn-muted rn-mt-s"><small>{{or .Line (printf "%s of %s used by pictures · %s free on the device." .Used .Quota .Free)}}</small></p>
   {{if .KeepFree}}
   <form method="post" action="/display/presentations" class="rn-mt">
     <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -134,6 +134,12 @@
     <input type="text" name="note" maxlength="100" placeholder="Note, e.g. Christmas service times" aria-label="Placeholder note" required>
     <button type="submit" class="secondary">Add placeholder</button>
   </form>
+  <form method="post" action="{{$act}}" class="rn-row rn-mt">
+    <input type="hidden" name="csrf_token" value="{{$csrf}}">
+    <input type="hidden" name="op" value="stream">
+    <input type="url" name="url" maxlength="2000" placeholder="Stream URL, e.g. https://…/live.m3u8" aria-label="Stream URL" required>
+    <button type="submit" class="secondary">Add stream</button>
+  </form>
   {{if .Slides}}{{$n := len .Slides}}
   {{with .First}}
   <div class="rn-carousel" data-carousel>
@@ -149,7 +155,7 @@
   </div>
   {{end}}
   <ul class="rn-slides" data-slide-list>
-    {{range .Slides}}<li class="{{if .Off}}rn-off{{end}}{{if .Placeholder}} rn-placeholder{{end}}"{{if not .Placeholder}} data-src="{{.Src}}"{{end}} data-name="{{.Name}}">
+    {{range .Slides}}<li class="{{if .Off}}rn-off{{end}}{{if .Placeholder}} rn-placeholder{{end}}"{{if .Src}} data-src="{{.Src}}"{{end}} data-name="{{.Name}}">
       {{if .Placeholder}}
       <div class="rn-slide-thumb rn-slide-ph" aria-hidden="true">To come</div>
       <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span>
@@ -161,8 +167,9 @@
         </form>
       </div>
       {{else}}
-      <button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="{{.Src}}" alt="" loading="lazy"></button>
-      <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span>
+      {{if .Stream}}<div class="rn-slide-thumb rn-slide-ph" aria-hidden="true">Stream</div>
+      {{else}}<button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="{{.Src}}" alt="" loading="lazy"></button>{{end}}
+      <div class="rn-slide-meta"><span title="{{if .Stream}}{{.URL}}{{else}}{{.Name}}{{end}}">{{if .Stream}}Stream · {{end}}{{.Name}}</span>
         <form method="post" action="{{$act}}" class="rn-fill">
           <input type="hidden" name="csrf_token" value="{{$csrf}}">
           <input type="hidden" name="op" value="fit">

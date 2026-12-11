@@ -60,6 +60,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/display"
 	"github.com/elliotmatson/roomnode/internal/media"
 	"github.com/elliotmatson/roomnode/internal/osupdate"
+	"github.com/elliotmatson/roomnode/internal/presentation"
 	"github.com/elliotmatson/roomnode/internal/remote"
 	"github.com/elliotmatson/roomnode/internal/screen"
 	"github.com/elliotmatson/roomnode/internal/sources"
@@ -826,6 +827,16 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 		if p.Media != nil {
 			p.Media.KeepFree = strconv.FormatFloat(float64(s.o.Presentations.Reserve())/(1<<30), 'f', -1, 64)
 			p.Media.CSRF = p.CSRF
+			// Here the card counts everything presentations keep: pictures
+			// uploaded here and media downloaded from the orchestrator.
+			if st, ok := s.o.Presentations.Status().(presentation.Status); ok && st.Storage.Total > 0 {
+				u, f := st.Storage.Used, st.Storage.Free
+				p.Media.Line = presentation.GB(u) + " used by presentations · " + presentation.GB(f) + " free on the device."
+				p.Media.Percent = int(u * 100 / max(u+f, 1))
+				if u > 0 && p.Media.Percent == 0 {
+					p.Media.Percent = 1
+				}
+			}
 		}
 	}
 	if sp.Extra == "phone" && s.o.Phone != nil {

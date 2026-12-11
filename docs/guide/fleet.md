@@ -57,8 +57,12 @@ and videos from **Content**, web pages, and NDI sources.
 1. Upload pictures and videos in **Content**. Videos must be MP4 (H.264) or
    WebM.
 2. In **Presentations**, make a presentation and add slides. Each slide
-   shows for its seconds; left blank, a picture, web page or NDI source
-   shows for 10 seconds and a video for its own length.
+   shows for its seconds; left blank, a picture, web page, stream or NDI
+   source shows for 10 seconds and a video for its own length. **Add a
+   stream** shows a live HLS stream (an address ending in `.m3u8`, from
+   your encoder or streaming service), muted. A stream that won't play
+   shows black, is listed under the room's problems, and is tried again
+   every 10 seconds.
    **Add a placeholder** holds a place for a slide not made yet, with a
    note; rooms skip it until **Fill** puts a picture or video in its
    place. Under **Presentation**, set its seconds per picture, transition

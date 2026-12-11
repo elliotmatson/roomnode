@@ -3,6 +3,7 @@ package presentation
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -21,8 +22,11 @@ type FreeFunc func(dir string) (free, total int64, err error)
 // diskFree is the default FreeFunc.
 func diskFree(dir string) (int64, int64, error) {
 	var st unix.Statfs_t
+	// The folder may not exist yet: its parent is on the same disk.
 	if err := unix.Statfs(dir, &st); err != nil {
-		return 0, 0, err
+		if err := unix.Statfs(filepath.Dir(dir), &st); err != nil {
+			return 0, 0, err
+		}
 	}
 	bs := int64(st.Bsize)
 	return int64(st.Bavail) * bs, int64(st.Blocks) * bs, nil

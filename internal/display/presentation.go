@@ -2,6 +2,7 @@ package display
 
 import (
 	_ "embed"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 type Presentation interface {
 	At(t time.Time) (presentation.Now, bool)
 	MediaPath(sha256 string) (string, bool)
+	// StreamProblem: the page couldn't play a stream (msg), or plays it ("").
+	StreamProblem(url, msg string)
 }
 
 // resolve turns the Presentation source into what shows the slide on
@@ -69,6 +72,28 @@ type slideJSON struct {
 	Fit   string `json:"fit,omitempty"`   // presentation.Fit*
 }
 
+// presentationStream takes the page's word on a stream: {"url", "error"},
+// error "" when it plays. JSON only, so a web page elsewhere can't post
+// here without a preflight this server doesn't answer.
+func (m *Manager) presentationStream(w http.ResponseWriter, r *http.Request) {
+	if m.opt.Presentation == nil || r.Header.Get("Content-Type") != "application/json" {
+		http.Error(w, "no", http.StatusBadRequest)
+		return
+	}
+	var in struct{ URL, Error string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || in.URL == "" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// Only a stream the presentation has: nothing else gets recorded.
+	if n, ok := m.opt.Presentation.At(m.opt.Now()); !ok || n.Type != presentation.TypeStream || n.URL != in.URL {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	m.opt.Presentation.StreamProblem(in.URL, in.Error)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func mediaURL(it presentation.Item) string {
 	if it.Type != presentation.TypeImage && it.Type != presentation.TypeVideo {
 		return ""
@@ -98,6 +123,9 @@ func (m *Manager) presentationNow(w http.ResponseWriter, r *http.Request) {
 		"paused":     n.Paused,
 		"transition": n.Transition,
 		"fit":        n.Fit,
+	}
+	if n.Type == presentation.TypeStream {
+		out["stream"] = n.URL
 	}
 	if n.Next != nil {
 		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next), Fit: n.Next.Fit}
