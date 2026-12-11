@@ -57,6 +57,7 @@
 
   function thumb(box, slide) {
     box.textContent = "";
+    box.hidden = !(slide && slide.thumb); // the orchestrator has no pictures of a room's slides
     if (slide && slide.thumb) {
       var img = document.createElement("img");
       img.alt = "";

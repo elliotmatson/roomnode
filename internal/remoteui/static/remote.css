@@ -57,3 +57,4 @@ select, input { display: block; width: 100%; margin-top: .25rem; font: inherit; 
 #msg { min-height: 1.4em; text-align: center; }
 #msg.bad { color: var(--bad); }
 #msg.ok { color: var(--ok); }
+.thumb[hidden] { display: none; }
