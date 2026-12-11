@@ -100,8 +100,11 @@ Each source has its own page under **Sources**:
 - **Presentations**: pictures shown in a loop by the **Presentation**
   source. The room can have several of its own; **New presentation** makes
   one. On a presentation's page, upload pictures (they play in the order
-  shown; ↑ and ↓ move one), set **Seconds per picture** and the
-  **Transition**. **Advance** set to **Manual** stays on each picture until
+  shown; ↑ and ↓ move one), set **Seconds per picture**, the
+  **Transition** and **Scaling**: **Fit** shows the whole picture (with
+  bars if its shape differs from the TV's), **Fill** crops it to cover the
+  screen, **Stretch** distorts it to cover the screen. A picture's own
+  scaling, under its name, overrides the presentation's. **Advance** set to **Manual** stays on each picture until
   someone presses Next (on a phone, the dashboard or the orchestrator); it
   starts at the first picture each time the presentation comes on.
   **Add placeholder** holds a place for a picture you don't have yet,

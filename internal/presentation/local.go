@@ -170,6 +170,26 @@ func (p *Player) EditLocal(id, name string, seconds float64, transition, advance
 	})
 }
 
+// SetFit sets how presentation id's pictures and videos fill the screen.
+func (p *Player) SetFit(id, fit string) error {
+	return p.updateLocal(id, func(pr *Presentation) error {
+		pr.Fit = CleanFit(fit)
+		return nil
+	})
+}
+
+// SetSlideFit sets how slide i fills the screen; "" uses the
+// presentation's.
+func (p *Player) SetSlideFit(id string, i int, fit string) error {
+	return p.updateLocal(id, func(pr *Presentation) error {
+		if i < 0 || i >= len(pr.Slides) {
+			return ErrNoSlide
+		}
+		pr.Slides[i].Fit = CleanFit(fit)
+		return nil
+	})
+}
+
 // DeleteLocal removes a presentation of the room's own. Its pictures are
 // deleted once no presentation uses them.
 func (p *Player) DeleteLocal(id string) error {

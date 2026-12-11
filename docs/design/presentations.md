@@ -90,10 +90,14 @@ Presentation.
   cut) and an advance (`""` timed, `"manual"`: each slide stays until Next
   or Previous, starting at the first slide whenever it comes on; a video
   plays once and holds its last frame); a slide can be turned off.
+- Scaling (`fit`) on the presentation and, overriding it, on a picture or
+  video slide: `"fit"` (the default; the whole picture, with bars),
+  `"fill"` (cropped to cover the screen) or `"stretch"` (distorted to cover
+  it). Rooms on older software ignore it and fit.
 - A placeholder slide (`type: "placeholder"`, `content`: its note) holds a
   place for a slide not made yet. Rooms skip it; filling it puts a picture
-  in its place, keeping its position and whether it's off. These fields exist for the orchestrator's
-  presentations too, though its editor doesn't set them yet.
+  in its place, keeping its position and whether it's off. Both editors
+  set all of these.
 - The room reports its own presentations to the orchestrator, so the room's
   page can Play them.
 - A file format for moving a presentation between rooms and the orchestrator

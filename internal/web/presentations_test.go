@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -198,5 +199,33 @@ func TestPlaceholderPage(t *testing.T) {
 	}
 	if pr, _ := pres.Local(id); len(pr.Slides) != 1 || pr.Slides[0].Type != presentation.TypeImage {
 		t.Fatalf("slides: %+v", pr.Slides)
+	}
+}
+
+func TestScalingPage(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	id, _ := pres.CreateLocal("Lobby")
+	pic := filepath.Join(t.TempDir(), "a.jpg")
+	os.WriteFile(pic, []byte("a"), 0o644)
+	if err := pres.AddPicture(id, pic, "a.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	page := "/display/presentations/" + id
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"save"}, "name": {"Lobby"}, "transition": {"fade"}, "fit": {"fill"}})
+	e.postForm(page, map[string][]string{"csrf_token": {csrf}, "op": {"fit"}, "slide": {"0"}, "fit": {"stretch"}})
+	pr, _ := pres.Local(id)
+	if pr.Fit != presentation.FitFill || pr.Slides[0].Fit != presentation.FitStretch {
+		t.Fatalf("fit %q, slide %q", pr.Fit, pr.Slides[0].Fit)
+	}
+	_, body := e.do("GET", page, nil, nil)
+	if !strings.Contains(body, `<option value="fill" selected>Fill</option>`) || !strings.Contains(body, `<option value="stretch" selected>Stretch</option>`) {
+		t.Fatal("page doesn't show the scaling")
 	}
 }

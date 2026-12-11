@@ -444,3 +444,18 @@ document.querySelectorAll('[data-identifying]').forEach(function (b) {
     show();
   });
 })();
+
+// Selects marked data-autosubmit save as soon as they change, without a
+// reload (a slide's scaling).
+document.addEventListener('change', function (e) {
+  var sel = e.target.closest && e.target.closest('select[data-autosubmit]');
+  if (!sel) return;
+  var form = sel.form, was = sel.getAttribute('data-was');
+  if (was === null) {
+    was = '';
+    for (var i = 0; i < sel.options.length; i++) if (sel.options[i].defaultSelected) was = sel.options[i].value;
+  }
+  fetch(form.action, { method: 'POST', body: new URLSearchParams(new FormData(form)), credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    .then(function (r) { if (!r.ok) throw new Error(); sel.setAttribute('data-was', sel.value); })
+    .catch(function () { sel.value = was; alert("Couldn't save that."); });
+});

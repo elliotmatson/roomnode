@@ -57,6 +57,9 @@ type Slide struct {
 	LengthMS int64 `json:"length_ms,omitempty"`
 	// Off: kept, but skipped.
 	Off bool `json:"off,omitempty"`
+	// Fit is how a picture or video fills the screen (Fit*); "" uses the
+	// presentation's.
+	Fit string `json:"fit,omitempty"`
 }
 
 // Presentation is an ordered list of slides.
@@ -73,6 +76,25 @@ type Presentation struct {
 	// Advance is AdvanceManual to hold each slide until Next or Previous;
 	// "" moves on by the slides' times.
 	Advance string `json:"advance,omitempty"`
+	// Fit is how pictures and videos fill the screen (Fit*); "" is FitFit.
+	Fit string `json:"fit,omitempty"`
+}
+
+// How a picture or video fills the screen. Rooms that don't know the
+// setting show FitFit.
+const (
+	FitFit     = "fit"     // the whole picture, with bars if its shape differs
+	FitFill    = "fill"    // covers the screen, cropping the edges
+	FitStretch = "stretch" // covers the screen, distorted to its shape
+)
+
+// CleanFit returns fit if it's a known value, else "".
+func CleanFit(fit string) string {
+	switch fit {
+	case FitFit, FitFill, FitStretch:
+		return fit
+	}
+	return ""
 }
 
 // AdvanceManual: a presentation that stays on a slide until Next.
@@ -222,8 +244,10 @@ func Parse(raw json.RawMessage) (Settings, error) {
 			return Settings{}, fmt.Errorf("presentation %q: missing or repeated id", pr.Name)
 		}
 		ids[pr.ID] = true
+		pr.Fit = CleanFit(pr.Fit)
 		kept := pr.Slides[:0]
 		for j, sl := range pr.Slides {
+			sl.Fit = CleanFit(sl.Fit)
 			if sl.LengthMS < 0 || sl.LengthMS > maxSeconds*1000 {
 				sl.LengthMS = 0 // a hint only: read the length here instead
 			}
@@ -420,6 +444,12 @@ func (p *Player) readyLocked(pr *Presentation) []Item {
 			continue
 		}
 		it := Item{Slide: sl, Index: i}
+		if it.Fit == "" {
+			it.Fit = pr.Fit
+		}
+		if it.Fit == "" {
+			it.Fit = FitFit
+		}
 		switch sl.Type {
 		case TypeImage, TypeVideo:
 			path, ok := p.have[sl.SHA256]

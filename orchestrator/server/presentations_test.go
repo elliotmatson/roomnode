@@ -303,7 +303,8 @@ func TestPresentationOptionsAndPlaceholders(t *testing.T) {
 	if loc := post(url.Values{"do": {"settings"}, "name": {"Talk"}, "seconds": {"0.5"}}); !strings.Contains(loc, "error=") {
 		t.Fatal("half a second per picture was accepted")
 	}
-	post(url.Values{"do": {"settings"}, "name": {"Sermon"}, "seconds": {"20"}, "transition": {"none"}, "advance": {"manual"}})
+	post(url.Values{"do": {"settings"}, "name": {"Sermon"}, "seconds": {"20"}, "transition": {"none"}, "advance": {"manual"}, "fit": {"fill"}})
+	post(url.Values{"do": {"save"}, "i": {"0"}, "seconds": {""}, "fit": {"stretch"}})
 	if loc := post(url.Values{"do": {"fill"}, "i": {"0"}, "content": {"a.png"}}); !strings.Contains(loc, "error=") {
 		t.Fatal("filled a picture")
 	}
@@ -327,7 +328,7 @@ func TestPresentationOptionsAndPlaceholders(t *testing.T) {
 		t.Fatalf("rooms refuse it: %v", err)
 	}
 	pr := set.Presentations[0]
-	if !pr.Manual() || pr.Seconds != 20 || pr.Transition != "none" || len(pr.Slides) != 2 ||
+	if !pr.Manual() || pr.Seconds != 20 || pr.Transition != "none" || pr.Fit != roompres.FitFill || pr.Slides[0].Fit != roompres.FitStretch || len(pr.Slides) != 2 ||
 		pr.Slides[1].Type != roompres.TypePlaceholder || pr.Slides[1].Content != "Christmas times" {
 		t.Fatalf("sent: %+v", pr)
 	}

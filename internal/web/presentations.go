@@ -33,6 +33,8 @@ type Presentations interface {
 	AddPlaceholder(id, note string) error
 	FillPlaceholder(id string, i int, path, name string) error
 	SlideOff(id string, i int, off bool) error
+	SetFit(id, fit string) error
+	SetSlideFit(id string, i int, fit string) error
 	MoveSlide(id string, i, step int) error
 	RemoveSlide(id string, i int) error
 	MediaPath(sum string) (string, bool)
@@ -130,20 +132,21 @@ type presSlideView struct {
 	Src         string
 	Off         bool
 	Placeholder bool
+	Fit         string // "" uses the presentation's
 }
 
 // presView is one of the room's own presentations, on its page.
 type presView struct {
-	ID, Name, Seconds, Transition string
-	Manual                        bool
-	Default, Playing              bool
-	Slides                        []presSlideView
-	First                         *presSlideView // the first picture, for the preview
-	Pictures                      int
+	ID, Name, Seconds, Transition, Fit string
+	Manual                             bool
+	Default, Playing                   bool
+	Slides                             []presSlideView
+	First                              *presSlideView // the first picture, for the preview
+	Pictures                           int
 }
 
 func (s *Server) presView(pr presentation.Presentation) *presView {
-	v := &presView{ID: pr.ID, Name: pr.Name, Transition: pr.Transition, Manual: pr.Manual(),
+	v := &presView{ID: pr.ID, Name: pr.Name, Transition: pr.Transition, Fit: pr.Fit, Manual: pr.Manual(),
 		Default: s.o.Presentations.Default() == pr.ID, Playing: s.o.Presentations.PlayingID() == pr.ID}
 	if v.Transition == "" {
 		v.Transition = presentation.TransitionFade
@@ -156,7 +159,7 @@ func (s *Server) presView(pr presentation.Presentation) *presView {
 			v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Off: sl.Off, Placeholder: true})
 			continue
 		}
-		v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Src: "/presentations/media/" + sl.SHA256, Off: sl.Off})
+		v.Slides = append(v.Slides, presSlideView{Index: i, Name: sl.Content, Src: "/presentations/media/" + sl.SHA256, Off: sl.Off, Fit: sl.Fit})
 		v.Pictures++
 	}
 	for i := range v.Slides {
@@ -298,6 +301,12 @@ func (s *Server) localPresentationSubmit(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		err = s.o.Presentations.EditLocal(id, r.PostFormValue("name"), sec, r.PostFormValue("transition"), r.PostFormValue("advance"))
+		if err == nil {
+			err = s.o.Presentations.SetFit(id, r.PostFormValue("fit"))
+		}
+	case "fit":
+		err = s.o.Presentations.SetSlideFit(id, slide, r.PostFormValue("fit"))
+		msg = ""
 	case "placeholder":
 		err = s.o.Presentations.AddPlaceholder(id, r.PostFormValue("note"))
 	case "off":

@@ -41,6 +41,7 @@ type presSlide struct {
 	URL     string  `json:"url,omitempty"`
 	Source  string  `json:"source,omitempty"`  // NDI source name
 	Seconds float64 `json:"seconds,omitempty"` // 0: a picture's default, a video's length
+	Fit     string  `json:"fit,omitempty"`     // media: roompres.Fit*; "" uses the presentation's
 }
 
 const (
@@ -68,6 +69,7 @@ type presOptions struct {
 	Seconds    float64 `json:"seconds,omitempty"`    // per picture; 0: the room's default (10)
 	Transition string  `json:"transition,omitempty"` // "" (fade) or "none"
 	Advance    string  `json:"advance,omitempty"`    // "" (timed) or "manual"
+	Fit        string  `json:"fit,omitempty"`        // roompres.Fit*; "" is fit
 }
 
 const (
@@ -231,6 +233,9 @@ func (s *Server) expandPresentation(ctx context.Context, doc map[string]any, roo
 		if o := p.Options; o.Advance != "" {
 			m["advance"] = o.Advance
 		}
+		if o := p.Options; o.Fit != "" {
+			m["fit"] = o.Fit
+		}
 		pres = append(pres, m)
 		return true, nil
 	}
@@ -341,6 +346,9 @@ func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 				continue
 			}
 			m["type"], m["content"], m["sha256"] = kind, f.Name, f.SHA256
+			if sl.Fit != "" {
+				m["fit"] = sl.Fit
+			}
 			if kind == slideVideo && f.Media.DurationMS > 0 {
 				m["length_ms"] = f.Media.DurationMS
 			}
@@ -572,6 +580,9 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 		if r.FormValue("advance") == roompres.AdvanceManual {
 			o.Advance = roompres.AdvanceManual
 		}
+		if f := roompres.CleanFit(r.FormValue("fit")); f != roompres.FitFit {
+			o.Fit = f
+		}
 		pr.Name, pr.Options = name, o
 	case "fill":
 		// A placeholder becomes a picture or video, in its place.
@@ -593,6 +604,9 @@ func (s *Server) uiPresentationEdit(w http.ResponseWriter, r *http.Request, ss s
 			return
 		}
 		pr.Slides[idx].Seconds = sec
+		if pr.Slides[idx].Type == slideMedia {
+			pr.Slides[idx].Fit = roompres.CleanFit(r.FormValue("fit"))
+		}
 	case "up", "down":
 		j := idx - 1
 		if r.FormValue("do") == "down" {

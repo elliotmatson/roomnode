@@ -66,6 +66,7 @@ var presentationHTML string
 type slideJSON struct {
 	Type  string `json:"type"`
 	Media string `json:"media,omitempty"` // local URL of a picture or video
+	Fit   string `json:"fit,omitempty"`   // presentation.Fit*
 }
 
 func mediaURL(it presentation.Item) string {
@@ -96,9 +97,10 @@ func (m *Manager) presentationNow(w http.ResponseWriter, r *http.Request) {
 		"left_ms":    n.Left.Milliseconds(),
 		"paused":     n.Paused,
 		"transition": n.Transition,
+		"fit":        n.Fit,
 	}
 	if n.Next != nil {
-		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next)}
+		out["next"] = slideJSON{Type: n.Next.Type, Media: mediaURL(*n.Next), Fit: n.Next.Fit}
 	}
 	writeJSON(w, out)
 }

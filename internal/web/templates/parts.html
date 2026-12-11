@@ -151,7 +151,20 @@
       </div>
       {{else}}
       <button type="button" class="rn-slide-thumb" aria-label="Preview {{.Name}}"><img src="{{.Src}}" alt="" loading="lazy"></button>
-      <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span></div>
+      <div class="rn-slide-meta"><span title="{{.Name}}">{{.Name}}</span>
+        <form method="post" action="{{$act}}" class="rn-fill">
+          <input type="hidden" name="csrf_token" value="{{$csrf}}">
+          <input type="hidden" name="op" value="fit">
+          <input type="hidden" name="slide" value="{{.Index}}">
+          <select name="fit" aria-label="Scaling for {{.Name}}" data-autosubmit>
+            <option value=""{{if eq .Fit ""}} selected{{end}}>Presentation's scaling</option>
+            <option value="fit"{{if eq .Fit "fit"}} selected{{end}}>Fit</option>
+            <option value="fill"{{if eq .Fit "fill"}} selected{{end}}>Fill</option>
+            <option value="stretch"{{if eq .Fit "stretch"}} selected{{end}}>Stretch</option>
+          </select>
+          <noscript><button type="submit" class="secondary small">Save</button></noscript>
+        </form>
+      </div>
       {{end}}
       <form method="post" action="{{$act}}" class="rn-slide-on">
         <input type="hidden" name="csrf_token" value="{{$csrf}}">

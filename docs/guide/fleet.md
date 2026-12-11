@@ -62,8 +62,11 @@ and videos from **Content**, web pages, and NDI sources.
    **Add a placeholder** holds a place for a slide not made yet, with a
    note; rooms skip it until **Fill** puts a picture or video in its
    place. Under **Presentation**, set its seconds per picture, transition
-   (Fade or Cut) and advance: **Manual** stays on each slide until someone
-   presses Next.
+   (Fade or Cut), scaling (**Fit**: the whole picture with bars if needed;
+   **Fill**: cropped to cover the screen; **Stretch**: distorted to cover
+   it) and advance: **Manual** stays on each slide until someone presses
+   Next. A picture or video's own scaling, next to its seconds, overrides
+   the presentation's.
 3. Choose it under **Presentation** on the *every room*, profile or room
    settings page. These choices win in the same order as other settings.
    Choose **Nothing** to stop a room playing.

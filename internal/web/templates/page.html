@@ -159,6 +159,15 @@
       </select>
     </div>
     <div class="rn-field">
+      <label for="fit">Scaling</label>
+      <select id="fit" name="fit">
+        <option value="fit"{{if or (eq .Fit "") (eq .Fit "fit")}} selected{{end}}>Fit</option>
+        <option value="fill"{{if eq .Fit "fill"}} selected{{end}}>Fill</option>
+        <option value="stretch"{{if eq .Fit "stretch"}} selected{{end}}>Stretch</option>
+      </select>
+      <small>Fit shows the whole picture; Fill crops it to cover the screen; Stretch distorts it to cover the screen.</small>
+    </div>
+    <div class="rn-field">
       <label for="adv">Advance</label>
       <select id="adv" name="advance" aria-describedby="adv-help">
         <option value=""{{if not .Manual}} selected{{end}}>Timed</option>
