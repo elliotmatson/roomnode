@@ -41,6 +41,9 @@ type Status struct {
 	Chosen  string   `json:"chosen"` // "" = automatic
 	Volume  int      `json:"volume"`
 	Error   string   `json:"error,omitempty"`
+	// Seen sums up what PipeWire reported, for working out why an
+	// output is missing.
+	Seen string `json:"seen,omitempty"`
 }
 
 // Manager keeps PipeWire's default output and volume as set.
@@ -57,6 +60,7 @@ type Manager struct {
 	key     string
 	volume  int
 	outputs []Output
+	seen    string
 	err     string
 	wake    chan struct{}
 }
@@ -92,7 +96,7 @@ func (m *Manager) Outputs() []Output {
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Status{Outputs: slices.Clone(m.outputs), Chosen: m.key, Volume: m.volume, Error: m.err}
+	return Status{Outputs: slices.Clone(m.outputs), Chosen: m.key, Volume: m.volume, Error: m.err, Seen: m.seen}
 }
 
 // Loop applies the settings until ctx ends.
@@ -124,7 +128,7 @@ func (m *Manager) Sync(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if rerr == nil {
-		m.outputs = g.outputs()
+		m.outputs, m.seen = g.outputs(), g.summary
 	}
 	prev := m.err
 	m.err = ""
@@ -289,6 +293,7 @@ type graph struct {
 	devices     []device
 	sinks       []node
 	defaultSink string
+	summary     string
 }
 
 func (g *graph) deviceByName(n string) *device {
@@ -350,7 +355,32 @@ func parse(b []byte) (*graph, error) {
 		return 0
 	}
 	g := &graph{}
+	types := map[string]int{}
+	var cards []string
+	defer func() {
+		var parts []string
+		for t, n := range types {
+			parts = append(parts, fmt.Sprintf("%s %d", strings.TrimPrefix(t, "PipeWire:Interface:"), n))
+		}
+		slices.Sort(parts)
+		for _, d := range g.devices {
+			var ps []string
+			for _, p := range d.Profiles {
+				ps = append(ps, fmt.Sprintf("%s(%s,sink=%v)", p.Name, p.Available, p.hasSink()))
+			}
+			cards = append(cards, fmt.Sprintf("%s [active %d: %s]", d.Name, d.Active, strings.Join(ps, " ")))
+		}
+		var sinks []string
+		for _, s := range g.sinks {
+			sinks = append(sinks, fmt.Sprintf("%s(dev %d)", s.Name, s.Device))
+		}
+		g.summary = fmt.Sprintf("%s; cards: %s; sinks: %s; default: %q", strings.Join(parts, ", "), strings.Join(cards, "; "), strings.Join(sinks, ", "), g.defaultSink)
+	}()
 	for _, o := range objs {
+		types[o.Type]++
+		if o.Info != nil && o.Type == "PipeWire:Interface:Device" {
+			types["media.class="+str(o.Info.Props, "media.class")]++
+		}
 		switch {
 		case o.Type == "PipeWire:Interface:Metadata" && str(o.Props, "metadata.name") == "default":
 			for _, md := range o.Metadata {
