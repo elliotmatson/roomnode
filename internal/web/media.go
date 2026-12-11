@@ -32,6 +32,8 @@ func limitBody(h http.Handler) http.Handler {
 type mediaPage struct {
 	Used, Free, Quota string
 	Percent           int
+	// KeepFree (GB) shows the Keep free field, on the Presentations page.
+	KeepFree, CSRF string
 }
 
 // mediaPagePath is the page that holds area's pictures.

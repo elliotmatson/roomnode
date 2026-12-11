@@ -80,6 +80,12 @@ To have a presentation on hand without scheduling it, tick tags under
 **Tags** on its page. Rooms with one of those tags download it, and their
 phone remote, dashboard and page here can play it for a while.
 
+Rooms download what plays now first, then what plays next. If a room runs
+short of space, **Rooms** shows a problem count next to it, and its page
+lists the problems (a download that failed, not enough space) with its
+storage. Lower **Keep free** on the room's Presentations page or make space, and the room tries
+again on its own.
+
 ### Schedules
 
 Under **Schedule** on the same card, add lines that play another

@@ -75,6 +75,18 @@ type Library struct {
 	mu   sync.Mutex // serializes uploads (space checks)
 	// statfs is replaced in tests.
 	freeSpace func(dir string) (int64, error)
+	// keepFree, when set, replaces KeepFree (the room's Keep free).
+	keepFree func() int64
+}
+
+// SetKeepFree makes uploads leave f() free instead of KeepFree.
+func (l *Library) SetKeepFree(f func() int64) { l.keepFree = f }
+
+func (l *Library) keep() int64 {
+	if l.keepFree != nil {
+		return l.keepFree()
+	}
+	return KeepFree
 }
 
 // New returns a library with the presentations', logos and backgrounds
@@ -261,7 +273,7 @@ func (l *Library) Save(area, name string, r io.Reader) (File, error) {
 	if written > MaxFile {
 		return File{}, ErrTooBig
 	}
-	if u.Used+written > Quota || (u.Free > 0 && u.Free-written < KeepFree) {
+	if u.Used+written > Quota || (u.Free > 0 && u.Free-written < l.keep()) {
 		return File{}, ErrFull
 	}
 	final := uniqueName(dir, cleanName(name), ext)

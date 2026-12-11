@@ -24,7 +24,7 @@
       <td title="{{when .LastSeen}}">{{if .Live}}now{{else}}{{ago .LastSeen}}{{end}}</td>
       <td>{{range .Groups}}<span class="rn-pill">{{.}}</span> {{else}}<span class="rn-muted">—</span>{{end}}</td>
       <td>{{or .Version "—"}}</td>
-      <td><span class="rn-pill {{.SyncDot}}">{{.Sync}}</span></td>
+      <td><span class="rn-pill {{.SyncDot}}">{{.Sync}}</span>{{if .PresProblems}} <a class="rn-pill warn" href="/ui/devices/{{.ID}}#presentation">{{.PresProblems}} problem{{if gt .PresProblems 1}}s{{end}}</a>{{end}}</td>
     </tr>
     {{- end}}
     </tbody>

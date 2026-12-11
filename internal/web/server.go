@@ -50,6 +50,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -822,6 +823,10 @@ func (s *Server) buildPage(r *http.Request, sp pageSpec, fs *formState) *page {
 	if sp.Extra == "presentations" && s.o.Presentations != nil {
 		p.PresList = s.presListView()
 		p.Media = s.mediaView()
+		if p.Media != nil {
+			p.Media.KeepFree = strconv.FormatFloat(float64(s.o.Presentations.Reserve())/(1<<30), 'f', -1, 64)
+			p.Media.CSRF = p.CSRF
+		}
 	}
 	if sp.Extra == "phone" && s.o.Phone != nil {
 		p.Phone = s.phoneView()

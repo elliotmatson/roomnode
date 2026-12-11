@@ -102,10 +102,21 @@
 {{end}}
 
 {{define "media-storage"}}
-<section class="rn-card">
+<section class="rn-card" id="storage">
   <h2>Storage</h2>
   <div class="rn-meter" role="img" aria-label="{{.Used}} of {{.Quota}} used"><span class="rn-meter-{{.Percent}}"></span></div>
   <p class="rn-muted rn-mt-s"><small>{{.Used}} of {{.Quota}} used by pictures · {{.Free}} free on the device.</small></p>
+  {{if .KeepFree}}
+  <form method="post" action="/display/presentations" class="rn-mt">
+    <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+    <input type="hidden" name="op" value="storage">
+    <div class="rn-field">
+      <label for="keep-free">Keep free (GB)</label>
+      <div class="rn-row"><input type="number" id="keep-free" name="keep_free" min="0" max="1024" step="any" class="rn-short" value="{{.KeepFree}}" required aria-describedby="keep-free-help"><button type="submit" class="secondary small">Save</button></div>
+      <small id="keep-free-help">Downloads and uploads stop short of this. When space runs out, presentations playing later give way to ones playing sooner.</small>
+    </div>
+  </form>
+  {{end}}
 </section>
 {{end}}
 

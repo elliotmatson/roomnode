@@ -346,6 +346,9 @@ func deviceSlides(p presentation, byName map[string]contentInfo) []any {
 				continue
 			}
 			m["type"], m["content"], m["sha256"] = kind, f.Name, f.SHA256
+			if f.Size > 0 {
+				m["size"] = f.Size
+			}
 			if sl.Fit != "" {
 				m["fit"] = sl.Fit
 			}

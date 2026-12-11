@@ -60,6 +60,9 @@ type Slide struct {
 	// Fit is how a picture or video fills the screen (Fit*); "" uses the
 	// presentation's.
 	Fit string `json:"fit,omitempty"`
+	// Size is a picture or video's size in bytes, as the orchestrator
+	// knows it; 0 when not sent. The room checks its free space with it.
+	Size int64 `json:"size,omitempty"`
 }
 
 // Presentation is an ordered list of slides.
@@ -151,6 +154,8 @@ type Options struct {
 	// LocalPath keeps the room's own presentations (local.go); "" keeps
 	// them in memory only.
 	LocalPath string
+	// Free reads the disk's free space; default statfs.
+	Free FreeFunc
 }
 
 // Player is the "presentation" config section.
@@ -166,6 +171,7 @@ type Player struct {
 	total    int
 	syncing  bool
 	syncErr  string
+	problems []string // from the last download pass
 	lastSync time.Time
 	ov       Override
 	local    localState
@@ -181,6 +187,9 @@ func New(opt Options) *Player {
 	}
 	if opt.Now == nil {
 		opt.Now = time.Now
+	}
+	if opt.Free == nil {
+		opt.Free = diskFree
 	}
 	p := &Player{opt: opt, kick: make(chan struct{}, 1), have: map[string]string{}, length: map[string]time.Duration{}}
 	p.loadOverride()
@@ -307,12 +316,20 @@ type Status struct {
 	Downloaded int    `json:"downloaded"`
 	ToDownload int    `json:"to_download"`
 	Error      string `json:"error,omitempty"`
+	// Problems are what stops presentations playing as they should: a
+	// download that failed, not enough space, nothing that can play.
+	Problems []string `json:"problems,omitempty"`
+	Storage  Storage  `json:"storage"`
 }
 
 func (p *Player) Status() any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	st := Status{Downloaded: p.done, ToDownload: p.total, Error: p.syncErr}
+	st := Status{Downloaded: p.done, ToDownload: p.total, Error: p.syncErr, Storage: p.storageLocked()}
+	st.Problems = append(st.Problems, p.problems...)
+	if s := st.Storage; s.Total > 0 && s.Free < s.Reserve {
+		st.Problems = append(st.Problems, fmt.Sprintf("Storage almost full: %s free.", GB(s.Free)))
+	}
 	now := p.localNow()
 	if at, id, ok := p.schedLocked().nextChange(now); ok {
 		st.Next, st.NextAt = "Nothing", at.Format(time.RFC3339)
@@ -337,8 +354,11 @@ func (p *Player) Status() any {
 		st.OwnPlace = p.ov.PosID == pr.ID && !p.ov.Paused && p.ov.Shift != 0
 		st.Playing = pr.Name
 		st.Slides = len(p.readyLocked(pr))
-		if n := p.noLengthLocked(pr); n > 0 && st.Error == "" {
-			st.Error = fmt.Sprintf("%d video slide(s) skipped: the video's length can't be read. Set the slide's seconds.", n)
+		if n := p.noLengthLocked(pr); n > 0 {
+			st.Problems = append(st.Problems, fmt.Sprintf("%s: %d video slide(s) skipped: the video's length can't be read. Set the slide's seconds.", pr.Name, n))
+		}
+		if st.Slides == 0 && !p.syncing && p.playableLocked(pr) {
+			st.Problems = append(st.Problems, fmt.Sprintf("%s is playing but has no slides that can play.", pr.Name))
 		}
 	}
 	return st
@@ -685,10 +705,25 @@ func (s Settings) needed() map[string]Slide {
 	return out
 }
 
-// sync downloads missing media and deletes media no presentation uses.
+// playableLocked reports whether pr has a slide meant to play (on, and
+// not a placeholder).
+func (p *Player) playableLocked(pr *Presentation) bool {
+	for _, sl := range pr.Slides {
+		if !sl.Off && sl.Type != TypePlaceholder {
+			return true
+		}
+	}
+	return false
+}
+
+// sync downloads missing media, most needed first, and deletes media no
+// presentation uses. It keeps the reserve free: when a presentation
+// doesn't fit, media only later presentations use is deleted to make
+// room, and if that isn't enough the presentation is skipped.
 func (p *Player) sync(ctx context.Context) error {
 	p.mu.Lock()
 	need := p.set.needed()
+	order := p.orderLocked(p.localNow())
 	p.syncing = true
 	p.mu.Unlock()
 	defer func() {
@@ -701,59 +736,137 @@ func (p *Player) sync(ctx context.Context) error {
 		p.setErr(err)
 		return err
 	}
+	// rank: the first presentation (in order) that uses each file.
+	rank := map[string]int{}
+	for r, pr := range order {
+		for _, sl := range pr.Slides {
+			if _, ok := rank[sl.SHA256]; !ok && (sl.Type == TypeImage || sl.Type == TypeVideo) {
+				rank[sl.SHA256] = r
+			}
+		}
+	}
 	// Prune first, to make room. The room's own pictures stay; they are
 	// read under the same lock as the files, so a picture just uploaded is
 	// kept.
 	p.mu.Lock()
-	local := map[string]bool{}
-	for _, pr := range p.local.Presentations {
-		for _, sl := range pr.Slides {
-			local[sl.SHA256] = true
-		}
-	}
+	local := p.localSumsLocked()
 	for sum, path := range p.have {
 		if _, ok := need[sum]; !ok && !local[sum] {
-			os.Remove(path)
-			delete(p.have, sum)
-			delete(p.length, sum)
+			p.removeLocked(sum, path)
 		}
 	}
 	p.mu.Unlock()
+	// evict deletes files only presentations after r use, least needed
+	// first, until size more bytes fit. It reports whether they do.
+	evict := func(r int, size int64) bool {
+		for !p.room(size) {
+			p.mu.Lock()
+			worst, wsum := r, ""
+			for sum := range p.have {
+				if fr, ok := rank[sum]; ok && fr > worst && !local[sum] {
+					worst, wsum = fr, sum
+				}
+			}
+			if wsum != "" {
+				p.opt.Log.Info("presentation media evicted", "file", need[wsum].Content, "for", order[r].Name)
+				p.removeLocked(wsum, p.have[wsum])
+			}
+			p.mu.Unlock()
+			if wsum == "" {
+				return false
+			}
+			p.changed()
+		}
+		return true
+	}
+	var problems []string
 	var errs []error
-	done := 0
-	for sum, sl := range need {
-		p.mu.Lock()
-		_, ok := p.have[sum]
-		p.done, p.total = done, len(need)
-		p.mu.Unlock()
-		if ok {
-			done++
-			continue
+	var connErr error
+	seen := map[string]bool{}
+	for r, pr := range order {
+		for _, sl := range pr.Slides {
+			sum := sl.SHA256
+			if (sl.Type != TypeImage && sl.Type != TypeVideo) || seen[sum] {
+				continue
+			}
+			seen[sum] = true
+			p.mu.Lock()
+			_, ok := p.have[sum]
+			p.mu.Unlock()
+			if ok {
+				continue
+			}
+			if p.opt.Fetch == nil {
+				connErr = errors.New("not connected to an orchestrator")
+				errs = append(errs, connErr)
+				break
+			}
+			if !evict(r, sl.Size) {
+				problems = append(problems, fmt.Sprintf("Not enough space to download %s.", pr.Name))
+				break // the rest of it waits too
+			}
+			path, err := p.download(ctx, sl)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				problems = append(problems, fmt.Sprintf("Couldn't download %s for %s: %v.", sl.Content, pr.Name, err))
+				errs = append(errs, fmt.Errorf("%s: %w", sl.Content, err))
+				continue
+			}
+			p.mu.Lock()
+			p.have[sum] = path
+			p.mu.Unlock()
+			if sl.Size <= 0 && !evict(r, 0) {
+				// Its size wasn't known ahead: it didn't fit after all.
+				p.mu.Lock()
+				p.removeLocked(sum, path)
+				p.mu.Unlock()
+				problems = append(problems, fmt.Sprintf("Not enough space to download %s.", pr.Name))
+				break
+			}
+			if sl.Type == TypeVideo {
+				p.probe(ctx, sum, path)
+			}
+			p.changed()
 		}
-		if p.opt.Fetch == nil {
-			errs = append(errs, errors.New("not connected to an orchestrator"))
-			break
-		}
-		path, err := p.download(ctx, sl)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", sl.Content, err))
-			continue
-		}
-		if sl.Type == TypeVideo {
-			p.probe(ctx, sum, path)
-		}
-		p.mu.Lock()
-		p.have[sum] = path
-		p.mu.Unlock()
-		done++
-		p.changed()
 	}
 	p.mu.Lock()
+	done := 0
+	for sum := range need {
+		if _, ok := p.have[sum]; ok {
+			done++
+		}
+	}
 	p.done, p.total = done, len(need)
+	p.problems = problems
 	p.mu.Unlock()
+	// Download failures are problems; Error is for the room not being
+	// able to download at all.
+	p.setErr(connErr)
 	err := errors.Join(errs...)
-	p.setErr(err)
+	if err != nil && connErr == nil {
+		p.opt.Log.Warn("presentation media download", "err", err)
+	}
 	return err
+}
+
+// localSumsLocked returns the room's own pictures' checksums.
+func (p *Player) localSumsLocked() map[string]bool {
+	out := map[string]bool{}
+	for _, pr := range p.local.Presentations {
+		for _, sl := range pr.Slides {
+			out[sl.SHA256] = true
+		}
+	}
+	return out
+}
+
+// removeLocked deletes a downloaded file.
+func (p *Player) removeLocked(sum, path string) {
+	os.Remove(path)
+	delete(p.have, sum)
+	delete(p.length, sum)
 }
 
 func (p *Player) setErr(err error) {

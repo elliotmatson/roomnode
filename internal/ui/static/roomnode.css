@@ -219,3 +219,8 @@ input.rn-changed, select.rn-changed, textarea.rn-changed { border-color:var(--st
   background:var(--bg); color:var(--fg); border:1px solid var(--border); font-size:1rem; line-height:1; display:none; align-items:center; justify-content:center; }
 .rn-picture:hover .rn-picture-remove, .rn-picture-remove:focus-visible { display:inline-flex; }
 @media (hover:none) { .rn-picture-remove { display:inline-flex; } }
+
+/* A list of problems (a room's presentations). */
+.rn-problems { margin:.5rem 0 0; padding:.5rem .75rem .5rem 1.75rem; border:1px solid var(--line); border-radius:var(--radius-sm);
+  background:var(--status-warn-bg); color:var(--status-warn); }
+.rn-problems li + li { margin-top:.25rem; }

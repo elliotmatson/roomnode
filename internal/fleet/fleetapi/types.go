@@ -99,6 +99,19 @@ type PresentationStatus struct {
 	// phone remote.
 	Slide     *SlideStatus `json:"slide,omitempty"`
 	NextSlide *SlideStatus `json:"next_slide,omitempty"`
+	// Problems stop presentations playing as they should (a download
+	// failed, not enough space, nothing can play).
+	Problems []string `json:"problems,omitempty"`
+	// Storage is the room's media and disk, in bytes; nil from older rooms.
+	Storage *StorageStatus `json:"storage,omitempty"`
+}
+
+// StorageStatus is a room's disk, as its presentations use it.
+type StorageStatus struct {
+	Used    int64 `json:"used"`
+	Free    int64 `json:"free"`
+	Total   int64 `json:"total"`
+	Reserve int64 `json:"reserve"`
 }
 
 // SlideStatus is a slide as the phone remote shows it.

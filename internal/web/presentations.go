@@ -35,6 +35,9 @@ type Presentations interface {
 	SlideOff(id string, i int, off bool) error
 	SetFit(id, fit string) error
 	SetSlideFit(id string, i int, fit string) error
+	Status() any
+	Reserve() int64
+	SetReserve(bytes int64) error
 	MoveSlide(id string, i, step int) error
 	RemoveSlide(id string, i int) error
 	MediaPath(sum string) (string, bool)
@@ -54,6 +57,7 @@ type presListView struct {
 	Week     []weekDay
 	Legend   []weekKey
 	HasSched bool
+	Problems []string
 }
 
 // weekDay is a column of the week view (an SVG, as the dashboard's CSP
@@ -89,6 +93,9 @@ func (s *Server) presListView() *presListView {
 			v.Local = append(v.Local, pr)
 			names[pr.ID] = pr.Name
 		}
+	}
+	if st, ok := p.Status().(presentation.Status); ok {
+		v.Problems = st.Problems
 	}
 	sched := p.LocalSchedule()
 	v.Sched = presentation.FormRows(sched)
@@ -219,6 +226,18 @@ func (s *Server) presentationsSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("schedule saved", "lines", len(sched), "ip", auth.ClientIP(r))
 		back("?msg=saved#schedule")
+	case "storage":
+		gb, err := strconv.ParseFloat(strings.TrimSpace(r.PostFormValue("keep_free")), 64)
+		if err != nil || gb < 0 || gb > 1024 {
+			back("?error=pres-keep")
+			return
+		}
+		if err := s.o.Presentations.SetReserve(int64(gb * (1 << 30))); err != nil {
+			back("?error=pres-keep")
+			return
+		}
+		s.log.Info("presentation storage", "keep_free_gb", gb, "ip", auth.ClientIP(r))
+		back("?msg=saved#storage")
 	default:
 		http.Error(w, "unknown action", http.StatusBadRequest)
 	}
@@ -477,6 +496,8 @@ func presErrorText(code string) (string, bool) {
 		return "Seconds per picture must be between 1 and 86400.", true
 	case "pres-many":
 		return sentence(presentation.ErrTooMany.Error()), true
+	case "pres-keep":
+		return "Keep free must be a number of GB from 0 to 1024.", true
 	case "pres-full":
 		return sentence(presentation.ErrFull.Error()), true
 	case "pres-missing":

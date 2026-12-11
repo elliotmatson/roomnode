@@ -176,7 +176,7 @@ func TestVideoWithoutLength(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := p.Status().(Status)
-	if st.Slides != 1 || !strings.Contains(st.Error, "1 video slide(s) skipped") {
+	if st.Slides != 1 || (len(st.Problems) != 1 || !strings.Contains(st.Problems[0], "1 video slide(s) skipped")) {
 		t.Fatalf("status = %+v", st)
 	}
 }

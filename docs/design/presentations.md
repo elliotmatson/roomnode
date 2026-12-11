@@ -68,6 +68,28 @@ The display has one more source, **Presentation**. While it is selected:
 
 Nothing is downloaded and nothing plays until a presentation is assigned.
 
+### Storage and problems
+
+Media downloads most-needed first: what plays now, then what the schedule
+plays next (in order), then what plays outside the schedule, then
+presentations sent ahead of time (tagged). The orchestrator sends each
+file's `size`, so the room checks its space before downloading.
+
+The room keeps **Keep free** (default 1 GB, set on its Presentations page;
+uploads to its own presentations keep the same) free on the disk. When a
+file doesn't fit, media only later presentations use is deleted, least
+needed first; if that isn't enough, the presentation waits and the next
+pass tries again. A file whose size wasn't sent is checked once it's down,
+and deleted if it left too little free.
+
+The section's status lists `problems`: a download that failed, not enough
+space for a presentation, storage below Keep free, the playing presentation
+having nothing that can play, and videos skipped for want of a length.
+`error` is kept for the room not being able to download at all. The
+heartbeat carries the problems and `storage` (used, free, total, reserve);
+the orchestrator counts problems on Rooms and lists them, with storage, on
+the room's page.
+
 ## The room's own presentations
 
 A room can also have presentations of its own, made on its dashboard

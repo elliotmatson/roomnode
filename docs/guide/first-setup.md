@@ -117,6 +117,11 @@ Each source has its own page under **Sources**:
   next seven days. The room follows its own schedule whenever the
   orchestrator doesn't choose what plays. Presentations from the
   orchestrator are listed too, but are changed there. The storage bar shows how much room is left on the device.
+  **Keep free** is how much space downloads and uploads leave free (1 GB
+  unless changed). When space runs out, presentations playing later give
+  way to ones playing sooner. Anything stopping a presentation playing (a
+  download that failed, not enough space) is listed under **Problems** at
+  the top of the page.
   (Pictures uploaded to the old Slides page became a presentation named
   "Slides" on update.)
 - **NDI**: a card for each NDI source found on the network, with the

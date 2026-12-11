@@ -47,6 +47,10 @@
 </section>
 
 {{else if eq .Extra "presentations"}}{{with .PresList}}
+{{if .Problems}}<section class="rn-card" aria-labelledby="problems-h">
+  <h2 id="problems-h">Problems</h2>
+  <ul class="rn-problems">{{range .Problems}}<li>{{.}}</li>{{end}}</ul>
+</section>{{end}}
 <section class="rn-card">
   <h2>Presentations</h2>
   {{if .All}}

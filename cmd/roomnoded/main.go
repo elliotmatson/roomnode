@@ -163,6 +163,7 @@ func main() {
 			}
 		},
 	})
+	lib.SetKeepFree(pres.Reserve)
 	if *switchCmd == "native" {
 		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres})
 		mgr = sources.NewManager(dm)
@@ -264,12 +265,19 @@ func main() {
 			return ctl.Do(remote.Action{Action: a.Action, ID: a.ID, Minutes: a.Minutes, UntilNext: a.UntilNext, Source: a.Source, By: a.By})
 		},
 		Presentation: func() *fleetapi.PresentationStatus {
-			if pres == nil || !pres.Assigned() {
+			if pres == nil {
 				return nil
 			}
 			st := pres.Status().(presentation.Status)
+			if !pres.Assigned() && len(st.Problems) == 0 {
+				return nil
+			}
 			out := &fleetapi.PresentationStatus{Playing: st.Playing, Next: st.Next, NextAt: st.NextAt,
-				Override: st.Override, By: st.By, Until: st.Until, Paused: st.Paused, OwnPlace: st.OwnPlace}
+				Override: st.Override, By: st.By, Until: st.Until, Paused: st.Paused, OwnPlace: st.OwnPlace,
+				Problems: st.Problems}
+			if s := st.Storage; s.Total > 0 {
+				out.Storage = &fleetapi.StorageStatus{Used: s.Used, Free: s.Free, Total: s.Total, Reserve: s.Reserve}
+			}
 			for _, p := range pres.List() {
 				if p.Local {
 					out.Local = append(out.Local, fleetapi.PresentationRef{ID: p.ID, Name: p.Name})

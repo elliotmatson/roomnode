@@ -339,3 +339,24 @@ func TestPresentationOptionsAndPlaceholders(t *testing.T) {
 		t.Fatalf("filled: %+v", sl)
 	}
 }
+
+// A room's presentation problems and storage show on Rooms and its page.
+func TestRoomProblems(t *testing.T) {
+	h := newHarness(t)
+	id, key := h.linkRoomKey("hall")
+	st := fleetapi.Status{Version: "2.0.0", Hostname: "hall", Capabilities: []string{fleetapi.CmdPresentation},
+		Presentation: &fleetapi.PresentationStatus{Playing: "Welcome",
+			Problems: []string{"Not enough space to download Christmas.", "Couldn't download a.jpg for Welcome: 404."},
+			Storage:  &fleetapi.StorageStatus{Used: 3 << 30, Free: 1 << 29, Total: 32 << 30, Reserve: 1 << 30}}}
+	h.do("POST", "/api/v1/device/heartbeat", key, st, 200, nil)
+	_, list := h.ui("GET", "/ui/", nil, false)
+	if !strings.Contains(list, ">2 problems</a>") {
+		t.Error("Rooms doesn't count the problems")
+	}
+	_, page := h.ui("GET", "/ui/devices/"+id, nil, false)
+	for _, want := range []string{"Not enough space to download Christmas.", "3.0 GB used · 512.0 MB free of 32.0 GB"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("room page lacks %q", want)
+		}
+	}
+}

@@ -229,3 +229,29 @@ func TestScalingPage(t *testing.T) {
 		t.Fatal("page doesn't show the scaling")
 	}
 }
+
+func TestStoragePage(t *testing.T) {
+	var pres *presentation.Player
+	e := newEnv(t, func(e *env, o *Options) {
+		d := e.t.TempDir()
+		o.Media = media.New(filepath.Join(d, "presentations"), filepath.Join(d, "logos"), filepath.Join(d, "backgrounds"))
+		pres = presentation.New(presentation.Options{Dir: filepath.Join(d, "presentations"), LocalPath: filepath.Join(d, "local.json")})
+		o.Presentations = pres
+	})
+	csrf := e.setupAndLogin()
+	pres.Set([]byte(`{"playing":"p","presentations":[{"id":"p","name":"Lobby","slides":[{"type":"image","content":"a.jpg","sha256":"` + strings.Repeat("a", 64) + `"}]}]}`))
+	_, body := e.do("GET", "/display/presentations", nil, nil)
+	for _, want := range []string{"Problems", "Lobby is playing but has no slides that can play.", `name="keep_free"`, `value="1"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+	resp, _ := e.postForm("/display/presentations", map[string][]string{"csrf_token": {csrf}, "op": {"storage"}, "keep_free": {"2.5"}})
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "msg=saved") || pres.Reserve() != 5<<29 {
+		t.Fatalf("keep free: %s, %d", loc, pres.Reserve())
+	}
+	resp, _ = e.postForm("/display/presentations", map[string][]string{"csrf_token": {csrf}, "op": {"storage"}, "keep_free": {"-1"}})
+	if !strings.Contains(resp.Header.Get("Location"), "error=pres-keep") {
+		t.Fatal("a negative Keep free was accepted")
+	}
+}

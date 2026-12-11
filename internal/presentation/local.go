@@ -30,6 +30,9 @@ type localState struct {
 	// like Default when the orchestrator doesn't choose.
 	Schedule      []Entry        `json:"schedule,omitempty"`
 	Presentations []Presentation `json:"presentations"`
+	// Reserve is the free space kept on the disk, in bytes; nil:
+	// DefaultReserve.
+	Reserve *int64 `json:"reserve,omitempty"`
 }
 
 // LocalPrefix starts every local presentation's ID, so it can't clash with

@@ -284,6 +284,13 @@ func presentationStatus(v *statusView, m map[string]any) {
 			v.Dot = "warn"
 		}
 	}
+	probs, _ := m["problems"].([]any)
+	for _, pr := range probs {
+		v.Rows = append(v.Rows, InfoRow{"Problem", str(pr)})
+	}
+	if len(probs) > 0 && v.Dot != "bad" {
+		v.Dot = "warn"
+	}
 }
 
 // flatten lists a map's simple values as rows, keys humanized.

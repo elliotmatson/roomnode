@@ -318,6 +318,9 @@ type deviceView struct {
 	// Set on the room's page only (from status fields newer rooms send).
 	NoScreen bool   // the room reports no screen connected
 	Problem  string // why its settings didn't apply, in full
+	// PresProblems counts what stops its presentations playing as they
+	// should.
+	PresProblems int
 }
 
 func (s *Server) view(d fleetapi.Device) deviceView {
@@ -342,6 +345,9 @@ func (s *Server) view(d fleetapi.Device) deviceView {
 	}
 	for _, c := range d.Capabilities {
 		v.Can[c] = true
+	}
+	if p := d.Presentation; p != nil {
+		v.PresProblems = len(p.Problems)
 	}
 	return v
 }
@@ -508,6 +514,8 @@ func (s *Server) uiFleet(w http.ResponseWriter, r *http.Request, ss session) {
 
 // presCard is a room's presentation as its page and Screens tile show it.
 type presCard struct {
+	Problems []string
+	Storage  *fleetapi.StorageStatus
 	Playing  string
 	Paused   bool
 	Override string // "Worship, from Sam's link, until 10:00"
@@ -518,7 +526,8 @@ func presView(p *fleetapi.PresentationStatus, source string) *presCard {
 	if p == nil {
 		return nil
 	}
-	c := &presCard{Playing: p.Playing, Paused: p.Paused, Back: p.Override != "" || p.Paused || p.OwnPlace}
+	c := &presCard{Playing: p.Playing, Paused: p.Paused, Back: p.Override != "" || p.Paused || p.OwnPlace,
+		Problems: p.Problems, Storage: p.Storage}
 	// A source picked by hand holds the screen from the schedule.
 	if p.Playing != "" && source != "" && source != "Presentation" && source != "Idle" {
 		c.Back = true

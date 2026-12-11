@@ -44,8 +44,8 @@ plainly without it.
 | HLS live stream slides | Plays them (hls.js in the presentation page) | Same slide type in its editor |
 | Schedule (weekly and dated entries) | Runs it; **its own schedule for its own presentations** (new) | Schedules for every room, a profile or one room |
 | Calendar view of a schedule | Week view of the room's schedule | Week view across rooms and profiles |
-| Storage: download ahead, eviction order, reserve | All of it | Shows each room's storage and problems |
-| Problems (nothing scheduled, a download failed, storage low) | Works them out, shows them, reports them in the heartbeat | Gathers them on Screens and Rooms |
+| Storage: download ahead, eviction order, reserve | All of it: most-needed first, **Keep free** (built) | Shows each room's storage and problems (built) |
+| Problems (a download failed, no space, storage low, nothing can play) | Works them out, shows them, reports them in the heartbeat (built) | Counts them on Rooms, lists them on the room's page (built) |
 | Bundle export and import (zip) | Export and import on its dashboard | Same format, both ways |
 | Presentation preview | A preview page behind the dashboard login | A shareable preview link for people without an account |
 | Library folders and tags | No: a room has few presentations | Folders, tags, colours |
