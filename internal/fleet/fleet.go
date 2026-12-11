@@ -174,7 +174,8 @@ type Client struct {
 	stale        *Credential
 	unauthSince  time.Time // first of the current run of rejections
 	unauthCount  int
-	failedConfig string // config version that failed to apply; not pulled again
+	failedConfig string                     // config version that failed to apply; not pulled again
+	managed      map[string]map[string]bool // keys the last applied config set
 	configErr    string
 	osVersion    string
 	hasUpdater   bool
@@ -526,6 +527,7 @@ func (c *Client) syncConfig(ctx context.Context, hc *http.Client, cred *Credenti
 		return err
 	}
 	doc, err := stripFleet(dc.Config)
+	managed := managedKeys(doc)
 	if err == nil {
 		doc, err = c.overlayCurrent(doc)
 	}
@@ -542,6 +544,7 @@ func (c *Client) syncConfig(ctx context.Context, hc *http.Client, cred *Credenti
 		c.log.Error("applying orchestrator config failed", "version", dc.Version, "err", err)
 	} else {
 		c.applied, c.failedConfig, c.configErr = dc.Version, "", ""
+		c.managed = managed
 		c.log.Info("applied orchestrator config", "version", dc.Version)
 	}
 	c.mu.Unlock()
@@ -589,6 +592,36 @@ func (c *Client) overlayCurrent(raw json.RawMessage) (json.RawMessage, error) {
 
 // stripFleet drops the "fleet" section from a pushed document so the
 // orchestrator cannot cut the device off by changing its own connection settings.
+// managedKeys lists, per section, the keys a desired config sets ("*":
+// the whole section, when it isn't an object).
+func managedKeys(raw json.RawMessage) map[string]map[string]bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return nil
+	}
+	out := map[string]map[string]bool{}
+	for sec, v := range m {
+		keys := map[string]bool{}
+		var vals map[string]json.RawMessage
+		if json.Unmarshal(v, &vals) != nil || vals == nil {
+			keys["*"] = true
+		}
+		for k := range vals {
+			keys[k] = true
+		}
+		out[sec] = keys
+	}
+	return out
+}
+
+// Managed lists, per section, the keys the orchestrator's settings set on
+// this device ("*": all of it). Empty when not enrolled.
+func (c *Client) Managed() map[string]map[string]bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.managed
+}
+
 func stripFleet(raw json.RawMessage) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {

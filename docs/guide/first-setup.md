@@ -43,7 +43,7 @@ The dashboard has five tabs along the top:
 - **Services**: the add-ons in one list, those that are on first. Each has
   its own page: its state at the top, its settings below.
 - **Device**: settings you change: General (name, time zone), Network,
-  Updates, Orchestrator, Password and Restart.
+  Updates, Nearby rooms, Orchestrator, Password and Restart.
 - **Diagnostics**: read-only health for troubleshooting: what each player is
   doing and its output, system load, the system log, and every section's
   raw status.
@@ -125,6 +125,9 @@ Each source has its own page under **Sources**:
   way to ones playing sooner. Anything stopping a presentation playing (a
   download that failed, not enough space) is listed under **Problems** at
   the top of the page.
+  **Export** on a presentation downloads it as a `.zip` file with its
+  pictures and videos; **Import** under the list makes a presentation from
+  such a file, from another room or the orchestrator.
   (Pictures uploaded to the old Slides page became a presentation named
   "Slides" on update.)
 - **NDI**: a card for each NDI source found on the network, with the
@@ -198,6 +201,27 @@ With an auth key from your Tailscale administrator, no login is needed: open
 **Use an auth key instead**, paste it, and click **Connect with this key**.
 **Start over** gets a fresh login link; **Disconnect** leaves the tailnet.
 
-## 8. Join the orchestrator (optional)
+## 8. Copy from a nearby room (optional)
+
+To set a room up like another one on the same network, open **Device →
+Nearby rooms** on the room you're setting up. It lists the rooms it finds.
+
+1. Press **Pair** next to the room to copy from. That room shows a 6-digit
+   code on its screen, and on its own dashboard under Nearby rooms.
+2. Enter the code and press **Pair**.
+3. Tick the presentations and settings to copy, then **Copy to this room**.
+
+Copying is one way and one time: the other room is never changed, and later
+changes there aren't copied unless you copy again. Settings come in groups
+(Idle screen, Web page, AirPlay, Screen output, Phone remote, Software
+update, Time zone, Companion Satellite); a room's name, network, passwords
+and orchestrator are never copied. Groups the orchestrator sets on this
+room are marked **Orchestrator** and can't be ticked.
+
+Under **This room**, the switch lets other rooms pair with this one (on
+unless turned off), and **Paired rooms** lists the rooms that can copy from
+it, each with **Remove**.
+
+## 9. Join the orchestrator (optional)
 
 To manage the device together with others, see [the orchestrator](fleet.md).

@@ -113,6 +113,8 @@ type IdleInfo struct {
 	Pair    string `json:"pair,omitempty"`
 	PairURL string `json:"pair_url,omitempty"`
 	PairQR  bool   `json:"pair_qr,omitempty"`
+	// PairRoom: the code is for pairing with this nearby room.
+	PairRoom string `json:"pair_room,omitempty"`
 	// Timezone the clock shows (IANA name); "" is the browser's own.
 	Timezone string `json:"timezone,omitempty"`
 	// Calendar: upcoming events, shown beside the clock when not empty.
@@ -189,8 +191,8 @@ func (m *Manager) idleInfoFor(fromPage bool) IdleInfo {
 		}
 	}
 	in.Identify = m.identifying(fromPage)
-	if code, u := m.pairing(); code != "" {
-		in.Pair, in.PairURL, in.PairQR = code, u, u != ""
+	if code, u, room := m.pairing(); code != "" {
+		in.Pair, in.PairURL, in.PairQR, in.PairRoom = code, u, u != "", room
 	}
 	in.Notice = m.currentNotice()
 	if m.opt.Timezone != nil {
@@ -227,7 +229,7 @@ func (m *Manager) idleQR(w http.ResponseWriter, r *http.Request) {
 // pairQR serves a QR code that opens the phone remote with the pairing
 // code filled in, while one is showing.
 func (m *Manager) pairQR(w http.ResponseWriter, r *http.Request) {
-	code, u := m.pairing()
+	code, u, _ := m.pairing()
 	if code == "" || u == "" {
 		http.NotFound(w, r)
 		return

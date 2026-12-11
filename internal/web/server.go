@@ -143,6 +143,9 @@ type Options struct {
 	Remote func(remote.Action) error
 	// Phone is the phone remote served at /remote/ (paired phones).
 	Phone *PhoneRemote
+	// Share is Nearby rooms: copying presentations and settings between
+	// rooms on the same network.
+	Share *Share
 	// Zones lists the time zones setup offers; empty hides the choice.
 	Zones []string
 	// AllowedHosts are extra host names the dashboard answers to (besides
@@ -158,6 +161,10 @@ type Server struct {
 	log     *slog.Logger
 	pages   map[string]*template.Template
 	setupMu sync.Mutex
+
+	// pairMu guards pairing: the nearby room this one asked for a code.
+	pairMu  sync.Mutex
+	pairing *sharePairing
 }
 
 // New returns a Server.
@@ -238,6 +245,8 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /presentation", s.presentationSubmit)
 	prot.HandleFunc("POST "+phonePath+"/pair", s.phonePairSubmit)
 	s.phoneRoutes(mux)
+	s.shareRoutes(mux)
+	s.shareProtRoutes(prot)
 	prot.HandleFunc("POST /refresh", s.refreshSubmit)
 	prot.HandleFunc("POST /ndi/forget", s.forgetNDISubmit)
 	prot.HandleFunc("POST /system/network/confirm", s.confirmNetworkSubmit)
@@ -359,9 +368,12 @@ type page struct {
 	Media     *mediaPage
 	// PresList is the Presentations page; Pres one of the room's own.
 	PresList *presListView
-	Phone    *phoneView
-	Pres     *presView
-	Diag     *diagView
+	// Nearby is the Nearby rooms page; NearbyRoom one paired room's.
+	Nearby     *nearbyView
+	NearbyRoom *nearbyRoomView
+	Phone      *phoneView
+	Pres       *presView
+	Diag       *diagView
 	// SvcOn and SvcOff are the Services list, split by state.
 	SvcOn, SvcOff []serviceJSON
 	Update        *osupdate.Info
@@ -462,6 +474,9 @@ func (s *Server) specs() []pageSpec {
 		}
 		out = append(out, upd)
 	}
+	if s.o.Share != nil {
+		out = append(out, pageSpec{Path: nearbyPath, Nav: "System", Title: "Nearby rooms", Extra: "nearby"})
+	}
 	if _, ok := s.o.Store.Section("fleet"); ok {
 		out = append(out, pageSpec{Path: "/settings/fleet", Nav: "System", Title: "Orchestrator",
 			Intro:  "Manages all your roomnode devices in one place.",
@@ -526,6 +541,9 @@ func (s *Server) tabs(path string) []tab {
 	out := []tab{{Href: "/", Label: "Status"}, screen, services, device, {Href: "/diagnostics", Label: "Diagnostics"}}
 	if path == "/settings/display" || path == "/settings/ndi" {
 		path = "/display/"
+	}
+	if strings.HasPrefix(path, nearbyPath+"/") {
+		path = nearbyPath
 	}
 	if strings.HasPrefix(path, presentationsPath+"/") {
 		path = presentationsPath

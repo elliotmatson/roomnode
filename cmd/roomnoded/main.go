@@ -42,6 +42,7 @@ import (
 	"github.com/elliotmatson/roomnode/internal/remote"
 	"github.com/elliotmatson/roomnode/internal/remoteui"
 	"github.com/elliotmatson/roomnode/internal/screen"
+	"github.com/elliotmatson/roomnode/internal/share"
 	"github.com/elliotmatson/roomnode/internal/sources"
 	"github.com/elliotmatson/roomnode/internal/store"
 	"github.com/elliotmatson/roomnode/internal/sysconf"
@@ -467,6 +468,20 @@ func main() {
 			HideCode: dm.HidePairing,
 			Zone:     roomZone,
 		}
+	}
+	webOpts.Share = &web.Share{
+		Store:  share.New(filepath.Join(*stateDir, "nearby.json")),
+		Client: &share.Client{},
+		Zone:   roomZone,
+		Managed: func() map[string]map[string]bool {
+			if fc == nil {
+				return nil
+			}
+			return fc.Managed()
+		},
+	}
+	if dm != nil {
+		webOpts.Share.ShowCode, webOpts.Share.HideCode = dm.ShowRoomPairing, dm.HidePairing
 	}
 	dash, err := web.New(webOpts)
 	if err != nil {

@@ -107,11 +107,11 @@ main:not(.cal)~#foot{justify-content:center}
   <div id="i-ips"></div>
 </div>
 <div id="pairl" class="layer">
-  <div class="kicker">Phone remote</div>
+  <div class="kicker" id="p-kick">Phone remote</div>
   <div class="card"><img id="p-qr" alt=""><div>
-    <div class="label">Scan with a phone on this network, or open</div>
+    <div class="label" id="p-l1">Scan with a phone on this network, or open</div>
     <div id="p-url"></div>
-    <div class="label">and enter</div>
+    <div class="label" id="p-l2">and enter</div>
     <div id="p-code"></div>
   </div></div>
 </div>
@@ -178,7 +178,10 @@ const n=i.notice;$('notice').classList.toggle('on',!!n&&!i.code);
 if(n){$('n-title').textContent=n.title||'';$('n-detail').textContent=n.detail||'';
   const bar=n.percent>=0;$('n-bar').style.display=bar?'block':'none';if(bar)$('n-fill').style.width=Math.min(100,n.percent)+'%';}
 const pr=!!i.pair&&!i.code&&!n;$('pairl').classList.toggle('on',pr);
-if(pr){$('p-code').textContent=i.pair;$('p-url').textContent=i.pair_url||'';
+if(pr){const rm=i.pair_room||'';$('p-kick').textContent=rm?'Nearby rooms':'Phone remote';
+  $('p-l1').textContent=rm?'Enter this code on the dashboard of':'Scan with a phone on this network, or open';
+  $('p-l2').style.display=rm?'none':'';
+  $('p-code').textContent=i.pair;$('p-url').textContent=rm||i.pair_url||'';
   const pk=i.pair+'|'+(i.pair_url||'');if(i.pair_qr&&$('p-qr').dataset.k!==pk){$('p-qr').dataset.k=pk;$('p-qr').src='/idle/pair-qr.svg?k='+encodeURIComponent(pk);}
   $('p-qr').style.display=i.pair_qr?'block':'none';}
 $('ident').classList.toggle('on',!!i.identify&&!i.code&&!n&&!pr);

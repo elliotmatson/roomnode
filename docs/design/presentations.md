@@ -130,9 +130,19 @@ Presentation.
   set all of these.
 - The room reports its own presentations to the orchestrator, so the room's
   page can Play them.
-- A file format for moving a presentation between rooms and the orchestrator
-  (a zip of `presentation.json` and `media/<sha256>.<ext>`) is planned, not
-  built.
+- **Export and import** (internal/presentation/bundle.go): a presentation
+  moves between rooms and the orchestrator as a zip of `presentation.json`
+  (`{"format": "roomnode-presentation", "version": 1, "presentation": {...}}`
+  in the room format above, without its ID) and `media/<sha256><ext>` for
+  each picture and video, stored uncompressed. Import checks each file
+  against its checksum and the slides as the orchestrator's are checked;
+  a slide it can't use (a damaged or missing file, a type this software
+  doesn't know) is left out and listed. A room exports any presentation
+  whose files are all downloaded, the orchestrator's included, and imports
+  as one of its own, within Keep free. The orchestrator imports into
+  Content, reusing a file with the same checksum. At most 4 GB of media.
+- Rooms copy from each other over the same format: see
+  docs/design/nearby.md.
 
 The Presentation source is listed while the room has any presentation.
 

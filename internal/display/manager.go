@@ -130,6 +130,9 @@ type Manager struct {
 	// code of pairURL (Pair a phone).
 	pairCode, pairURL string
 	pairUntil         time.Time
+	// pairRoom, when set, makes the code one for pairing with that nearby
+	// room instead of a phone.
+	pairRoom string
 
 	// notice, when set, is shown full screen on the idle screen (a
 	// software update in progress, say).
@@ -537,7 +540,11 @@ func (m *Manager) reconcile() error {
 		if d.Recheck > 0 && d.Recheck < left {
 			left = d.Recheck
 		}
-		d = Decision{Show: "Idle", Rule: -1, Reason: "showing a code to pair a phone", Recheck: left}
+		why := "showing a code to pair a phone"
+		if m.pairRoom != "" {
+			why = "showing a code to pair with " + m.pairRoom
+		}
+		d = Decision{Show: "Idle", Rule: -1, Reason: why, Recheck: left}
 	}
 	// A notice (an update in progress) takes the idle screen; an AirPlay
 	// code, below, still goes above it.
@@ -1163,7 +1170,19 @@ func (m *Manager) ShowPairing(code string, until time.Time) error {
 	if !m.started {
 		return errors.New("display: not started")
 	}
-	m.pairCode, m.pairURL, m.pairUntil = code, url, until
+	m.pairCode, m.pairURL, m.pairUntil, m.pairRoom = code, url, until, ""
+	return m.reconcile()
+}
+
+// ShowRoomPairing puts a code for pairing with nearby room from on the
+// TV until until.
+func (m *Manager) ShowRoomPairing(code, from string, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.started {
+		return errors.New("display: not started")
+	}
+	m.pairCode, m.pairURL, m.pairUntil, m.pairRoom = code, "", until, from
 	return m.reconcile()
 }
 
@@ -1174,20 +1193,21 @@ func (m *Manager) HidePairing() {
 	if m.pairCode == "" {
 		return
 	}
-	m.pairCode, m.pairURL, m.pairUntil = "", "", time.Time{}
+	m.pairCode, m.pairURL, m.pairUntil, m.pairRoom = "", "", time.Time{}, ""
 	if m.started {
 		m.reconcile()
 	}
 }
 
-// pairing returns the code and its QR link while one is showing.
-func (m *Manager) pairing() (code, url string) {
+// pairing returns the code and its QR link while one is showing, and the
+// nearby room it's for ("" for a phone).
+func (m *Manager) pairing() (code, url, room string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pairCode == "" || !m.opt.Now().Before(m.pairUntil) {
-		return "", ""
+		return "", "", ""
 	}
-	return m.pairCode, m.pairURL
+	return m.pairCode, m.pairURL, m.pairRoom
 }
 
 // identifying reports whether Identify is on; the idle page calling it

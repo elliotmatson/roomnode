@@ -224,3 +224,6 @@ input.rn-changed, select.rn-changed, textarea.rn-changed { border-color:var(--st
 .rn-problems { margin:.5rem 0 0; padding:.5rem .75rem .5rem 1.75rem; border:1px solid var(--line); border-radius:var(--radius-sm);
   background:var(--status-warn-bg); color:var(--status-warn); }
 .rn-problems li + li { margin-top:.25rem; }
+.rn-between { justify-content:space-between; }
+.rn-mono { font-family:var(--mono); }
+ul.rn-checks { list-style:none; padding:0; margin:0; }

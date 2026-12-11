@@ -492,3 +492,9 @@ document.addEventListener('change', function (e) {
     xhr.send(file);
   });
 })();
+
+// Switches marked data-submit-on-change send their form at once.
+document.addEventListener('change', function (e) {
+  var el = e.target.closest && e.target.closest('input[data-submit-on-change]');
+  if (el && el.form) el.form.submit();
+});

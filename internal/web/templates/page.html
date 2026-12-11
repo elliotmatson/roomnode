@@ -46,6 +46,85 @@
   {{else}}<p class="rn-muted">None found. NDI cameras and computers on this network appear here by themselves, and stay listed when they go offline.</p>{{end}}
 </section>
 
+{{else if eq .Extra "nearby"}}{{with .Nearby}}
+{{if .Waiting}}<section class="rn-card" aria-labelledby="code-h">
+  <h2 id="code-h">Pair with {{.Waiting.Name}}</h2>
+  <p>Enter the code shown on {{.Waiting.Name}}'s screen or on its dashboard, under Nearby rooms.</p>
+  <form method="post" action="/system/nearby" class="rn-row">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="pair">
+    <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" aria-label="Code" required autofocus>
+    <button type="submit">Pair</button>
+    <button type="submit" name="op" value="pair-cancel" class="secondary" formnovalidate>Cancel</button>
+  </form>
+</section>{{end}}
+<section class="rn-card" aria-labelledby="rooms-h">
+  <div class="rn-row rn-between"><h2 id="rooms-h">Rooms on this network</h2><a class="rn-btn secondary small" href="/system/nearby">Refresh</a></div>
+  {{if .Rooms}}
+  <div class="rn-scroll"><table class="rn-table">
+    <thead><tr><th>Room</th><th>Address</th><th></th></tr></thead>
+    <tbody>{{range .Rooms}}<tr>
+      <td>{{if .Paired}}<a href="/system/nearby/{{.ID}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</td>
+      <td class="rn-mono">{{.Addr}}</td>
+      <td>{{if .Missing}}<span class="rn-pill">Not found</span>{{else if .Paired}}<a class="rn-btn secondary small" href="/system/nearby/{{.ID}}">Copy from</a>{{else if .Shared}}<form method="post" action="/system/nearby">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="op" value="pair-start"><input type="hidden" name="id" value="{{.ID}}">
+          <button type="submit" class="secondary small">Pair</button></form>{{else}}<span class="rn-muted">Not shared</span>{{end}}</td>
+    </tr>{{end}}</tbody>
+  </table></div>
+  {{else}}<p class="rn-muted">{{or .NotFound "None found. Rooms on this network appear here."}}</p>{{end}}
+</section>
+<section class="rn-card" aria-labelledby="this-h">
+  <h2 id="this-h">This room</h2>
+  <form method="post" action="/system/nearby" class="rn-row">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <input type="hidden" name="op" value="shared">
+    <label class="rn-switch"><input type="checkbox" name="on" value="1"{{if .Shared}} checked{{end}} aria-label="Let nearby rooms copy from this room" data-submit-on-change><span></span></label>
+    <span>Let nearby rooms pair and copy from this room</span>
+    <noscript><button type="submit" class="secondary small">Save</button></noscript>
+  </form>
+  {{if .Code}}<div class="rn-msg info rn-mt">
+    <p>Code for {{.CodeFor}}: <b class="rn-mono rn-code">{{.Code}}</b> (until {{.CodeUntil}}). It's on this room's screen too.</p>
+    <form method="post" action="/system/nearby"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="op" value="cancel-code"><button type="submit" class="secondary small">Cancel</button></form>
+  </div>{{end}}
+  <h3 class="rn-mt">Paired rooms</h3>
+  {{if .Readers}}<div class="rn-scroll"><table class="rn-table">
+    <thead><tr><th>Room</th><th>Paired</th><th></th></tr></thead>
+    <tbody>{{range .Readers}}<tr>
+      <td>{{.Name}}</td><td>{{.Created.Format "2 Jan 2006"}}</td>
+      <td><form method="post" action="/system/nearby"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="op" value="remove-reader"><input type="hidden" name="id" value="{{.ID}}">
+        <button type="submit" class="secondary small" data-confirm="Stop {{.Name}} copying from this room?">Remove</button></form></td>
+    </tr>{{end}}</tbody>
+  </table></div>{{else}}<p class="rn-muted">None. Rooms paired with this one can copy its presentations and settings, never change them.</p>{{end}}
+</section>
+{{end}}
+
+{{else if eq .Extra "nearby-room"}}{{with .NearbyRoom}}
+<form method="post" action="/system/nearby/{{.ID}}">
+<input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+<section class="rn-card" aria-labelledby="pres-h">
+  <h2 id="pres-h">Presentations</h2>
+  {{if .Presentations}}<ul class="rn-checks">{{range .Presentations}}
+    <li><label class="rn-check"><input type="checkbox" name="pres" value="{{.ID}}"{{if not .Ready}} disabled{{end}}> {{.Name}} <span class="rn-muted">· {{.Slides}} slide{{if ne .Slides 1}}s{{end}}{{if not .Ready}} · still downloading{{end}}</span></label></li>
+  {{end}}</ul>
+  <p class="rn-muted"><small>Each one becomes a presentation of this room's own.</small></p>
+  {{else}}<p class="rn-muted">None.</p>{{end}}
+</section>
+<section class="rn-card" aria-labelledby="set-h">
+  <h2 id="set-h">Settings</h2>
+  {{if .Groups}}<ul class="rn-checks">{{range .Groups}}
+    <li><label class="rn-check"><input type="checkbox" name="group" value="{{.ID}}"{{if .Managed}} disabled{{end}}> {{.Label}}{{if .Managed}} <span class="rn-badge">Orchestrator</span>{{end}}</label></li>
+  {{end}}</ul>
+  <p class="rn-muted"><small>Name, network, passwords and the orchestrator aren't copied.</small></p>
+  {{else}}<p class="rn-muted">None.</p>{{end}}
+</section>
+<div class="rn-row">
+  <button type="submit" name="op" value="copy">Copy to this room</button>
+  <button type="submit" name="op" value="forget" class="secondary" data-confirm="Forget {{.Name}}? Pair again to copy from it." formnovalidate>Forget {{.Name}}</button>
+</div>
+</form>
+{{end}}
+
 {{else if eq .Extra "presentations"}}{{with .PresList}}
 {{if .Problems}}<section class="rn-card" aria-labelledby="problems-h">
   <h2 id="problems-h">Problems</h2>
