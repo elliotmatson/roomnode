@@ -48,7 +48,10 @@ mkdir -p /usr/lib/systemd/system/sysinit.target.wants
 ln -sf ../systemd-repart.service /usr/lib/systemd/system/sysinit.target.wants/systemd-repart.service
 # Add-ons default off; internal/addons enables them per device.
 unit_exists() { [ -e "/usr/lib/systemd/system/$1" ] || [ -e "/lib/systemd/system/$1" ]; }
-for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service beszel-agent.service beszel-hub.service uptime-kuma.service; do
+# linuxptp's own timemaster is for chrony/ntpd hosts; the AES67 add-on runs
+# its own ptp4l (roomnode-ptp4l.service), so keep linuxptp's units off.
+for u in ser2net.service nut-server.service nut-monitor.service tailscaled.service beszel-agent.service beszel-hub.service uptime-kuma.service \
+    timemaster.service ptp4l.service phc2sys.service; do
   if unit_exists "$u"; then systemctl disable "$u" || true; fi
 done
 # Podman's per-user services (API socket, auto-update, restart, cleanup)

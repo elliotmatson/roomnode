@@ -29,3 +29,7 @@ disable usbipd.service
 disable beszel-agent.service
 disable beszel-hub.service
 disable uptime-kuma.service
+# linuxptp: the AES67 add-on runs its own ptp4l.
+disable timemaster.service
+disable ptp4l.service
+disable phc2sys.service
