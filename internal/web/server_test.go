@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elliotmatson/roomnode/internal/audio"
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
@@ -631,7 +632,8 @@ func TestDisplayGroupPages(t *testing.T) {
 	if err := st.Register(a, dm); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Options{Store: st, Auth: a, Sources: sources.NewManager(&fakeSwitcher{}), AirPlay: dm.AirPlay})
+	s, err := New(Options{Store: st, Auth: a, Sources: sources.NewManager(&fakeSwitcher{}), AirPlay: dm.AirPlay,
+		Level: func() audio.Level { return audio.Level{} }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,6 +673,9 @@ func TestDisplayGroupPages(t *testing.T) {
 	}
 	// Rotation is a select of numbers and comes back as a number.
 	_, body = e.do("GET", "/display/output", nil, nil)
+	if !strings.Contains(body, "<h2>Level</h2>") || !strings.Contains(body, `data-level-bar="right"`) {
+		t.Error("the Output page has no sound meter")
+	}
 	resp, body = e.postForm("/display/output", url.Values{"csrf_token": {formCSRF(t, body)}, "section": {"display"}, "group": {"output"},
 		"rotation": {"90"}, "resolution": {""}, "mirror": {"on"}, "audio_output": {""}, "volume": {"80"}})
 	if g := dm.Get().(display.Settings); resp.StatusCode != http.StatusSeeOther || g.Rotation != 90 || !g.Mirror || g.Volume != 80 {

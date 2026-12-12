@@ -26,6 +26,7 @@
 //	GET  /api/session              {"user", "csrf_token"}
 //	GET  /api/overview             live overview data (polled by the page)
 //	GET  /api/screen.jpg           a small screenshot of the TV
+//	GET  /api/audio/level          {"left","right" dBFS, "live", "error"}
 //	GET  /api/sections             [{name,title,fields,value,status}]
 //	GET  /api/sections/{name}      {name,title,fields,value,status}
 //	PUT  /api/sections/{name}      body = section JSON -> Store.Set
@@ -55,6 +56,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elliotmatson/roomnode/internal/audio"
 	"github.com/elliotmatson/roomnode/internal/auth"
 	"github.com/elliotmatson/roomnode/internal/config"
 	"github.com/elliotmatson/roomnode/internal/display"
@@ -121,6 +123,8 @@ type Options struct {
 	AirPlay func() display.AirPlayInfo
 	// Screen returns a small JPEG of what is on the TV.
 	Screen func(ctx context.Context) ([]byte, error)
+	// Level returns the room's sound level (audio.Meter). nil: no meter.
+	Level func() audio.Level
 	// RestartDisplay restarts the screen's players; Reboot restarts the
 	// device; RefreshSources looks for NDI sources again.
 	RestartDisplay func() error
@@ -264,6 +268,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("GET /api/session", s.apiSession)
 	prot.HandleFunc("GET /api/overview", s.apiOverview)
 	prot.HandleFunc("GET /api/screen.jpg", s.apiScreen)
+	prot.HandleFunc("GET /api/audio/level", s.apiLevel)
 	prot.HandleFunc("GET /api/sections", s.apiSections)
 	prot.HandleFunc("GET /api/sections/{name}", s.apiSection)
 	prot.HandleFunc("PUT /api/sections/{name}", s.apiSetSection)
@@ -359,9 +364,9 @@ type page struct {
 	// TS is the Tailscale page's connection card.
 	TS *tailscaleView
 	// Feature switches.
-	HasScreen, CanIdentify, CanRestart, CanReboot, CanRefresh bool
-	PasswordErrors                                            map[string]string
-	LoadErrors                                                []InfoRow
+	HasScreen, HasMeter, CanIdentify, CanRestart, CanReboot, CanRefresh bool
+	PasswordErrors                                                      map[string]string
+	LoadErrors                                                          []InfoRow
 	// Setup: offer a name and time zone.
 	SetupName bool
 	Zones     []string
@@ -572,7 +577,7 @@ func (s *Server) device() DeviceInfo {
 
 func (s *Server) newPage(r *http.Request, title string) *page {
 	p := &page{Title: title, Path: r.URL.Path, Device: s.device(), MinPassword: auth.MinPasswordLen,
-		HasScreen: s.o.Screen != nil, CanIdentify: s.o.Identify != nil, CanRestart: s.o.RestartDisplay != nil,
+		HasScreen: s.o.Screen != nil, HasMeter: s.o.Level != nil, CanIdentify: s.o.Identify != nil, CanRestart: s.o.RestartDisplay != nil,
 		CanReboot: s.o.Reboot != nil, CanRefresh: s.o.RefreshSources != nil}
 	if sess, ok := auth.FromContext(r); ok {
 		p.Session, p.CSRF = sess, sess.CSRF
@@ -1327,6 +1332,15 @@ func (s *Server) overviewData(ctx context.Context, services bool) *overviewJSON 
 
 func (s *Server) apiOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.overviewData(r.Context(), r.URL.Query().Get("services") != "0"))
+}
+
+func (s *Server) apiLevel(w http.ResponseWriter, r *http.Request) {
+	if s.o.Level == nil {
+		http.Error(w, "no sound meter on this device", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, s.o.Level())
 }
 
 func (s *Server) apiScreen(w http.ResponseWriter, r *http.Request) {

@@ -278,6 +278,13 @@
 </section>
 {{end}}{{with .Media}}{{template "media-storage" .}}{{end}}
 
+{{else if eq .Extra "output"}}{{if .HasMeter}}
+<section class="rn-card">
+  <h2>Level</h2>
+  {{template "level"}}
+</section>
+{{end}}
+
 {{else if eq .Extra "device"}}{{if .Device.Rows}}
 <section class="rn-card">
   <h2>About</h2>

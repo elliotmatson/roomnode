@@ -89,6 +89,7 @@
     <p class="rn-muted" data-k="reason">{{$o.Reason}}</p>
     <dl class="rn-kv">
       {{if ne $o.Showing $o.Selected}}<dt>Chosen</dt><dd data-k="selected">{{$o.Selected}}</dd>{{end}}
+      {{if .HasMeter}}<dt>Sound</dt><dd>{{template "level"}}</dd>{{end}}
       <dt>Picture</dt><dd><span data-k="resolution">{{if $o.Resolution}}{{$o.Resolution}}{{else}}—{{end}}</span>{{if $o.FrameRate}} at <span data-k="frame_rate">{{$o.FrameRate}}</span> fps{{end}}</dd>
     </dl>
     {{with $o.AirPlay}}
@@ -99,6 +100,14 @@
     {{end}}
   </div>
 </section>
+{{end}}
+
+{{define "level"}}
+<div class="rn-level" data-level>
+  <div class="rn-level-ch"><span class="rn-muted">L</span><div class="rn-meter"><span class="rn-meter-0" data-level-bar="left"></span></div></div>
+  <div class="rn-level-ch"><span class="rn-muted">R</span><div class="rn-meter"><span class="rn-meter-0" data-level-bar="right"></span></div></div>
+  <small class="rn-muted" data-level-text>—</small>
+</div>
 {{end}}
 
 {{define "media-storage"}}

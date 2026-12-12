@@ -161,7 +161,8 @@ Each source has its own page under **Sources**:
   **Sound output** picks where sound goes: the TV over HDMI, the headphone
   jack, or a network output; **Automatic** leaves it to the device, which
   usually picks the TV. **Volume** is the device's own level (100% leaves
-  the TV's volume in charge). The old
+  the TV's volume in charge). **Level** shows what the room is hearing, left
+  and right, after the volume; it's also on the Live card. The old
   picture stays up until the new one is ready: a web page is shown once it has
   loaded (or after 15 seconds).
 

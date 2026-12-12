@@ -498,3 +498,37 @@ document.addEventListener('change', function (e) {
   var el = e.target.closest && e.target.closest('input[data-submit-on-change]');
   if (el && el.form) el.form.submit();
 });
+
+// Sound level: poll while a meter is on screen and the page is visible.
+(function () {
+  var meters = document.querySelectorAll('[data-level]');
+  if (!meters.length) return;
+  var FLOOR = -60;
+  function pct(db) { return Math.max(0, Math.min(100, Math.round((db - FLOOR) / -FLOOR * 100))); }
+  function show(d) {
+    meters.forEach(function (m) {
+      ['left', 'right'].forEach(function (ch) {
+        var bar = m.querySelector('[data-level-bar="' + ch + '"]');
+        var db = d && d.live ? d[ch] : FLOOR;
+        bar.className = 'rn-meter-' + pct(db) + (db > -1 ? ' hot' : '');
+      });
+      var text = m.querySelector('[data-level-text]');
+      var t;
+      if (!d) t = '—';
+      else if (d.error) t = d.error;
+      else if (!d.live || Math.max(d.left, d.right) <= FLOOR) t = 'Silent';
+      else t = 'Peak ' + Math.round(Math.max(d.left, d.right)).toString().replace('-', '−') + ' dB';
+      if (text.textContent !== t) text.textContent = t;
+    });
+  }
+  var busy = false;
+  setInterval(function () {
+    if (busy || document.visibilityState !== 'visible') return;
+    busy = true;
+    fetch('/api/audio/level', { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(show)
+      .catch(function () { show(null); })
+      .then(function () { busy = false; });
+  }, 150);
+})();

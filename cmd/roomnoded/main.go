@@ -171,8 +171,10 @@ func main() {
 		},
 	})
 	lib.SetKeepFree(pres.Reserve)
+	var level func() audio.Level // nil without the native display
 	if *switchCmd == "native" {
 		snd := audio.New(log.With("component", "audio"))
+		level = (&audio.Meter{}).Level
 		go snd.Loop(ctx)
 		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres, Audio: snd})
 		mgr = sources.NewManager(dm)
@@ -446,6 +448,7 @@ func main() {
 		dm.SetSetupCode(authn.SetupCode)
 		webOpts.AirPlay = dm.AirPlay
 		webOpts.Screen = snapshot
+		webOpts.Level = level
 	}
 	webOpts.NetworkPending, webOpts.ConfirmNetwork = sysSec.Pending, sysSec.Confirm
 	webOpts.Zones = sysconf.Zones()
