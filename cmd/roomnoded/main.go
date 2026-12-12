@@ -172,9 +172,12 @@ func main() {
 	})
 	lib.SetKeepFree(pres.Reserve)
 	var level func() audio.Level // nil without the native display
+	var snd *audio.Manager
+	var meter *audio.Meter
 	if *switchCmd == "native" {
-		snd := audio.New(log.With("component", "audio"))
-		level = (&audio.Meter{}).Level
+		snd = audio.New(log.With("component", "audio"))
+		meter = &audio.Meter{}
+		level = meter.Level
 		go snd.Loop(ctx)
 		dm = display.New(display.Options{Log: log, StateDir: *stateDir, PagesAddr: *pagesAddr, NDIViewerCmd: ndiViewerCmd(*addonDir), Timezone: idleZone, Pictures: pictures, Calendar: idleEvents, Presentation: pres, Audio: snd})
 		mgr = sources.NewManager(dm)
@@ -267,6 +270,7 @@ func main() {
 	}
 
 	fc = fleet.New(fleet.Options{
+		Sound:          func() *fleetapi.Sound { return fleetSound(snd, meter) },
 		CredentialPath: filepath.Join(*stateDir, "fleet-credential.json"),
 		Store:          fleetStore{cfg},
 		Version:        version,
@@ -802,4 +806,37 @@ type fetchFunc func(ctx context.Context, name string, w io.Writer) error
 
 func (f fetchFunc) Download(ctx context.Context, name string, w io.Writer) error {
 	return f(ctx, name, w)
+}
+
+// fleetSound is the room's sound for the orchestrator: the output, the
+// volume, and the loudest moment since about the last heartbeat. Asking
+// keeps the meter listening while the room reports to an orchestrator.
+func fleetSound(snd *audio.Manager, meter *audio.Meter) *fleetapi.Sound {
+	if snd == nil {
+		return nil
+	}
+	st := snd.Status()
+	out := &fleetapi.Sound{Volume: st.Volume, Error: st.Error}
+	chosen := ""
+	for _, o := range st.Outputs {
+		if o.Current {
+			out.Output = o.Label
+		}
+		if o.Key == st.Chosen {
+			chosen = o.Label
+		}
+	}
+	if st.Chosen != "" {
+		out.Chosen, out.Missing = chosen, chosen == ""
+		if chosen == "" {
+			out.Chosen = st.Chosen[strings.LastIndexAny(st.Chosen, ":/")+1:]
+		}
+	}
+	if meter != nil {
+		const window = 30 * time.Second
+		if p, ok := meter.Recent(window, 75*time.Second); ok {
+			out.Peak, out.PeakSeconds = &p, int(window/time.Second)
+		}
+	}
+	return out
 }

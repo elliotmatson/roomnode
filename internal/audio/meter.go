@@ -41,6 +41,8 @@ type Meter struct {
 	level   Level
 	at      time.Time // when level was measured
 	asked   time.Time
+	keep    time.Time         // Recent keeps the capture running until then
+	seconds map[int64]float64 // loudest peak (either channel) in each second
 	running bool
 	failed  time.Time // last failure; retried after meterRetry
 }
@@ -69,10 +71,39 @@ func (m *Meter) Level() Level {
 	return l
 }
 
+// Recent returns the loudest peak (dBFS, either channel) in the last
+// window, and false when nothing was measured then. It starts the capture
+// and keeps it running for keep, so a caller asking every 30 seconds
+// keeps the meter on.
+func (m *Meter) Recent(window, keep time.Duration) (float64, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	if k := now.Add(keep); k.After(m.keep) {
+		m.keep = k
+	}
+	if !m.running && now.Sub(m.failed) >= meterRetry {
+		m.running = true
+		go m.run()
+	}
+	from := now.Add(-window).Unix()
+	peak, ok := Floor, false
+	for s, p := range m.seconds {
+		if s < now.Add(-time.Minute*5).Unix() {
+			delete(m.seconds, s)
+			continue
+		}
+		if s >= from {
+			peak, ok = max(peak, p), true
+		}
+	}
+	return peak, ok
+}
+
 func (m *Meter) idle() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return time.Since(m.asked) > meterIdle
+	return time.Since(m.asked) > meterIdle && time.Now().After(m.keep)
 }
 
 func (m *Meter) run() {
@@ -142,6 +173,13 @@ func (m *Meter) capture(ctx context.Context, cancel func()) error {
 			m.mu.Lock()
 			m.level = Level{Left: dBFS(peakL), Right: dBFS(peakR), Live: true}
 			m.at = time.Now()
+			if m.seconds == nil {
+				m.seconds = map[int64]float64{}
+			}
+			sec := m.at.Unix()
+			if p, ok := m.seconds[sec]; !ok || max(m.level.Left, m.level.Right) > p {
+				m.seconds[sec] = max(m.level.Left, m.level.Right)
+			}
 			m.mu.Unlock()
 			peakL, peakR, n = 0, 0, 0
 		}

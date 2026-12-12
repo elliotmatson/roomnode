@@ -17,6 +17,7 @@ import (
 	"html/template"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -321,6 +322,9 @@ type deviceView struct {
 	// PresProblems counts what stops its presentations playing as they
 	// should.
 	PresProblems int
+	// Sound is the room's output, volume and recent level in one line;
+	// SoundProblem says what's wrong with it ("" when nothing is).
+	Sound, SoundDot, SoundProblem string
 }
 
 func (s *Server) view(d fleetapi.Device) deviceView {
@@ -349,7 +353,42 @@ func (s *Server) view(d fleetapi.Device) deviceView {
 	if p := d.Presentation; p != nil {
 		v.PresProblems = len(p.Problems)
 	}
+	v.Sound, v.SoundDot, v.SoundProblem = soundView(d.Sound)
 	return v
+}
+
+// soundView sums up a room's sound: "HDMI · 80% · peak −18 dB", with a
+// dot, and the problem if there is one.
+func soundView(s *fleetapi.Sound) (line, dot, problem string) {
+	if s == nil {
+		return "", "", ""
+	}
+	switch {
+	case s.Missing:
+		problem = s.Chosen + " isn't connected"
+	case s.Error != "":
+		problem = s.Error
+	case s.Output == "":
+		problem = "No sound output"
+	}
+	parts := []string{}
+	if s.Output != "" {
+		parts = append(parts, s.Output)
+	}
+	parts = append(parts, fmt.Sprintf("%d%%", s.Volume))
+	dot = "ok"
+	switch {
+	case s.Peak == nil:
+	case *s.Peak <= fleetapi.SoundFloor:
+		parts = append(parts, "silent")
+	default:
+		parts = append(parts, "peak "+strings.Replace(fmt.Sprintf("%d dB", int(math.Round(*s.Peak))), "-", "−", 1))
+	}
+	if problem != "" {
+		dot = "bad"
+		parts = append([]string{problem}, parts...)
+	}
+	return strings.Join(parts, " · "), dot, problem
 }
 
 func deviceName(d fleetapi.Device) string {

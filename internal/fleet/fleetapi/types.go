@@ -76,7 +76,28 @@ type Status struct {
 	// Presentation is what the orchestrator's presentation plays now and
 	// next by its schedule; nil when the room has none.
 	Presentation *PresentationStatus `json:"presentation,omitempty"`
+	// Sound is the room's sound output and level; nil from older rooms
+	// and rooms without sound.
+	Sound *Sound `json:"sound,omitempty"`
 }
+
+// Sound is where a room's sound goes and how loud it was lately.
+type Sound struct {
+	Output string `json:"output,omitempty"` // the output sound goes to now ("" for none)
+	// Chosen is the output picked in settings ("" for Automatic); Missing
+	// means it isn't there (unplugged, or the TV is off).
+	Chosen  string `json:"chosen,omitempty"`
+	Missing bool   `json:"missing,omitempty"`
+	Volume  int    `json:"volume"`
+	// Peak is the loudest moment in the last PeakSeconds, in dBFS (0 is
+	// full scale, SoundFloor or below is silence); nil when not measured.
+	Peak        *float64 `json:"peak,omitempty"`
+	PeakSeconds int      `json:"peak_seconds,omitempty"`
+	Error       string   `json:"error,omitempty"`
+}
+
+// SoundFloor is the quietest level a room measures.
+const SoundFloor = -60.0
 
 // PresentationStatus is a room's presentation, now and next.
 type PresentationStatus struct {

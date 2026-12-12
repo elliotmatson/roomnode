@@ -49,6 +49,11 @@ tick box. Unticked means "leave it to the other levels"; ticked means "set it
 here". Only what's ticked is sent; everything else on each room stays as it
 was. A room's page lists the profiles it gets.
 
+**Sound output** and **Volume** (under Display, Output) can be set this way
+too. Sound outputs are named after the hardware, so a profile's choice suits
+rooms with the same kind of device; a room without that output plays through
+its own and shows the problem (below).
+
 ## Presentations
 
 A presentation is a loop of slides that rooms play on their own: pictures
@@ -143,6 +148,9 @@ On a device's page in the orchestrator:
   device. Both ask before they go ahead.
 - The preview shows what's on the screen. If no TV is connected, it says
   **No screen connected**.
+- **Sound**: the output sound goes to, the volume, and the loudest moment in
+  the last 30 seconds (or **silent**). If the chosen output isn't there, the
+  line says so and the room gets a red **Sound** mark in the room list.
 <!-- TODO: confirm after merge (Identify and preview wording) -->
 
 ## Remote links

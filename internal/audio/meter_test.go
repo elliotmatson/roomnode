@@ -89,3 +89,34 @@ func TestDBFS(t *testing.T) {
 		}
 	}
 }
+
+func TestMeterRecent(t *testing.T) {
+	oldIdle, oldWindow := meterIdle, meterWindow
+	meterIdle, meterWindow = 50*time.Millisecond, 100
+	t.Cleanup(func() { meterIdle, meterWindow = oldIdle, oldWindow })
+
+	var stops atomic.Int32
+	pr, pw := io.Pipe()
+	m := &Meter{Capture: func(ctx context.Context) (io.ReadCloser, func() error, error) {
+		go func() { <-ctx.Done(); pr.CloseWithError(ctx.Err()) }()
+		return pr, func() error { stops.Add(1); return nil }, nil
+	}}
+	if _, ok := m.Recent(30*time.Second, 400*time.Millisecond); ok {
+		t.Error("a peak before any samples")
+	}
+	go func() {
+		frames(pw, 100, 3277, 0)  // -20 dB
+		frames(pw, 100, 16384, 0) // -6 dB
+		frames(pw, 100, 328, 0)   // -40 dB
+	}()
+	waitFor(t, "a peak", func() bool { p, ok := m.Recent(30*time.Second, 400*time.Millisecond); return ok && p == -6 })
+	// Kept running past meterIdle, until keep runs out.
+	time.Sleep(200 * time.Millisecond)
+	if stops.Load() != 0 {
+		t.Error("stopped while kept")
+	}
+	waitFor(t, "the capture to stop", func() bool { return stops.Load() == 1 })
+	if p, ok := m.Recent(0, 0); ok {
+		t.Errorf("an empty window gave %v", p)
+	}
+}

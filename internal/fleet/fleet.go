@@ -115,6 +115,7 @@ type Options struct {
 	Screen        func() fleetapi.Screen // live on-screen detail (connected, resolution, AirPlay)
 	ListSources   func() []fleetapi.Source
 	Presentation  func() *fleetapi.PresentationStatus
+	Sound         func() *fleetapi.Sound
 
 	// Remote control from the orchestrator (command channel). Any may be
 	// nil; the device then reports it can't do that and the orchestrator
@@ -668,6 +669,9 @@ func (c *Client) status() fleetapi.Status {
 	}
 	if c.opts.Presentation != nil {
 		st.Presentation = c.opts.Presentation()
+	}
+	if c.opts.Sound != nil {
+		st.Sound = c.opts.Sound()
 	}
 	st.Capabilities = c.capabilities()
 	return st

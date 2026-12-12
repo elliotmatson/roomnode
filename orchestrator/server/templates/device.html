@@ -51,6 +51,9 @@
       {{- else}}{{with $d.Screen}}
       <dt>Signal</dt><dd>{{if .Connected}}<span class="rn-dot ok"></span> OK{{if .Resolution}} · {{.Resolution}}{{end}}{{if .FrameRate}} @ {{.FrameRate}}{{end}}{{else}}<span class="rn-dot bad"></span> No signal{{end}}</dd>
       {{- end}}{{end}}
+      {{- if $d.Sound}}
+      <dt>Sound</dt><dd><span class="rn-dot {{$d.SoundDot}}"></span> {{$d.Sound}}</dd>
+      {{- end}}
       {{- with $d.Screen}}{{if .AirPlay}}
       <dt>AirPlay</dt><dd><span class="rn-dot {{addonDot .AirPlay}}"></span> {{.AirPlay}}</dd>
       {{- end}}{{end}}
