@@ -184,6 +184,18 @@ func TestInstallRefusesBadDownloads(t *testing.T) {
 		"not gzip":    {[]byte("plain text"), nil, "gzip"},
 		"no arch":     {good, func(r *Release) { delete(r.Assets, "amd64") }, "no download for amd64"},
 		"dir as file": {tarGz(t, companionTree(member{name: "companion-x64/resources", body: "x"})), nil, "both a directory"},
+		// s resolves to the top, which is fine; t is lexically inside but
+		// goes up through s.
+		"link chain": {tarGz(t, companionTree(
+			member{name: "companion-x64/a/b/c/d/e/f/g/h/s", typ: tar.TypeSymlink, link: "../../../../../../../.."},
+			member{name: "companion-x64/a/b/c/d/e/f/g/h/t", typ: tar.TypeSymlink, link: "s/../../../../../../../../../etc/hosts"})), nil, "leaves the archive"},
+		// The same, t first: it only escapes once s exists.
+		"link chain reversed": {tarGz(t, companionTree(
+			member{name: "companion-x64/a/b/c/d/e/f/g/h/t", typ: tar.TypeSymlink, link: "s/../../../../../../../../../etc/hosts"},
+			member{name: "companion-x64/a/b/c/d/e/f/g/h/s", typ: tar.TypeSymlink, link: "../../../../../../../.."})), nil, "leaves the archive"},
+		"link to link": {tarGz(t, companionTree(
+			member{name: "companion-x64/a/up", typ: tar.TypeSymlink, link: ".."},
+			member{name: "companion-x64/b", typ: tar.TypeSymlink, link: "a/up/.."})), nil, "leaves the archive"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -266,12 +278,16 @@ func TestUnpackAsar(t *testing.T) {
 			"alias.js":    map[string]any{"link": "dist/main.js"},
 		}},
 	}}
-	arch := filepath.Join(dir, "app.asar")
-	if err := os.WriteFile(arch, asar(t, hdr, "{}hello"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "app.asar"), asar(t, hdr, "{}hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	src, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
 	out := filepath.Join(dir, "out")
-	if err := unpackAsar(arch, unpacked, out, &unpackLimits{bytes: 1 << 20, files: 100}); err != nil {
+	if err := unpackAsar(src, "app.asar", "app.asar.unpacked", out, &unpackLimits{bytes: 1 << 20, files: 100}); err != nil {
 		t.Fatal(err)
 	}
 	for f, want := range map[string]string{"package.json": "{}", "dist/main.js": "hello", "dist/native.node": "NATIVE", "dist/alias.js": "hello"} {
@@ -283,19 +299,114 @@ func TestUnpackAsar(t *testing.T) {
 		t.Errorf("main.js mode %v", fi.Mode())
 	}
 
+	// "Unpacked" files that are links out of the download, or under one.
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(unpacked, "abs.node")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(secret), filepath.Join(unpacked, "outdir")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("dist/native.node", filepath.Join(unpacked, "rel.node")); err != nil {
+		t.Fatal(err)
+	}
+
 	bad := map[string]any{
-		"name":   map[string]any{"files": map[string]any{"../x": map[string]any{"size": 1, "offset": "0"}}},
-		"offset": map[string]any{"files": map[string]any{"x": map[string]any{"size": 100, "offset": "0"}}},
-		"link":   map[string]any{"files": map[string]any{"x": map[string]any{"link": "../../etc/passwd"}}},
-		"neg":    map[string]any{"files": map[string]any{"x": map[string]any{"size": -1, "offset": "0"}}},
+		"name":     map[string]any{"files": map[string]any{"../x": map[string]any{"size": 1, "offset": "0"}}},
+		"offset":   map[string]any{"files": map[string]any{"x": map[string]any{"size": 100, "offset": "0"}}},
+		"link":     map[string]any{"files": map[string]any{"x": map[string]any{"link": "../../etc/passwd"}}},
+		"neg":      map[string]any{"files": map[string]any{"x": map[string]any{"size": -1, "offset": "0"}}},
+		"abs.node": map[string]any{"files": map[string]any{"abs.node": map[string]any{"size": 6, "unpacked": true}}},
+		"outdir":   map[string]any{"files": map[string]any{"outdir": map[string]any{"files": map[string]any{"secret": map[string]any{"size": 6, "unpacked": true}}}}},
+		"rel.node": map[string]any{"files": map[string]any{"rel.node": map[string]any{"size": 6, "unpacked": true}}},
 	}
 	for name, h := range bad {
-		a := filepath.Join(dir, name+".asar")
-		if err := os.WriteFile(a, asar(t, h, "{}hello"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name+".asar"), asar(t, h, "{}hello"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := unpackAsar(a, unpacked, filepath.Join(dir, "out-"+name), &unpackLimits{bytes: 1 << 20, files: 100}); err == nil {
+		o := filepath.Join(dir, "out-"+name)
+		if err := unpackAsar(src, name+".asar", "app.asar.unpacked", o, &unpackLimits{bytes: 1 << 20, files: 100}); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+		filepath.WalkDir(o, func(p string, d os.DirEntry, err error) error {
+			if b, _ := os.ReadFile(p); string(b) == "SECRET" {
+				t.Errorf("%s: copied %s", name, p)
+			}
+			return nil
+		})
+	}
+	// The archive itself may not be a link either.
+	if err := os.Symlink(secret, filepath.Join(dir, "evil.asar")); err != nil {
+		t.Fatal(err)
+	}
+	if err := unpackAsar(src, "evil.asar", "app.asar.unpacked", filepath.Join(dir, "out-evil"), &unpackLimits{bytes: 1 << 20, files: 100}); err == nil {
+		t.Error("read the archive through a link")
+	}
+}
+
+// A link that stays inside the download can leave the install once the
+// satellite layout moves its directory up a level.
+func TestSatelliteLayoutLinks(t *testing.T) {
+	raw := t.TempDir()
+	res := filepath.Join(raw, "resources")
+	if err := os.MkdirAll(filepath.Join(res, "modules"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hdr := map[string]any{"files": map[string]any{"package.json": map[string]any{"size": 2, "offset": "0"}}}
+	if err := os.WriteFile(filepath.Join(res, "app.asar"), asar(t, hdr, "{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../x", filepath.Join(res, "modules", "up")); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if err := os.Mkdir(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := satelliteLayout(raw, out, &unpackLimits{bytes: 1 << 20, files: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTree(out, nil); err == nil || !strings.Contains(err.Error(), "leaves the archive") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestResolveInside(t *testing.T) {
+	dir := t.TempDir()
+	for _, l := range [][2]string{{"a/b/up", ".."}, {"a/b/top", "../.."}, {"a/loop", "loop2"}, {"a/loop2", "loop"}} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(l[0])), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(l[1], filepath.Join(dir, l[0])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, c := range []struct {
+		dir, target string
+		ok          bool
+	}{
+		{"a/b", "up/x", true},
+		{"a/b", "top/a/b/top", true},
+		{"a/b", "up/..", true},
+		{"a/b", "top/..", false},
+		{"a/b", "up/../..", false},
+		{"a/b", "top/a/b/top/..", false},
+		{"", "a/b/up/../..", false},
+		{"", "/etc", false},
+		{"a", "loop", false},
+		{"", "missing/../..", false},
+		{"", "missing/..", true},
+	} {
+		if err := resolveInside(root, c.dir, c.target); (err == nil) != c.ok {
+			t.Errorf("%s -> %s: %v", c.dir, c.target, err)
 		}
 	}
 }

@@ -525,11 +525,8 @@ func (l *LocalInstaller) install(ctx context.Context, r *Release, a Asset, j *in
 			return fmt.Errorf("unpack: %w", err)
 		}
 	}
-	for _, c := range r.Check {
-		// Stat follows links such as node-runtimes/main, which stay in the tree.
-		if fi, err := os.Stat(filepath.Join(tree, c)); err != nil || !fi.Mode().IsRegular() {
-			return fmt.Errorf("the download has no %s", c)
-		}
+	if err := checkTree(tree, r.Check); err != nil {
+		return fmt.Errorf("unpack: %w", err)
 	}
 
 	final := filepath.Join(dir, r.Version)
@@ -560,6 +557,27 @@ func (l *LocalInstaller) install(ctx context.Context, r *Release, a Asset, j *in
 	for _, e := range ents {
 		if n := e.Name(); e.IsDir() && n != r.Version && buildVersionRe.MatchString(n) {
 			_ = os.RemoveAll(filepath.Join(dir, n))
+		}
+	}
+	return nil
+}
+
+// checkTree checks that every link in tree stays in it (the layout moves
+// directories, so a link that stayed in the archive might not) and that the
+// files in check are there.
+func checkTree(tree string, check []string) error {
+	root, err := os.OpenRoot(tree)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := checkLinks(root); err != nil {
+		return err
+	}
+	for _, c := range check {
+		// Stat follows links such as node-runtimes/main, which stay in the tree.
+		if fi, err := root.Stat(filepath.FromSlash(c)); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("the download has no %s", c)
 		}
 	}
 	return nil
@@ -623,12 +641,12 @@ func cleanRel(name string, strip int) (string, error) {
 
 // noLinkParents refuses rel if any directory on the way from root to it is a
 // symlink, so a member can't be written through a link planted earlier.
-func noLinkParents(root, rel string) error {
-	cur := root
+func noLinkParents(root *os.Root, rel string) error {
+	cur := ""
 	parts := strings.Split(rel, "/")
 	for _, p := range parts[:len(parts)-1] {
 		cur = filepath.Join(cur, p)
-		fi, err := os.Lstat(cur)
+		fi, err := root.Lstat(cur)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -653,6 +671,76 @@ func linkInside(rel, target string) error {
 	return nil
 }
 
+var errLeaves = errors.New("leaves the archive")
+
+// resolveInside follows target from dir (a real directory in the tree, ""
+// for the top) the way the kernel would, through links already in the tree,
+// and fails if it ever goes above the top. A lexical check isn't enough: with
+// s -> ../.., the target s/../x is lexically inside but resolves outside.
+func resolveInside(root *os.Root, dir, target string) error {
+	hops := 0
+	var follow func(cur []string, p string) ([]string, error)
+	follow = func(cur []string, p string) ([]string, error) {
+		if p == "" || path.IsAbs(p) {
+			return nil, errLeaves
+		}
+		for _, c := range strings.Split(p, "/") {
+			switch c {
+			case "", ".":
+				continue
+			case "..":
+				if len(cur) == 0 {
+					return nil, errLeaves
+				}
+				cur = cur[:len(cur)-1]
+				continue
+			}
+			next := append(cur[:len(cur):len(cur)], c)
+			fi, err := root.Lstat(filepath.Join(next...))
+			if err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+				// Missing (a link made later is checked by checkLinks) or
+				// not a link.
+				cur = next
+				continue
+			}
+			if hops++; hops > 40 {
+				return nil, errors.New("too many levels of links")
+			}
+			t, err := root.Readlink(filepath.Join(next...))
+			if err != nil {
+				return nil, err
+			}
+			if cur, err = follow(cur, t); err != nil {
+				return nil, err
+			}
+		}
+		return cur, nil
+	}
+	var start []string
+	if dir != "" && dir != "." {
+		start = strings.Split(dir, "/")
+	}
+	_, err := follow(start, target)
+	return err
+}
+
+// checkLinks checks every symlink under root with resolveInside.
+func checkLinks(root *os.Root) error {
+	return fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.Type()&fs.ModeSymlink == 0 {
+			return err
+		}
+		t, err := root.Readlink(filepath.FromSlash(p))
+		if err != nil {
+			return err
+		}
+		if err := resolveInside(root, path.Dir(p), t); err != nil {
+			return fmt.Errorf("link %q -> %q %w", p, t, err)
+		}
+		return nil
+	})
+}
+
 func fileMode(m int64) fs.FileMode {
 	if m&0o111 != 0 {
 		return 0o755
@@ -662,65 +750,69 @@ func fileMode(m int64) fs.FileMode {
 
 // writeMember creates dst/rel from r (at most size bytes). It never follows
 // a symlink, drops setuid/setgid bits and owners, and counts against lim.
-func writeMember(dst, rel string, r io.Reader, size int64, mode fs.FileMode, lim *unpackLimits) error {
+// All of it goes through root, which no link can lead out of.
+func writeMember(root *os.Root, rel string, r io.Reader, size int64, mode fs.FileMode, lim *unpackLimits) error {
 	if err := lim.file(size); err != nil {
 		return err
 	}
-	if err := noLinkParents(dst, rel); err != nil {
+	if err := noLinkParents(root, rel); err != nil {
 		return err
 	}
-	p := filepath.Join(dst, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	p := filepath.FromSlash(rel)
+	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	if fi, err := os.Lstat(p); err == nil {
+	if fi, err := root.Lstat(p); err == nil {
 		if fi.IsDir() {
 			return fmt.Errorf("%q is both a directory and a file", rel)
 		}
-		if err := os.Remove(p); err != nil {
+		if err := root.Remove(p); err != nil {
 			return err
 		}
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	f, err := root.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	n, err := io.Copy(f, io.LimitReader(r, size+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
 	if err == nil && n != size {
 		err = fmt.Errorf("%q is %d bytes, expected %d", rel, n, size)
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = f.Chmod(mode) // the umask may have taken bits off
 	}
-	return os.Chmod(p, mode) // the umask may have taken bits off
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
-func writeLink(dst, rel, target string, lim *unpackLimits) error {
+func writeLink(root *os.Root, rel, target string, lim *unpackLimits) error {
 	if err := lim.file(0); err != nil {
 		return err
 	}
 	if err := linkInside(rel, target); err != nil {
 		return err
 	}
-	if err := noLinkParents(dst, rel); err != nil {
+	if err := noLinkParents(root, rel); err != nil {
 		return err
 	}
-	p := filepath.Join(dst, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := resolveInside(root, path.Dir(rel), target); err != nil {
+		return fmt.Errorf("link %q -> %q %w", rel, target, err)
+	}
+	p := filepath.FromSlash(rel)
+	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	if fi, err := os.Lstat(p); err == nil {
+	if fi, err := root.Lstat(p); err == nil {
 		if fi.IsDir() {
 			return fmt.Errorf("%q is both a directory and a link", rel)
 		}
-		if err := os.Remove(p); err != nil {
+		if err := root.Remove(p); err != nil {
 			return err
 		}
 	}
-	return os.Symlink(target, p)
+	return root.Symlink(target, p)
 }
 
 // unpackTarGz unpacks a gzip'd tar into dst, which must exist. Only regular
@@ -731,6 +823,11 @@ func unpackTarGz(ctx context.Context, r io.Reader, dst string, strip int, lim *u
 	if err != nil {
 		return fmt.Errorf("not a gzip archive: %w", err)
 	}
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	tr := tar.NewReader(gz)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -738,7 +835,7 @@ func unpackTarGz(ctx context.Context, r io.Reader, dst string, strip int, lim *u
 		}
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			return checkLinks(root)
 		}
 		if err != nil {
 			return err
@@ -755,21 +852,21 @@ func unpackTarGz(ctx context.Context, r io.Reader, dst string, strip int, lim *u
 			if err := lim.file(0); err != nil {
 				return err
 			}
-			if err := noLinkParents(dst, rel+"/x"); err != nil {
+			if err := noLinkParents(root, rel+"/x"); err != nil {
 				return err
 			}
-			if err := os.MkdirAll(filepath.Join(dst, filepath.FromSlash(rel)), 0o755); err != nil {
+			if err := root.MkdirAll(filepath.FromSlash(rel), 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
 			if h.Size < 0 {
 				return fmt.Errorf("bad size for %q", rel)
 			}
-			if err := writeMember(dst, rel, tr, h.Size, fileMode(h.Mode), lim); err != nil {
+			if err := writeMember(root, rel, tr, h.Size, fileMode(h.Mode), lim); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
-			if err := writeLink(dst, rel, h.Linkname, lim); err != nil {
+			if err := writeLink(root, rel, h.Linkname, lim); err != nil {
 				return err
 			}
 		case tar.TypeXGlobalHeader:
@@ -786,10 +883,15 @@ func unpackTarGz(ctx context.Context, r io.Reader, dst string, strip int, lim *u
 // unpacked from resources/app.asar as satellite/, with webui/dist, modules,
 // assets and node-runtimes beside it. The Electron binary isn't used.
 func satelliteLayout(raw, out string, lim *unpackLimits) error {
-	res := filepath.Join(raw, "resources")
-	if err := unpackAsar(filepath.Join(res, "app.asar"), filepath.Join(res, "app.asar.unpacked"), filepath.Join(out, "satellite"), lim); err != nil {
+	rawRoot, err := os.OpenRoot(raw)
+	if err != nil {
 		return err
 	}
+	defer rawRoot.Close()
+	if err := unpackAsar(rawRoot, "resources/app.asar", "resources/app.asar.unpacked", filepath.Join(out, "satellite"), lim); err != nil {
+		return err
+	}
+	res := filepath.Join(raw, "resources")
 	moves := []struct{ from, to string }{
 		{"webui", "webui/dist"},
 		{"node-runtimes", "node-runtimes"},
@@ -797,6 +899,9 @@ func satelliteLayout(raw, out string, lim *unpackLimits) error {
 		{"modules", "modules"},
 	}
 	for _, m := range moves {
+		if err := noLinkParents(rawRoot, "resources/"+m.from); err != nil {
+			return err
+		}
 		src := filepath.Join(res, m.from)
 		fi, err := os.Lstat(src)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -833,10 +938,12 @@ const maxAsarHeader = 64 << 20
 
 // unpackAsar extracts an Electron asar archive into dst (created), taking
 // files marked "unpacked" from unpackedDir, with the same rules as tar.
-func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
-	f, err := os.Open(archive)
+// archive and unpackedDir are slash paths read through src, so no link in
+// the download can make it read a file from outside it.
+func unpackAsar(src *os.Root, archive, unpackedDir, dst string, lim *unpackLimits) error {
+	f, err := openRegular(src, archive)
 	if err != nil {
-		return err
+		return fmt.Errorf("asar: %w", err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
@@ -858,14 +965,19 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 	if _, err := io.ReadFull(f, js); err != nil {
 		return fmt.Errorf("asar: %w", err)
 	}
-	var root asarEntry
-	if err := json.Unmarshal(js, &root); err != nil {
+	var hdrRoot asarEntry
+	if err := json.Unmarshal(js, &hdrRoot); err != nil {
 		return fmt.Errorf("asar header: %w", err)
 	}
 	base := 8 + pickle
 	if err := os.Mkdir(dst, 0o755); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dst)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	var walk func(e *asarEntry, rel string, depth int) error
 	walk = func(e *asarEntry, rel string, depth int) error {
 		if depth > 64 {
@@ -884,10 +996,10 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 				if err := lim.file(0); err != nil {
 					return err
 				}
-				if err := noLinkParents(dst, r+"/x"); err != nil {
+				if err := noLinkParents(root, r+"/x"); err != nil {
 					return err
 				}
-				if err := os.MkdirAll(filepath.Join(dst, filepath.FromSlash(r)), 0o755); err != nil {
+				if err := root.MkdirAll(filepath.FromSlash(r), 0o755); err != nil {
 					return err
 				}
 				if err := walk(c, r, depth+1); err != nil {
@@ -903,7 +1015,7 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 				if err != nil {
 					return err
 				}
-				if err := writeLink(dst, r, filepath.ToSlash(target), lim); err != nil {
+				if err := writeLink(root, r, filepath.ToSlash(target), lim); err != nil {
 					return err
 				}
 			case c.Size != nil:
@@ -916,23 +1028,17 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 					return fmt.Errorf("asar: bad size for %q", r)
 				}
 				if c.Unpacked {
-					src, err := cleanRel(r, 0)
+					rel, err := cleanRel(r, 0)
 					if err != nil {
 						return err
 					}
-					if err := noLinkParents(unpackedDir, src); err != nil {
-						return err
-					}
-					sf, err := os.Open(filepath.Join(unpackedDir, filepath.FromSlash(src)))
+					sf, err := openRegular(src, unpackedDir+"/"+rel)
 					if err != nil {
 						return fmt.Errorf("asar: unpacked file: %w", err)
 					}
 					sfi, err := sf.Stat()
-					if err == nil && !sfi.Mode().IsRegular() {
-						err = fmt.Errorf("asar: unpacked %q is not a regular file", r)
-					}
 					if err == nil {
-						err = writeMember(dst, r, sf, sfi.Size(), mode, lim)
+						err = writeMember(root, r, sf, sfi.Size(), mode, lim)
 					}
 					sf.Close()
 					if err != nil {
@@ -944,7 +1050,7 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 				if _, err := fmt.Sscan(c.Offset, &off); err != nil || off < 0 || base+off+size > fi.Size() {
 					return fmt.Errorf("asar: bad offset for %q", r)
 				}
-				if err := writeMember(dst, r, io.NewSectionReader(f, base+off, size), size, mode, lim); err != nil {
+				if err := writeMember(root, r, io.NewSectionReader(f, base+off, size), size, mode, lim); err != nil {
 					return err
 				}
 			default:
@@ -953,5 +1059,31 @@ func unpackAsar(archive, unpackedDir, dst string, lim *unpackLimits) error {
 		}
 		return nil
 	}
-	return walk(&root, "", 0)
+	if err := walk(&hdrRoot, "", 0); err != nil {
+		return err
+	}
+	return checkLinks(root)
+}
+
+// openRegular opens the regular file at rel (a slash path) under root. No
+// directory on the way and not the file itself may be a link.
+func openRegular(root *os.Root, rel string) (*os.File, error) {
+	if err := noLinkParents(root, rel); err != nil {
+		return nil, err
+	}
+	p := filepath.FromSlash(rel)
+	if fi, err := root.Lstat(p); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", rel)
+	}
+	f, err := root.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%q is not a regular file", rel)
+	}
+	return f, nil
 }
