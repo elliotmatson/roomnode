@@ -19,6 +19,17 @@ import (
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
+// Hijack clears the server's timeouts, and the socket only writes when the
+// source changes, so without its own a client that vanished (power cut,
+// cable pulled) would hold one of MaxStatusClients for good. So: a ping
+// every pingEvery, and a client that sends nothing (not even the pong
+// every client owes a ping, RFC 6455 5.5.2) for readWait is gone. Vars so
+// tests can shorten them.
+var (
+	pingEvery = 30 * time.Second
+	readWait  = 2*pingEvery + 10*time.Second
+)
+
 // MaxStatusClients caps open status sockets; more are refused with 503.
 const MaxStatusClients = 32
 
@@ -45,27 +56,36 @@ func (s *Server) Status() http.Handler {
 		defer unsubscribe()
 
 		closed := make(chan struct{})
-		go func() { // drain client frames until it goes away
-			_, _ = io.Copy(io.Discard, rw)
+		go func() { // drain client frames until it goes away or goes quiet
+			_, _ = io.Copy(io.Discard, &aliveReader{conn: conn, r: rw.Reader})
 			close(closed)
 		}()
 
-		send := func(v any) error {
-			b, _ := json.Marshal(v)
+		write := func(frame func(io.Writer) error) error {
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-			if err := writeTextFrame(rw.Writer, b); err != nil {
+			if err := frame(rw.Writer); err != nil {
 				return err
 			}
 			return rw.Flush()
+		}
+		send := func(v any) error {
+			b, _ := json.Marshal(v)
+			return write(func(w io.Writer) error { return writeTextFrame(w, b) })
 		}
 
 		if err := send(statusMessage(s.mgr.Status())); err != nil {
 			return
 		}
+		ping := time.NewTicker(pingEvery)
+		defer ping.Stop()
 		for {
 			select {
 			case st, ok := <-updates:
 				if !ok || send(statusMessage(st)) != nil {
+					return
+				}
+			case <-ping.C:
+				if write(writePingFrame) != nil {
 					return
 				}
 			case <-closed:
@@ -106,11 +126,34 @@ func upgrade(w http.ResponseWriter, r *http.Request) (net.Conn, *bufio.ReadWrite
 	if err == nil {
 		err = rw.Flush()
 	}
+	if err == nil {
+		err = conn.SetReadDeadline(time.Now().Add(readWait))
+	}
 	if err != nil {
 		conn.Close()
 		return nil, nil, err
 	}
 	return conn, rw, nil
+}
+
+// aliveReader reads from the client, giving it readWait more after
+// anything it sends.
+type aliveReader struct {
+	conn net.Conn
+	r    io.Reader
+}
+
+func (a *aliveReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		_ = a.conn.SetReadDeadline(time.Now().Add(readWait))
+	}
+	return n, err
+}
+
+func writePingFrame(w io.Writer) error {
+	_, err := w.Write([]byte{0x89, 0}) // FIN + ping, no payload
+	return err
 }
 
 func writeTextFrame(w io.Writer, payload []byte) error {
