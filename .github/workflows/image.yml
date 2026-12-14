@@ -13,7 +13,8 @@ name: image
 #   RAUC_SIGNING_KEY   PEM private key for RAUC_SIGNING_CERT
 #   RAUC_KEYRING       PEM CA certificate(s) baked into images as the trusted
 #                      keyring (public, but kept next to the key it matches)
-# Without them (forks, pull requests) the job generates throwaway dev keys,
+# Without them, and for pull requests and manual runs on any branch but
+# main, the job generates throwaway dev keys,
 # and the artifacts are named "-devkeys" so nobody flashes them in a room.
 # Tag builds refuse to run without real keys.
 
@@ -50,7 +51,9 @@ jobs:
           - target: nuc
             runner: ubuntu-24.04
     env:
-      HAVE_KEYS: ${{ secrets.RAUC_SIGNING_KEY != '' && secrets.RAUC_SIGNING_CERT != '' && secrets.RAUC_KEYRING != '' }}
+      # The real signing key only for release tags and manual runs on main:
+      # never pull requests or other branches, whose code isn't reviewed.
+      HAVE_KEYS: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && secrets.RAUC_SIGNING_KEY != '' && secrets.RAUC_SIGNING_CERT != '' && secrets.RAUC_KEYRING != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +66,7 @@ jobs:
       - name: Refresh apt index
         run: sudo apt-get update
 
-      - uses: systemd/mkosi@v25.3
+      - uses: systemd/mkosi@54c625c380ef5500f17460981a3c67b109b6a847 # v25.3
 
       - name: host tools
         run: |
@@ -217,7 +220,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           generate_release_notes: true
@@ -228,7 +231,7 @@ jobs:
           make_latest: ${{ !contains(github.ref_name, '-') }}
 
   test-release:
-    if: github.event_name == 'workflow_dispatch' && inputs.test_release
+    if: github.event_name == 'workflow_dispatch' && inputs.test_release && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     permissions:
