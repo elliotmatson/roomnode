@@ -20,15 +20,20 @@ slot=$(sed -n 's/.*rauc\.slot=\([A-Za-z0-9]*\).*/\1/p' /proc/cmdline)
 version=$(. /usr/lib/os-release && echo "${IMAGE_VERSION:-unknown}")
 id="$slot $version"
 
-# x86-64: RAUC updates only the rootfs slots, never the EFI partition, so
-# its grub.cfg stays as installed (an older one has no "splash", say). Once
-# this slot is confirmed, its grub.cfg replaces the EFI partition's. Every
-# grub.cfg keeps the same grubenv contract, so the other slot still boots.
+# x86-64: RAUC updates only the rootfs slots, never the EFI partition. Its
+# grub.cfg is a loader both slots share, so a bad one would break both: it
+# is replaced only when this slot's carries a higher "roomnode-loader"
+# number (an old install's has none, so it gets the loader once). Kernel
+# arguments a release changes live in the slot (boot-args.cfg), not here.
 ESP_CFG=/efi/EFI/BOOT/grub.cfg
 SLOT_CFG=/usr/lib/roomnode/grub.cfg
+loader_version() {
+  v=$(sed -n 's/^# roomnode-loader \([0-9][0-9]*\)$/\1/p' "$1" 2>/dev/null | head -n1)
+  echo "${v:-1}"
+}
 sync_grub_cfg() {
   [ -f "$SLOT_CFG" ] && [ -f "$ESP_CFG" ] || return 0
-  cmp -s "$SLOT_CFG" "$ESP_CFG" && return 0
+  [ "$(loader_version "$SLOT_CFG")" -gt "$(loader_version "$ESP_CFG")" ] || return 0
   if cp "$SLOT_CFG" "$ESP_CFG.new" && sync "$ESP_CFG.new" && mv -f "$ESP_CFG.new" "$ESP_CFG"; then
     sync /efi
     echo "mark-good: updated $ESP_CFG from slot $slot"
