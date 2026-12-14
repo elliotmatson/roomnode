@@ -279,7 +279,7 @@ func (s *Server) Handler() http.Handler {
 	prot.HandleFunc("POST /api/identify", s.apiIdentify)
 	mux.Handle("/", s.o.Auth.Require(prot))
 
-	return s.checkHost(securityHeaders(limitBody(mux)))
+	return s.checkHost(securityHeaders(limitBody(s.longUploads(mux))))
 }
 
 func securityHeaders(h http.Handler) http.Handler {

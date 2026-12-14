@@ -32,11 +32,22 @@ const (
 	startEvery = 5 * time.Second // between codes, so a stranger can't keep the screen busy
 	maxRooms   = 50
 	tokenLen   = 24
+
+	// Pairing needs no login, and a code takes over the screen, so codes
+	// are capped: perIP from one address and allIPs from any, within
+	// startWindow. With PairFor at 2 minutes, a stranger holds the screen
+	// at most 6 minutes in 10 from one address and 20 in an hour from many.
+	startWindow = 10 * time.Minute
+	perIP       = 3
+	allWindow   = time.Hour
+	allIPs      = 10
 )
 
 var (
 	ErrOff       = errors.New("this room doesn't share")
 	ErrBusy      = errors.New("a code was asked for a moment ago; try again in a few seconds")
+	ErrPairing   = errors.New("another room's code is showing; try again when it runs out")
+	ErrTooMany   = errors.New("too many codes were asked for; try again later")
 	ErrNoCode    = errors.New("no code is showing; ask for a new one")
 	ErrWrongCode = errors.New("that code isn't right")
 )
@@ -83,6 +94,13 @@ type Store struct {
 	codeFor   Room
 	wrong     int
 	lastStart time.Time
+	starts    []start // codes shown within allWindow, oldest first
+}
+
+// start is a code shown, and the address that asked for it.
+type start struct {
+	at time.Time
+	ip string
 }
 
 // New loads the store at path ("" keeps nothing), making the room's ID on
@@ -130,22 +148,47 @@ func (s *Store) SetShared(on bool) error {
 	return s.saveLocked()
 }
 
-// Start makes a code for room from, replacing any other.
-func (s *Store) Start(from Room) (string, time.Time, error) {
+// Start shows a code for room from, asked for from address ip. While a
+// code is showing it isn't replaced: the same room gets the same code
+// (and the same end) again, any other is refused with ErrPairing. Codes
+// are capped per address and overall (ErrTooMany).
+func (s *Store) Start(from Room, ip string) (string, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	if s.st.Off {
 		return "", time.Time{}, ErrOff
 	}
+	showing := s.code != "" && now.Before(s.codeEnd)
+	if showing && from.ID != s.codeFor.ID {
+		return "", time.Time{}, ErrPairing
+	}
 	if now.Sub(s.lastStart) < startEvery {
 		return "", time.Time{}, ErrBusy
+	}
+	kept := s.starts[:0]
+	mine := 0
+	for _, st := range s.starts {
+		if now.Sub(st.at) < allWindow {
+			kept = append(kept, st)
+			if st.ip == ip && now.Sub(st.at) < startWindow {
+				mine++
+			}
+		}
+	}
+	s.starts = kept
+	if mine >= perIP || len(s.starts) >= allIPs {
+		return "", time.Time{}, ErrTooMany
+	}
+	s.lastStart = now
+	s.starts = append(s.starts, start{at: now, ip: ip})
+	if showing {
+		return s.code, s.codeEnd, nil
 	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
 	if err != nil {
 		panic(err)
 	}
-	s.lastStart = now
 	s.code, s.codeEnd, s.codeFor, s.wrong = fmt.Sprintf("%06d", n.Int64()), now.Add(PairFor), from, 0
 	return s.code, s.codeEnd, nil
 }

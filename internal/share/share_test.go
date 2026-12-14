@@ -13,11 +13,12 @@ func TestPairing(t *testing.T) {
 	s := New(path)
 	s.SetNow(func() time.Time { return now })
 	hall := Room{ID: "hall", Name: "Hall"}
-	code, _, err := s.Start(hall)
+	const ip = "10.0.0.2"
+	code, _, err := s.Start(hall, ip)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Start(hall); err != ErrBusy {
+	if _, _, err := s.Start(hall, ip); err != ErrBusy {
 		t.Fatalf("a second code at once: %v", err)
 	}
 	if _, err := s.Redeem(Room{ID: "other", Name: "Other"}, code); err != ErrWrongCode {
@@ -35,7 +36,7 @@ func TestPairing(t *testing.T) {
 	}
 	// Five wrong codes cancel it; an old code runs out.
 	now = now.Add(time.Minute)
-	code, _, _ = s.Start(hall)
+	code, _, _ = s.Start(hall, ip)
 	for i := 0; i < pairTries; i++ {
 		s.Redeem(hall, "x")
 	}
@@ -43,19 +44,98 @@ func TestPairing(t *testing.T) {
 		t.Fatalf("after %d wrong codes: %v", pairTries, err)
 	}
 	now = now.Add(time.Minute)
-	code, _, _ = s.Start(hall)
+	code, _, _ = s.Start(hall, ip)
 	now = now.Add(PairFor)
 	if _, err := s.Redeem(hall, code); err != ErrNoCode {
 		t.Fatalf("an old code: %v", err)
 	}
 	s.SetShared(false)
 	now = now.Add(time.Minute)
-	if _, _, err := s.Start(hall); err != ErrOff {
+	if _, _, err := s.Start(hall, ip); err != ErrOff {
 		t.Fatalf("sharing off: %v", err)
 	}
 	s.RemoveReader("hall")
 	if _, ok := s.Reader(tok); ok {
 		t.Fatal("a removed room still reads")
+	}
+}
+
+// A code that's showing isn't replaced, so a stranger can't keep
+// swapping the room name on the screen; a room that asked again gets the
+// same code, and once it runs out anyone may ask.
+func TestPairingNotReplaced(t *testing.T) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	s := New("")
+	s.SetNow(func() time.Time { return now })
+	hall := Room{ID: "hall", Name: "Hall"}
+	code, until, err := s.Start(hall, "10.0.0.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(30 * time.Second)
+	if _, _, err := s.Start(Room{ID: "evil", Name: "Call 555-0100"}, "10.0.0.9"); err != ErrPairing {
+		t.Fatalf("another room while a code shows: %v", err)
+	}
+	if _, from, _, _ := s.Pending(); from != hall {
+		t.Fatalf("the code is now for %+v", from)
+	}
+	again, until2, err := s.Start(hall, "10.0.0.2")
+	if err != nil || again != code || !until2.Equal(until) {
+		t.Fatalf("Hall asking again: %q %v %v (want %q %v)", again, until2, err, code, until)
+	}
+	// It ran out: a room retrying gets a new code.
+	now = until
+	code2, _, err := s.Start(Room{ID: "chapel", Name: "Chapel"}, "10.0.0.3")
+	if err != nil || code2 == "" {
+		t.Fatalf("after the code ran out: %v", err)
+	}
+	if _, from, _, ok := s.Pending(); !ok || from.ID != "chapel" {
+		t.Fatalf("pending: %v %+v", ok, from)
+	}
+}
+
+// Codes are capped per address and overall.
+func TestPairingCaps(t *testing.T) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	s := New("")
+	s.SetNow(func() time.Time { return now })
+	start := func(id, ip string) error {
+		_, _, err := s.Start(Room{ID: id, Name: id}, ip)
+		if err == nil {
+			s.Cancel() // as if it ran out or was cancelled
+		}
+		now = now.Add(startEvery)
+		return err
+	}
+	for i := 0; i < perIP; i++ {
+		if err := start("evil", "10.0.0.9"); err != nil {
+			t.Fatalf("code %d: %v", i+1, err)
+		}
+	}
+	if err := start("evil", "10.0.0.9"); err != ErrTooMany {
+		t.Fatalf("code %d from one address: %v", perIP+1, err)
+	}
+	if err := start("hall", "10.0.0.2"); err != nil {
+		t.Fatalf("another address: %v", err)
+	}
+	now = now.Add(startWindow)
+	if err := start("evil", "10.0.0.9"); err != nil {
+		t.Fatalf("after %v: %v", startWindow, err)
+	}
+	// Overall: many addresses together get allIPs within allWindow.
+	s = New("")
+	s.SetNow(func() time.Time { return now })
+	for i := 0; i < allIPs; i++ {
+		if err := start("r", "10.0.1."+string(rune('a'+i))); err != nil {
+			t.Fatalf("code %d overall: %v", i+1, err)
+		}
+	}
+	if err := start("r", "10.0.2.1"); err != ErrTooMany {
+		t.Fatalf("code %d overall: %v", allIPs+1, err)
+	}
+	now = now.Add(allWindow)
+	if err := start("r", "10.0.2.1"); err != nil {
+		t.Fatalf("after %v: %v", allWindow, err)
 	}
 }
 

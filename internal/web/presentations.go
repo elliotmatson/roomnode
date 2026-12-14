@@ -227,6 +227,7 @@ func (s *Server) presentationExport(w http.ResponseWriter, r *http.Request) {
 			name = p.Name
 		}
 	}
+	longTransfer(w)
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName(name) + ".zip"}))
 	if _, err := s.o.Presentations.Export(id, w); err != nil {
@@ -591,6 +592,7 @@ func (s *Server) presentationMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=86400")
+	longTransfer(w) // videos too
 	http.ServeFile(w, r, path)
 }
 

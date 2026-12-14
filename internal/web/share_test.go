@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -139,5 +141,24 @@ func TestNearbyRooms(t *testing.T) {
 	lobby.postForm(nearbyPath, url.Values{"csrf_token": {lobby.csrf}, "op": {"shared"}})
 	if err := c.StartPair(context.Background(), addr, share.Room{ID: "x", Name: "X"}); err == nil {
 		t.Fatal("Lobby gave a code with sharing off")
+	}
+}
+
+// A stranger can't swap the code on the screen for its own, or keep
+// asking for codes.
+func TestSharePairStartLimits(t *testing.T) {
+	lobby := newShareRoom(t, "Lobby", true, func() []share.Nearby { return nil })
+	addr := strings.TrimPrefix(lobby.srv.URL, "http://")
+	c := &share.Client{}
+	if err := c.StartPair(context.Background(), addr, share.Room{ID: "hall", Name: "Hall"}); err != nil {
+		t.Fatal(err)
+	}
+	err := c.StartPair(context.Background(), addr, share.Room{ID: "evil", Name: "Call 555-0100"})
+	var re *share.RemoteError
+	if !errors.As(err, &re) || re.Status != http.StatusTooManyRequests || !strings.Contains(re.Msg, "pairing with another room") {
+		t.Fatalf("a second room while Hall's code shows: %v", err)
+	}
+	if lobby.shown == "" || !strings.HasSuffix(lobby.shown, " for Hall") {
+		t.Fatalf("the screen shows %q", lobby.shown)
 	}
 }

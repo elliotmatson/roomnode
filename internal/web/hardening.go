@@ -14,7 +14,8 @@ import (
 // NewHTTPServer returns an http.Server for addr with timeouts suited to
 // the dashboard and the device APIs, so slow or idle clients can't hold
 // connections open. Long-lived handlers (the status WebSocket) hijack the
-// connection and set their own deadlines.
+// connection and set their own deadlines; handlers that move large files
+// lengthen theirs (longTransfer).
 func NewHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -25,6 +26,48 @@ func NewHTTPServer(addr string, h http.Handler) *http.Server {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    32 << 10,
 	}
+}
+
+// transferTime is how long one large upload or download may take: a
+// 4 GB bundle over a slow link, in place of the server's ReadTimeout and
+// WriteTimeout.
+const transferTime = 30 * time.Minute
+
+// longTransfer gives the request on w transferTime to read its body and
+// write its answer. Without it the server's ReadTimeout also cancels the
+// request's context once its body has been read.
+func longTransfer(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	end := time.Now().Add(transferTime)
+	_ = rc.SetReadDeadline(end)
+	_ = rc.SetWriteDeadline(end)
+}
+
+// longUpload is a request whose body may be large: pictures, an update
+// bundle, a presentation bundle.
+func longUpload(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodPost:
+		return r.URL.Path == "/media/upload" ||
+			strings.HasPrefix(r.URL.Path, presentationsPath+"/") && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data")
+	case http.MethodPut:
+		return r.URL.Path == "/system/update/bundle" || r.URL.Path == presentationsPath+"/import"
+	}
+	return false
+}
+
+// longUploads lengthens the deadlines of large uploads from a signed-in
+// session. It runs before Require, which reads a multipart body for its
+// CSRF token, so the handler is too late to do it.
+func (s *Server) longUploads(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if longUpload(r) {
+			if _, ok := s.o.Auth.SessionFor(r); ok {
+				longTransfer(w)
+			}
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // LoadOrFail loads stored settings and decides whether the device may

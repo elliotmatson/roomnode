@@ -221,6 +221,7 @@ func (s *Server) phoneMedia(w http.ResponseWriter, r *http.Request, _ phoneCall)
 	remoteui.Headers(w)
 	w.Header().Set("Cache-Control", "private, max-age=3600")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	longTransfer(w)
 	http.ServeFile(w, r, path)
 }
 

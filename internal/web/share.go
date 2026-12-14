@@ -125,13 +125,20 @@ func (s *Server) sharePairStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("bad request"))
 		return
 	}
-	code, until, err := s.o.Share.Store.Start(from)
+	code, until, err := s.o.Share.Store.Start(from, auth.ClientIP(r))
 	switch {
 	case errors.Is(err, share.ErrOff):
 		writeErr(w, http.StatusForbidden, errors.New(s.roomName()+" doesn't share with nearby rooms."))
 		return
 	case errors.Is(err, share.ErrBusy):
 		writeErr(w, http.StatusTooManyRequests, errors.New("Wait a few seconds and try again."))
+		return
+	case errors.Is(err, share.ErrPairing):
+		writeErr(w, http.StatusTooManyRequests, errors.New(s.roomName()+" is pairing with another room. Try again in 2 minutes."))
+		return
+	case errors.Is(err, share.ErrTooMany):
+		s.log.Warn("nearby rooms: too many pairing codes asked for", "for", from.Name, "ip", auth.ClientIP(r))
+		writeErr(w, http.StatusTooManyRequests, errors.New("Too many pairing codes were asked for. Try again later."))
 		return
 	case err != nil:
 		s.internalErr(w, err)
@@ -225,6 +232,7 @@ func (s *Server) sharePresentation(w http.ResponseWriter, r *http.Request, rm sh
 		writeErr(w, http.StatusConflict, errors.New("Not all of its pictures and videos are downloaded yet."))
 		return
 	}
+	longTransfer(w)
 	w.Header().Set("Content-Type", "application/zip")
 	if _, err := s.o.Presentations.Export(id, w); err != nil {
 		s.log.Warn("nearby rooms: presentation copy", "id", id, "err", err)
@@ -261,6 +269,7 @@ func (s *Server) sharePicture(w http.ResponseWriter, r *http.Request, _ share.Ro
 		http.NotFound(w, r)
 		return
 	}
+	longTransfer(w)
 	http.ServeFile(w, r, p)
 }
 
@@ -566,7 +575,9 @@ func (s *Server) nearbyRoomSubmit(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, here+"?"+url.Values{"why": {"Tick what to copy."}}.Encode(), http.StatusSeeOther)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	// Copying takes as long as the downloads do; the answer comes after.
+	longTransfer(w)
+	ctx, cancel := context.WithTimeout(r.Context(), transferTime)
 	defer cancel()
 	var problems []string
 	var offer share.Offer

@@ -20,7 +20,9 @@ func limitBody(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := int64(maxBody)
 		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/media/upload":
+		case r.Method == http.MethodPost && r.URL.Path == "/media/upload",
+			// a presentation's own pictures
+			r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, presentationsPath+"/") && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data"):
 			limit = maxUpload
 		case r.Method == http.MethodPut && r.URL.Path == "/system/update/bundle":
 			limit = osupdate.MaxBundle
@@ -197,6 +199,7 @@ func (s *Server) mediaFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "private, max-age=300")
+	longTransfer(w)
 	http.ServeFile(w, r, p)
 }
 
