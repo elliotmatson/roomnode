@@ -9,7 +9,9 @@
 // Changes need root, so they go through an Applier (roomnode-helper's
 // fixed operations). A new fixed address must be confirmed from the
 // dashboard within ConfirmWithin, or the previous network settings come
-// back, so a typo can't lock everyone out.
+// back, so a typo can't lock everyone out. The settings to go back to are
+// kept in the state directory (network-pending.json) until then, and a
+// restart or reboot before confirming puts them back.
 package sysconf
 
 import (
@@ -106,17 +108,29 @@ type Section struct {
 	// settings were undone (to save them).
 	OnRevert func(Settings)
 
+	// netMu keeps network changes in order; taken before mu.
+	netMu    sync.Mutex
 	mu       sync.Mutex
 	cur      Settings
 	loaded   bool
 	prevNet  Settings // network settings to go back to
 	pending  *time.Timer
 	until    time.Time
+	gen      uint64 // bumped by each network change; a stale apply is dropped
 	lastErr  error
 	applied  map[string]string // port -> PortConfig key last applied
 	scans    map[string][]WiFiNetwork
 	scanned  map[string]time.Time
-	applyNet func(Settings) // replaced in tests
+	applyNet func(Settings) error // replaced in tests
+}
+
+// pendingFile keeps the network settings to go back to while new ones
+// wait to be confirmed, so a restart or reboot can't keep unconfirmed ones.
+const pendingFile = "network-pending.json"
+
+type pendingRecord struct {
+	Previous json.RawMessage `json:"previous"`
+	Deadline time.Time       `json:"deadline"`
 }
 
 var (
@@ -479,14 +493,37 @@ func (v Settings) netKey() string {
 // write the name and time zone files but apply nothing, since the boot
 // script and NetworkManager already have them; later ones apply changes.
 // The Wi-Fi country isn't kept across restarts, so it's set again here.
+//
+// Network settings still waiting to be confirmed when the daemon stopped
+// are undone now, whatever time is left: nobody can confirm them across a
+// reboot, and after a restart the dashboard that would have may be gone.
 func (s *Section) MarkLoaded() {
 	s.mu.Lock()
 	s.loaded = true
+	// NetworkManager has the stored settings, confirmed or not.
 	for n, c := range s.cur.desired(s.scans) {
 		s.applied[n] = c.key()
 	}
+	var undo *Settings
+	if prev, ok := s.readPending(); ok && s.apply != nil {
+		// Set every port involved again: NetworkManager may hold either.
+		for n := range s.applied {
+			s.applied[n] = ""
+		}
+		for n := range prev.desired(s.scans) {
+			s.applied[n] = ""
+		}
+		s.cur.Main, s.cur.Ports = prev.Main, prev.Ports
+		s.gen++
+		v := s.cur.clone()
+		undo = &v
+	}
 	country := s.cur.Country
 	s.mu.Unlock()
+	if undo != nil {
+		s.log.Warn("network settings weren't confirmed before the restart; going back")
+		go s.restore(*undo)
+	}
 	if country != "" && s.apply != nil && hasWiFi() {
 		go s.setCountry(country)
 	}
@@ -531,6 +568,18 @@ func (s *Section) Set(raw json.RawMessage) error {
 		return err
 	}
 	prev, first := s.cur, !s.loaded
+	netChanged := !first && prev.netKey() != next.netKey()
+	if netChanged && s.apply != nil {
+		back := prev
+		if s.pending != nil {
+			back = s.prevNet
+		}
+		// Kept on disk before anything changes, so a restart undoes it.
+		if err := s.writePending(back, time.Now().Add(ConfirmWithin)); err != nil {
+			s.log.Warn("save pending network settings", "err", err)
+			return fmt.Errorf("couldn't save the current network settings to go back to: %w", err)
+		}
+	}
 	s.cur = next
 
 	if first || prev.Name != next.Name || prev.Timezone != next.Timezone {
@@ -553,7 +602,7 @@ func (s *Section) Set(raw json.RawMessage) error {
 	if !first && prev.Country != next.Country && s.apply != nil {
 		go s.setCountry(next.Country)
 	}
-	if !first && prev.netKey() != next.netKey() {
+	if netChanged {
 		if s.apply == nil {
 			s.cur.Main, s.cur.Ports = prev.Main, prev.Ports
 			return errors.New("network settings can't be changed on this device")
@@ -567,22 +616,32 @@ func (s *Section) Set(raw json.RawMessage) error {
 }
 
 // startPendingLocked applies next's network settings shortly and arms the
-// revert timer. Caller holds mu.
+// revert timer. Only the latest change is applied: an earlier one still
+// waiting is dropped. Caller holds mu.
 func (s *Section) startPendingLocked(next Settings) {
 	if s.pending != nil {
 		s.pending.Stop()
 	}
 	s.until = time.Now().Add(ConfirmWithin)
 	s.pending = time.AfterFunc(ConfirmWithin, s.revert)
+	s.gen++
+	gen := s.gen
 	go func() {
 		time.Sleep(ApplyDelay)
-		s.applyNet(next)
+		s.netMu.Lock()
+		defer s.netMu.Unlock()
+		s.mu.Lock()
+		current := s.gen == gen
+		s.mu.Unlock()
+		if current {
+			s.applyNet(next)
+		}
 	}()
 }
 
 // applyNetwork sets the ports whose settings changed since they were
 // last applied.
-func (s *Section) applyNetwork(v Settings) {
+func (s *Section) applyNetwork(v Settings) error {
 	s.mu.Lock()
 	want := v.desired(s.scans)
 	var todo []PortConfig
@@ -619,9 +678,10 @@ func (s *Section) applyNetwork(v Settings) {
 	if err := errors.Join(errs...); err != nil {
 		s.lastErr = fmt.Errorf("couldn't change the network settings: %w", err)
 		s.log.Warn("set ports", "err", err)
-		return
+		return err
 	}
 	s.lastErr = nil
+	return nil
 }
 
 // Confirm keeps new network settings.
@@ -633,6 +693,7 @@ func (s *Section) Confirm() bool {
 	}
 	s.pending.Stop()
 	s.pending = nil
+	s.removePending()
 	s.log.Info("network settings confirmed")
 	return true
 }
@@ -647,13 +708,122 @@ func (s *Section) revert() {
 	s.pending = nil
 	p := s.prevNet.clone()
 	s.cur.Main, s.cur.Ports = p.Main, p.Ports
+	s.gen++ // drop a change not applied yet
 	cur := s.cur.clone()
 	s.mu.Unlock()
 	s.log.Warn("new network settings not confirmed in time; going back")
-	s.applyNet(cur)
+	s.restore(cur)
+}
+
+// restore applies and saves settings that came back, then forgets the
+// pending record, unless applying failed (the next start tries again) or
+// a new change is waiting.
+func (s *Section) restore(cur Settings) {
+	s.netMu.Lock()
+	err := s.applyNet(cur)
+	s.netMu.Unlock()
 	if s.OnRevert != nil {
 		s.OnRevert(cur)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil && s.pending == nil {
+		s.removePending()
+	}
+}
+
+// writePending saves the settings to go back to: temp file, fsync, rename,
+// fsync the directory, so a power cut leaves the old record or the new one.
+// Caller holds mu.
+func (s *Section) writePending(prev Settings, deadline time.Time) error {
+	if s.stateDir == "" {
+		return nil
+	}
+	raw, err := json.Marshal(prev)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(pendingRecord{Previous: raw, Deadline: deadline})
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(s.stateDir, pendingFile)
+	tmp := p + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) // Wi-Fi passwords
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, p)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return syncDir(s.stateDir)
+}
+
+// readPending returns the settings to go back to, if a change was left
+// unconfirmed. Caller holds mu.
+func (s *Section) readPending() (Settings, bool) {
+	if s.stateDir == "" {
+		return Settings{}, false
+	}
+	b, err := os.ReadFile(filepath.Join(s.stateDir, pendingFile))
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			s.log.Warn("read pending network settings", "err", err)
+		}
+		return Settings{}, false
+	}
+	var rec pendingRecord
+	var prev Settings
+	if err := json.Unmarshal(b, &rec); err == nil {
+		err = json.Unmarshal(rec.Previous, &prev)
+	}
+	if err == nil {
+		prev.normalize()
+		err = prev.Validate()
+	}
+	if err != nil {
+		s.log.Warn("pending network settings unreadable; keeping the current ones", "err", err)
+		s.removePending()
+		return Settings{}, false
+	}
+	return prev, true
+}
+
+// removePending forgets the settings to go back to. Caller holds mu.
+func (s *Section) removePending() {
+	if s.stateDir == "" {
+		return
+	}
+	if err := os.Remove(filepath.Join(s.stateDir, pendingFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.log.Warn("remove pending network settings", "err", err)
+		return
+	}
+	if err := syncDir(s.stateDir); err != nil {
+		s.log.Warn("remove pending network settings", "err", err)
+	}
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // writeIdentity writes the files the boot script reads. Caller holds mu.

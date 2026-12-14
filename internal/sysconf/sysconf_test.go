@@ -298,3 +298,109 @@ func TestNoApplier(t *testing.T) {
 		t.Fatal(err, s.Get())
 	}
 }
+
+func pendingExists(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, pendingFile))
+	return err == nil
+}
+
+// Settings left unconfirmed when the daemon stops come back at the next
+// start, and are saved.
+func TestPendingSurvivesRestart(t *testing.T) {
+	withPorts(t)
+	oldC, oldD := ConfirmWithin, ApplyDelay
+	t.Cleanup(func() { ConfirmWithin, ApplyDelay = oldC, oldD })
+	ApplyDelay, ConfirmWithin = 0, time.Hour
+	dir := t.TempDir()
+	ap1 := &fakeApplier{}
+	s := New(dir, ap1, nil)
+	if err := s.Set(json.RawMessage(`{"eno1.ipv4":"static","eno1.address":"10.0.0.5/24"}`)); err != nil {
+		t.Fatal(err)
+	}
+	s.MarkLoaded()
+	if err := s.Set(json.RawMessage(`{"eno1.ipv4":"static","eno1.address":"10.9.9.9/24"}`)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return ap1.netCount() == 1 })
+	if !pendingExists(dir) {
+		t.Fatal("no pending record")
+	}
+	stored, _ := json.Marshal(s.Persist())
+	s.pending.Stop()
+
+	// The restart: the stored (unconfirmed) settings load, then go back.
+	ap := &fakeApplier{}
+	s2 := New(dir, ap, nil)
+	var saved atomic.Value
+	s2.OnRevert = func(v Settings) { saved.Store(v) }
+	if err := s2.Set(stored); err != nil {
+		t.Fatal(err)
+	}
+	s2.MarkLoaded()
+	if p := s2.Persist().(Settings).Ports["eno1"]; p.Address != "10.0.0.5/24" {
+		t.Fatalf("not reverted: %+v", p)
+	}
+	eventually(t, func() bool { return saved.Load() != nil && !pendingExists(dir) })
+	if c := ap.lastNet(); c.Device != "eno1" || c.IPv4.Address != "10.0.0.5/24" {
+		t.Fatalf("%+v", c)
+	}
+	if saved.Load().(Settings).Ports["eno1"].Address != "10.0.0.5/24" {
+		t.Fatal("reverted settings not saved")
+	}
+	if _, ok := s2.Pending(); ok {
+		t.Fatal("still pending")
+	}
+}
+
+func TestConfirmRemovesPending(t *testing.T) {
+	withPorts(t)
+	oldC, oldD := ConfirmWithin, ApplyDelay
+	t.Cleanup(func() { ConfirmWithin, ApplyDelay = oldC, oldD })
+	ApplyDelay, ConfirmWithin = 0, time.Hour
+	dir := t.TempDir()
+	ap1 := &fakeApplier{}
+	s := New(dir, ap1, nil)
+	s.MarkLoaded()
+	if err := s.Set(json.RawMessage(`{"eno1.ipv4":"static","eno1.address":"10.0.0.5/24"}`)); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return ap1.netCount() == 1 })
+	if !pendingExists(dir) {
+		t.Fatal("no pending record")
+	}
+	if !s.Confirm() || pendingExists(dir) {
+		t.Fatal("record kept after confirm")
+	}
+	// A restart now keeps the confirmed settings.
+	stored, _ := json.Marshal(s.Persist())
+	ap := &fakeApplier{}
+	s2 := New(dir, ap, nil)
+	s2.Set(stored)
+	s2.MarkLoaded()
+	time.Sleep(20 * time.Millisecond)
+	if s2.Persist().(Settings).Ports["eno1"].Address != "10.0.0.5/24" || ap.netCount() != 0 {
+		t.Fatalf("%+v %d", s2.Persist(), ap.netCount())
+	}
+}
+
+// Two quick changes: only the later one is applied.
+func TestQuickSetsApplyInOrder(t *testing.T) {
+	withPorts(t)
+	oldC, oldD := ConfirmWithin, ApplyDelay
+	t.Cleanup(func() { ConfirmWithin, ApplyDelay = oldC, oldD })
+	ApplyDelay, ConfirmWithin = 30*time.Millisecond, time.Hour
+	ap := &fakeApplier{}
+	s := New(t.TempDir(), ap, nil)
+	s.MarkLoaded()
+	for _, a := range []string{"10.0.0.5/24", "10.0.0.6/24"} {
+		if err := s.Set(json.RawMessage(`{"eno1.ipv4":"static","eno1.address":"` + a + `"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eventually(t, func() bool { return ap.netCount() >= 1 })
+	time.Sleep(100 * time.Millisecond)
+	if n := ap.netCount(); n != 1 || ap.lastNet().IPv4.Address != "10.0.0.6/24" {
+		t.Fatalf("%d applies, last %+v", n, ap.lastNet())
+	}
+	s.Confirm()
+}
