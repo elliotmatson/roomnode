@@ -69,6 +69,10 @@ func (t *throttle) entry(key string) *throttleEntry {
 func (t *throttle) wait(key string) time.Duration {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.waitLocked(key)
+}
+
+func (t *throttle) waitLocked(key string) time.Duration {
 	e := t.entry(key)
 	if e == nil {
 		return 0
@@ -80,6 +84,10 @@ func (t *throttle) wait(key string) time.Duration {
 func (t *throttle) fail(key string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.failLocked(key)
+}
+
+func (t *throttle) failLocked(key string) {
 	e := t.entry(key)
 	if e == nil {
 		if len(t.keys) >= 10_000 { // bound memory under a spray of addresses
@@ -99,6 +107,15 @@ func (t *throttle) reset(key string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.keys, key)
+}
+
+// forgive takes back one failure, for an attempt that succeeded after all.
+func (t *throttle) forgive(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e := t.entry(key); e != nil && e.fails > 0 {
+		e.fails--
+	}
 }
 
 // loginGuard combines the per-address and fleet-wide throttles.
@@ -123,6 +140,29 @@ func (g *loginGuard) wait(ip string) time.Duration {
 func (g *loginGuard) fail(ip string) {
 	g.perIP.fail(ip)
 	g.global.fail(globalKey)
+}
+
+// begin starts a login attempt from ip: it returns the wait when ip must
+// hold off, else 0 with the attempt already counted as a failure. Counting
+// before the password is checked means requests racing in together can't
+// all see a zero wait; a right password then takes it back with ok.
+func (g *loginGuard) begin(ip string) time.Duration {
+	g.perIP.mu.Lock() // both held, so the check and the count are one step
+	defer g.perIP.mu.Unlock()
+	g.global.mu.Lock()
+	defer g.global.mu.Unlock()
+	if d := max(g.perIP.waitLocked(ip), g.global.waitLocked(globalKey)); d > 0 {
+		return d
+	}
+	g.perIP.failLocked(ip)
+	g.global.failLocked(globalKey)
+	return 0
+}
+
+// ok ends an attempt from begin that had the right password.
+func (g *loginGuard) ok(ip string) {
+	g.perIP.reset(ip)
+	g.global.forgive(globalKey)
 }
 
 func (g *loginGuard) reset(ip string) { g.perIP.reset(ip) }

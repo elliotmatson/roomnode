@@ -213,6 +213,79 @@ func TestThrottleGrowingDelay(t *testing.T) {
 	}
 }
 
+// Attempts racing in together can't all see a zero wait: each is counted
+// when it starts, so no more get evaluated than one after another would.
+func TestThrottleConcurrent(t *testing.T) {
+	now := time.Unix(1000, 0)
+	g := newLoginGuard(func() time.Time { return now })
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	evaluated := 0
+	for range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if g.begin("a") == 0 {
+				mu.Lock()
+				evaluated++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if evaluated != 4 { // 3 free, then one per delay
+		t.Fatalf("%d attempts evaluated at once", evaluated)
+	}
+	now = now.Add(time.Second)
+	if g.begin("a") != 0 || g.begin("a") == 0 {
+		t.Fatal("not one attempt per delay")
+	}
+	// A right password takes its attempt back from the fleet-wide count.
+	before := g.global.keys[globalKey].fails
+	if g.begin("b") != 0 {
+		t.Fatal("other client delayed")
+	}
+	g.ok("b")
+	if g.global.keys[globalKey].fails != before || g.perIP.keys["b"] != nil {
+		t.Fatal("success still counted")
+	}
+
+	// Over HTTP: many wrong passwords at once from one address.
+	h := newHarness(t)
+	codes := make(chan int, 30)
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req, _ := http.NewRequest("POST", h.ts.URL+"/api/v1/login", strings.NewReader(`{"password":"wrong"}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Forwarded-For", "100.64.0.77")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				codes <- 0
+				return
+			}
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	n := 0
+	for c := range codes {
+		switch c {
+		case http.StatusUnauthorized:
+			n++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("login: %d", c)
+		}
+	}
+	if n < 4 || n > 5 { // 5 only if the test took over a second
+		t.Fatalf("%d of 30 concurrent guesses checked", n)
+	}
+}
+
 func TestClientIP(t *testing.T) {
 	def := &Server{trusted: defaultTrustedProxies}
 	none, _ := ParseTrustedProxies("none")

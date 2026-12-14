@@ -195,19 +195,30 @@ const (
 	writeDeadline   = time.Minute
 	uploadDeadline  = 15 * time.Minute // 512 MiB from a slow uplink
 	contentDeadline = 30 * time.Minute // large files to slow devices
+	bundleDeadline  = 2 * time.Hour    // a 4 GB presentation file over a slow link
 )
+
+// ioDeadlines is how long r may take to read its body and to answer.
+func ioDeadlines(r *http.Request) (read, write time.Duration) {
+	read, write = readDeadline, writeDeadline
+	switch p := r.URL.Path; {
+	case p == "/api/v1/device/commands":
+		write = maxPollWait + 30*time.Second
+	case r.Method == http.MethodPost && (p == "/api/v1/content" || p == "/ui/content"):
+		read, write = uploadDeadline, uploadDeadline+time.Minute
+	case r.Method == http.MethodPut && p == "/ui/presentations/import":
+		read, write = bundleDeadline, bundleDeadline+10*time.Minute // then unpacked into Content
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/ui/presentations/") && strings.HasSuffix(p, "/export"):
+		write = bundleDeadline
+	case strings.HasPrefix(p, "/content/"):
+		write = contentDeadline
+	}
+	return read, write
+}
 
 func (s *Server) deadlines(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		read, write := readDeadline, writeDeadline
-		switch {
-		case r.URL.Path == "/api/v1/device/commands":
-			write = maxPollWait + 30*time.Second
-		case r.Method == http.MethodPost && (r.URL.Path == "/api/v1/content" || r.URL.Path == "/ui/content"):
-			read, write = uploadDeadline, uploadDeadline+time.Minute
-		case strings.HasPrefix(r.URL.Path, "/content/"):
-			write = contentDeadline
-		}
+		read, write := ioDeadlines(r)
 		rc := http.NewResponseController(w)
 		now := time.Now()
 		rc.SetReadDeadline(now.Add(read)) // errors: not a real connection (tests)
@@ -1192,7 +1203,7 @@ type rollout struct {
 	Stages           []int          `json:"stages"`          // cumulative percentages, e.g. [5,25,100]
 	Stage            int            `json:"stage"`           // index into Stages
 	FailureThreshold float64        `json:"failure_threshold"`
-	State            string         `json:"state"` // active, halted, done
+	State            string         `json:"state"` // active, halted, done, superseded
 	Counts           map[string]int `json:"counts"`
 	CreatedAt        time.Time      `json:"created_at"`
 }
@@ -1278,14 +1289,11 @@ func (s *Server) createRollout(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusBadRequest, "no such release")
 		return
 	}
-	st, _ := json.Marshal(req.Stages)
-	res, err := s.db.ExecContext(r.Context(), `INSERT INTO rollouts(release_id,group_name,stages_json,failure_threshold,created_at) VALUES(?,?,?,?,?)`,
-		req.ReleaseID, req.Group, string(st), req.FailureThreshold, s.now().Unix())
+	id, err := s.startRollout(r.Context(), req.ReleaseID, req.Group, req.Stages, req.FailureThreshold)
 	if err != nil {
 		s.internal(w, err)
 		return
 	}
-	id, _ := res.LastInsertId()
 	x, err := s.loadRollouts(r.Context(), "WHERE r.id=?", id)
 	if err != nil || len(x) == 0 {
 		s.internal(w, fmt.Errorf("reload rollout: %v", err))
@@ -1306,13 +1314,63 @@ func (s *Server) advanceRollout(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, http.StatusConflict, "rollout is "+ro.State)
 		return
 	}
-	if ro.Stage+1 >= len(ro.Stages) {
-		s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='done' WHERE id=?`, ro.ID)
-	} else {
-		s.db.ExecContext(r.Context(), `UPDATE rollouts SET stage=stage+1 WHERE id=?`, ro.ID)
+	ok, err := s.advance(r.Context(), ro)
+	if err != nil {
+		s.internal(w, err)
+		return
 	}
-	x, _ = s.loadRollouts(r.Context(), "WHERE r.id=?", id)
+	if !ok {
+		httpErr(w, http.StatusConflict, "rollout changed meanwhile; reload it and try again")
+		return
+	}
+	x, err = s.loadRollouts(r.Context(), "WHERE r.id=?", id)
+	if err != nil || len(x) == 0 {
+		httpErr(w, http.StatusNotFound, "no such rollout")
+		return
+	}
 	writeJSON(w, http.StatusOK, x[0])
+}
+
+// startRollout creates a rollout of release relID. Older active rollouts to
+// the same rooms (the same tag, or any when this one is for every room) are
+// superseded, so they can't hand their version out alongside this one.
+func (s *Server) startRollout(ctx context.Context, relID int64, group string, stages []int, threshold float64) (int64, error) {
+	st, _ := json.Marshal(stages)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO rollouts(release_id,group_name,stages_json,failure_threshold,created_at) VALUES(?,?,?,?,?)`,
+		relID, group, string(st), threshold, s.now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE rollouts SET state='superseded' WHERE state='active' AND id<? AND (?='' OR group_name=?)`,
+		id, group, group); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+// advance moves ro on to its next stage, or finishes it after the last. It
+// only applies to the stage the caller saw: false when ro changed meanwhile
+// (another advance won, or it was halted).
+func (s *Server) advance(ctx context.Context, ro rollout) (bool, error) {
+	q := `UPDATE rollouts SET stage=stage+1 WHERE id=? AND stage=? AND state='active'`
+	if ro.Stage+1 >= len(ro.Stages) {
+		q = `UPDATE rollouts SET state='done' WHERE id=? AND stage=? AND state='active'`
+	}
+	res, err := s.db.ExecContext(ctx, q, ro.ID, ro.Stage)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (s *Server) haltRollout(w http.ResponseWriter, r *http.Request) {
@@ -1354,10 +1412,14 @@ func (s *Server) pendingUpdate(ctx context.Context, d fleetapi.Device, running s
 		if ro.Group != "" && !member[ro.Group] {
 			continue
 		}
-		if ro.Version == running {
+		if ro.Version == running || !upgrade(running, ro.Version) {
+			continue // never a downgrade, nor a guess
+		}
+		if len(ro.Stages) == 0 {
 			continue
 		}
-		if !InStage(ro.ID, d.ID, ro.Stages[ro.Stage]) {
+		pct := ro.Stages[min(ro.Stage, len(ro.Stages)-1)]
+		if !InStage(ro.ID, d.ID, pct) {
 			continue
 		}
 		if !slices.Contains(d.Capabilities, CapOSUpdate) {

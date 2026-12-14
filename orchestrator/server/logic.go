@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"strings"
+
+	"github.com/elliotmatson/roomnode/internal/osupdate"
 )
 
 // MergeLayers deep-merges JSON object layers in order (later wins). Objects
@@ -81,6 +84,38 @@ func ShouldHalt(failed, succeeded int, threshold float64) bool {
 		return false
 	}
 	return float64(failed)/float64(failed+succeeded) >= threshold
+}
+
+// upgrade reports whether moving from version running to target is an
+// upgrade. Versions are x.y.z, x.y or x with an optional -pre-release
+// (0.1.0-beta.11, test builds like 0.1.0-beta.10.1.g19ebb46); when either
+// can't be read, it isn't one: a rollout never guesses.
+func upgrade(running, target string) bool {
+	r, ok1 := semver(running)
+	t, ok2 := semver(target)
+	return ok1 && ok2 && osupdate.Compare(t, r) > 0
+}
+
+// semver pads a version's numeric part to x.y.z for osupdate.Compare.
+func semver(v string) (string, bool) {
+	core, pre, hasPre := strings.Cut(strings.TrimPrefix(strings.TrimSpace(v), "v"), "-")
+	parts := strings.Split(core, ".")
+	if len(parts) > 3 || (hasPre && pre == "") {
+		return "", false
+	}
+	for _, p := range parts {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return "", false
+		}
+	}
+	for len(parts) < 3 {
+		parts = append(parts, "0")
+	}
+	out := strings.Join(parts, ".")
+	if hasPre {
+		out += "-" + pre
+	}
+	return out, true
 }
 
 func hashSecret(s string) string {

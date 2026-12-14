@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elliotmatson/roomnode/internal/fleet"
 	"github.com/elliotmatson/roomnode/internal/fleet/fleetapi"
@@ -531,5 +532,28 @@ func TestEndToEndFleetClient(t *testing.T) {
 	// have answered); it is kept until rejected repeatedly over minutes.
 	if st := c.Status().(map[string]any); st["enrolled"] != true {
 		t.Fatalf("status = %v", st)
+	}
+}
+
+// Large uploads and downloads get long I/O deadlines; everything else short.
+func TestIODeadlines(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		read, write  time.Duration
+	}{
+		{"GET", "/ui/", readDeadline, writeDeadline},
+		{"GET", "/api/v1/device/commands", readDeadline, maxPollWait + 30*time.Second},
+		{"POST", "/ui/content", uploadDeadline, uploadDeadline + time.Minute},
+		{"POST", "/api/v1/content", uploadDeadline, uploadDeadline + time.Minute},
+		{"GET", "/content/a.png", readDeadline, contentDeadline},
+		{"PUT", "/ui/presentations/import", bundleDeadline, bundleDeadline + 10*time.Minute},
+		{"GET", "/ui/presentations/7/export", readDeadline, bundleDeadline},
+		{"POST", "/ui/presentations/7/export", readDeadline, writeDeadline},
+		{"GET", "/ui/presentations/7", readDeadline, writeDeadline},
+	} {
+		r, w := ioDeadlines(httptest.NewRequest(tc.method, tc.path, nil))
+		if r != tc.read || w != tc.write {
+			t.Errorf("%s %s: read %v write %v", tc.method, tc.path, r, w)
+		}
 	}
 }

@@ -78,7 +78,7 @@ var funcs = template.FuncMap{
 		return "info"
 	},
 	"pct": func(f float64) string { return strconv.FormatFloat(f*100, 'f', -1, 64) + "%" },
-	"stage": func(r rollout) string {
+	"stage": func(r rolloutView) string {
 		if r.Stage < len(r.Stages) {
 			return fmt.Sprintf("%d%%", r.Stages[r.Stage])
 		}
@@ -1347,16 +1347,21 @@ func (s *Server) rolloutView(ctx context.Context, x rollout, all int, members ma
 	if x.Group != "" {
 		v.Target = members[x.Group]
 	}
+	if n := len(x.Stages); n > 0 && v.Stage >= n {
+		v.Stage = n - 1 // advanced past the end before advances were checked
+	}
 	switch x.State {
 	case "active":
 		v.StateText, v.StateDot = "Updating", "info"
 	case "done":
 		v.StateText, v.StateDot = "Finished", "ok"
+	case "superseded":
+		v.StateText, v.StateDot = "Replaced", ""
 	default:
 		v.StateText, v.StateDot = "Stopped", "bad"
 	}
-	if x.Stage+1 < len(x.Stages) {
-		v.NextPct = x.Stages[x.Stage+1]
+	if v.Stage+1 < len(x.Stages) {
+		v.NextPct = x.Stages[v.Stage+1]
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT u.status,u.error,COALESCE(d.label,''),COALESCE(d.status_json,'{}'),u.device_id
 		FROM update_results u LEFT JOIN devices d ON d.id=u.device_id
@@ -1434,14 +1439,15 @@ func (s *Server) uiRolloutCreate(w http.ResponseWriter, r *http.Request, ss sess
 		back(w, r, "/ui/releases", "", "Pick an update first.")
 		return
 	}
-	st, _ := json.Marshal(stages)
-	if _, err := s.db.ExecContext(r.Context(), `INSERT INTO rollouts(release_id,group_name,stages_json,failure_threshold,created_at) VALUES(?,?,?,?,?)`,
-		relID, r.FormValue("group"), string(st), thr/100, s.now().Unix()); err != nil {
+	if _, err := s.startRollout(r.Context(), relID, r.FormValue("group"), stages, thr/100); err != nil {
 		s.internal(w, err)
 		return
 	}
 	back(w, r, "/ui/releases", "Updating started. Rooms pick it up within a minute; their screens restart during the update.", "")
 }
+
+// rolloutEnded completes "That update has already …" for a rollout's state.
+var rolloutEnded = map[string]string{"done": "finished", "halted": "been stopped", "superseded": "been replaced by a newer one"}
 
 func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss session) {
 	id := r.PathValue("id")
@@ -1454,13 +1460,17 @@ func (s *Server) uiRolloutAction(w http.ResponseWriter, r *http.Request, ss sess
 	switch r.PathValue("action") {
 	case "advance":
 		if ro.State != "active" {
-			back(w, r, "/ui/releases", "", "That update has already "+map[string]string{"done": "finished", "halted": "been stopped"}[ro.State]+".")
+			back(w, r, "/ui/releases", "", "That update has already "+rolloutEnded[ro.State]+".")
 			return
 		}
-		if ro.Stage+1 >= len(ro.Stages) {
-			s.db.ExecContext(r.Context(), `UPDATE rollouts SET state='done' WHERE id=?`, ro.ID)
-		} else {
-			s.db.ExecContext(r.Context(), `UPDATE rollouts SET stage=stage+1 WHERE id=?`, ro.ID)
+		ok, err := s.advance(r.Context(), ro)
+		if err != nil {
+			s.internal(w, err)
+			return
+		}
+		if !ok {
+			back(w, r, "/ui/releases", "", "That update changed meanwhile. Check it and try again.")
+			return
 		}
 		back(w, r, "/ui/releases", "Moved on: more rooms start updating within a minute.", "")
 	case "halt":

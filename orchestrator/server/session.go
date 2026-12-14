@@ -153,7 +153,7 @@ const loginBodyLimit = 64 << 10
 // login is the API password login.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	if d := s.guard.wait(ip); d > 0 {
+	if d := s.guard.begin(ip); d > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(d.Round(time.Second)/time.Second)+1))
 		httpErr(w, http.StatusTooManyRequests, "too many failed logins; wait "+waitText(d))
 		return
@@ -166,11 +166,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkPassword(req.Password) {
-		s.guard.fail(ip)
-		httpErr(w, http.StatusUnauthorized, "bad password")
+		httpErr(w, http.StatusUnauthorized, "bad password") // counted by begin
 		return
 	}
-	s.guard.reset(ip)
+	s.guard.ok(ip)
 	tok, exp, err := s.issueAdminToken(r.Context(), "admin", "")
 	if err != nil {
 		s.internal(w, err)
@@ -269,7 +268,7 @@ func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := s.clientIP(r)
-	if d := s.guard.wait(ip); d > 0 {
+	if d := s.guard.begin(ip); d > 0 {
 		s.renderLogin(w, r, http.StatusTooManyRequests, "Too many wrong passwords. Wait "+waitText(d)+" and try again.")
 		return
 	}
@@ -278,11 +277,10 @@ func (s *Server) uiLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkPassword(r.PostFormValue("password")) {
-		s.guard.fail(ip)
-		s.renderLogin(w, r, http.StatusUnauthorized, "That password isn't right.")
+		s.renderLogin(w, r, http.StatusUnauthorized, "That password isn't right.") // counted by begin
 		return
 	}
-	s.guard.reset(ip)
+	s.guard.ok(ip)
 	tok, exp, err := s.issueAdminToken(r.Context(), "admin", "")
 	if err != nil {
 		s.internal(w, err)
