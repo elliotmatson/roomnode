@@ -60,13 +60,82 @@ func Browse(ctx context.Context, service string, wait time.Duration) ([]Instance
 	return rs.instances(svc), nil
 }
 
-// ask sends q (twice: a packet can be lost) and reads replies into rs
-// until wait has passed.
-func ask(ctx context.Context, q []byte, wait time.Duration, rs *records, svc []string) error {
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
+// Interfaces lists the network interfaces multicast can be used on: up, with
+// an IPv4 address, and not a tunnel. Each port and VLAN is its own network.
+func Interfaces() []net.Interface {
+	all, _ := net.Interfaces()
+	var out []net.Interface
+	for _, i := range all {
+		const want = net.FlagUp | net.FlagMulticast
+		if i.Flags&want == want && i.Flags&(net.FlagLoopback|net.FlagPointToPoint) == 0 && ipv4Of(i) != nil {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func ipv4Of(i net.Interface) net.IP {
+	as, _ := i.Addrs()
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil {
+			return n.IP.To4()
+		}
+	}
+	return nil
+}
+
+// Listen opens a socket on each network to send multicast queries from:
+// the kernel sends multicast out of the interface with the socket's own
+// address. Without any network it's one socket on the default route.
+func Listen() ([]*net.UDPConn, error) {
+	var out []*net.UDPConn
+	for _, i := range Interfaces() {
+		if c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ipv4Of(i)}); err == nil {
+			out = append(out, c)
+		}
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{})
+	if err != nil {
+		return nil, err
+	}
+	return []*net.UDPConn{c}, nil
+}
+
+// Ask sends q to the mDNS group on every network (twice: a packet can be
+// lost) and calls reply, one at a time, for each answer until wait has
+// passed. It fails only if q couldn't be sent anywhere.
+func Ask(ctx context.Context, q []byte, wait time.Duration, reply func(msg []byte, from net.IP)) error {
+	conns, err := Listen()
 	if err != nil {
 		return err
 	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	errs := make([]error, len(conns))
+	for i, c := range conns {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = askOn(ctx, c, q, wait, func(msg []byte, from net.IP) {
+				mu.Lock()
+				defer mu.Unlock()
+				reply(msg, from)
+			})
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err == nil {
+			return nil
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func askOn(ctx context.Context, conn *net.UDPConn, q []byte, wait time.Duration, reply func([]byte, net.IP)) error {
 	defer conn.Close()
 	// Closing the socket ends a write or read that ignores the deadline
 	// (a host that holds back multicast).
@@ -85,16 +154,19 @@ func ask(ctx context.Context, q []byte, wait time.Duration, rs *records, svc []s
 		time.Sleep(wait / 3)
 		_, _ = conn.WriteToUDP(q, group)
 	}()
-
 	buf := make([]byte, 9000)
 	for {
 		n, from, err := conn.ReadFromUDP(buf)
 		if err != nil {
-			break
+			return nil
 		}
-		rs.add(buf[:n], svc, from.IP)
+		reply(buf[:n], from.IP)
 	}
-	return nil
+}
+
+// ask sends q and reads replies into rs until wait has passed.
+func ask(ctx context.Context, q []byte, wait time.Duration, rs *records, svc []string) error {
+	return Ask(ctx, q, wait, func(msg []byte, from net.IP) { rs.add(msg, svc, from) })
 }
 
 // records is what the replies said, by lower-cased name key.

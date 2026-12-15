@@ -128,3 +128,69 @@ func TestHelperSystemOps(t *testing.T) {
 		}
 	}
 }
+
+func TestHelperVLAN(t *testing.T) {
+	h, _, run, mem := newTestHelper(t)
+	c := HelperClient{Socket: startHelper(t, h)}
+	ctx := context.Background()
+	oldSys := SysNet
+	SysNet = t.TempDir()
+	t.Cleanup(func() { SysNet = oldSys })
+	for _, d := range []string{"eno1/device", "wlan0/device", "wlan0/wireless"} {
+		os.MkdirAll(filepath.Join(SysNet, d), 0o755)
+	}
+	os.WriteFile(filepath.Join(SysNet, "eno1/carrier"), []byte("1\n"), 0o644)
+
+	auto := sysconf.IPv4Config{Method: "auto"}
+	vlan := sysconf.PortConfig{Device: "eno1.20", Parent: "eno1", VLAN: 20, IPv4: auto, NoDefault: true}
+	if err := c.SetPort(ctx, vlan); err != nil {
+		t.Fatal(err)
+	}
+	path, uuid := filepath.Join(NMDir, "roomnode-eno1.20.nmconnection"), portUUID("vlan:eno1.20")
+	kf := string(mem.Files[path])
+	for _, want := range []string{"type=vlan\ninterface-name=eno1.20\nautoconnect=true", "[vlan]\nflags=1\nid=20\nparent=eno1\n",
+		"[ipv4]\nmethod=auto\nnever-default=true\nignore-auto-dns=true\n", "[ipv6]\nmethod=auto\nnever-default=true\n"} {
+		if !strings.Contains(kf, want) {
+			t.Errorf("keyfile missing %q:\n%s", want, kf)
+		}
+	}
+	if calls := strings.Join(run.Calls, "\n"); calls != "nmcli connection load "+path+"\nnmcli --wait 20 connection up "+uuid {
+		t.Fatal(calls)
+	}
+
+	// Removing it deletes the connection, if it's there.
+	rm := sysconf.PortConfig{Device: "eno1.20", Parent: "eno1", VLAN: 20, Remove: true}
+	run.Calls = nil
+	if err := c.SetPort(ctx, rm); err != nil || strings.Contains(strings.Join(run.Calls, "\n"), "delete") {
+		t.Fatal(err, run.Calls)
+	}
+	run.Out["nmcli -t -f UUID connection show"] = "11111111-2222-3333-4444-555555555555\n" + uuid + "\n"
+	if err := c.SetPort(ctx, rm); err != nil || !strings.Contains(strings.Join(run.Calls, "\n"), "nmcli connection delete "+uuid) {
+		t.Fatal(err, run.Calls)
+	}
+
+	// A port that's off stays up, without addresses, for its VLANs.
+	run.Calls = nil
+	if err := c.SetPort(ctx, sysconf.PortConfig{Device: "eno1", IPv4: sysconf.IPv4Config{Method: "disabled"}, Trunk: true}); err != nil {
+		t.Fatal(err)
+	}
+	if calls := strings.Join(run.Calls, "\n"); !strings.Contains(calls, "connection.autoconnect yes ipv4.method disabled") ||
+		!strings.Contains(calls, "ipv6.method disabled") || !strings.Contains(calls, "connection up") {
+		t.Fatal(calls)
+	}
+
+	for _, bad := range []sysconf.PortConfig{
+		{Device: "eno1.21", Parent: "eno1", VLAN: 20, IPv4: auto},
+		{Device: "eno1.0", Parent: "eno1", IPv4: auto},
+		{Device: "eno1.5000", Parent: "eno1", VLAN: 5000, IPv4: auto},
+		{Device: "eth9.20", Parent: "eth9", VLAN: 20, IPv4: auto},
+		{Device: "wlan0.20", Parent: "wlan0", VLAN: 20, IPv4: auto},
+		{Device: "../x.20", Parent: "../x", VLAN: 20, Remove: true},
+		{Device: "eno1", IPv4: auto, Remove: true},
+		{Device: "eno1", IPv4: auto, Trunk: true},
+	} {
+		if err := c.SetPort(ctx, bad); err == nil {
+			t.Errorf("%+v: want error", bad)
+		}
+	}
+}

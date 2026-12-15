@@ -80,6 +80,28 @@ settings below that:
 Use a cable where you can. Wi-Fi is fine for AirPlay, web pages and slides,
 but NDI video needs a wired connection to play smoothly.
 
+#### VLANs
+
+To put one device on separate control, audio and video networks with a single
+cable, give its wired port VLANs. The switch port must carry them as *tagged*
+VLANs.
+
+1. In the port's settings, type the VLAN IDs under **VLANs**, e.g. `20 30`,
+   and save. The port's other settings are for its untagged network.
+2. Each VLAN now has its own settings below the port. Give it a **Name**, such
+   as Audio, and an IP address (**Automatic (DHCP)** or **Fixed address**).
+3. Choose where it's used: a VLAN is listed next to the ports under **Network
+   port** on the AES67 page. NDI sources and Companion computers are found on
+   every network by themselves.
+
+Internet traffic doesn't use a VLAN, even when its DHCP server offers a
+gateway, unless you pick that VLAN as the **Main port**. If everything is
+tagged, set the port's own **IP address** to **Off**: it then only carries the
+VLANs, and internet traffic uses one of them.
+
+The dashboard answers on every network the device has an address on. To remove
+a VLAN, take its ID off the list.
+
 After any network change, open the dashboard at the device's new address
 within 3 minutes and click **Keep these settings**; if you don't, the old
 settings come back. So a typo can't leave the device unreachable.

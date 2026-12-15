@@ -17,10 +17,8 @@ import (
 const ServiceName = "_ndi._tcp.local."
 
 // MDNSBrowser browses _ndi._tcp with a one-shot ("legacy unicast") mDNS
-// query: it sends a PTR question to 224.0.0.251:5353 from an ephemeral port
-// and collects unicast replies for Window. Standard library only.
-//
-// TODO: query every multicast-capable interface, not just the default route.
+// query: it sends a PTR question to 224.0.0.251:5353 on every network (each
+// port and VLAN) and collects unicast replies for Window.
 type MDNSBrowser struct {
 	Window time.Duration // how long to collect replies; default 2s
 }
@@ -31,35 +29,14 @@ func (m MDNSBrowser) Browse(ctx context.Context) ([]string, error) {
 	if window <= 0 {
 		window = 2 * time.Second
 	}
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{})
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	dl := time.Now().Add(window)
-	if d, ok := ctx.Deadline(); ok && d.Before(dl) {
-		dl = d
-	}
-	conn.SetDeadline(dl)
-	q := buildQuery(ServiceName)
-	group := &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
-	if _, err := conn.WriteToUDP(q, group); err != nil {
-		return nil, err
-	}
 	seen := map[string]bool{}
-	buf := make([]byte, 9000)
-	for {
-		n, _, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() {
-				break
-			}
-			return keys(seen), err
-		}
-		for _, name := range ParseResponse(buf[:n]) {
+	err := mdns.Ask(ctx, buildQuery(ServiceName), window, func(msg []byte, _ net.IP) {
+		for _, name := range ParseResponse(msg) {
 			seen[name] = true
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return keys(seen), nil
 }

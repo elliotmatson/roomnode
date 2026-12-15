@@ -186,7 +186,13 @@ func interfaces(root string) []Interface {
 		} else if physical && !it.Up {
 			it.Link = "Off"
 		}
-		if len(it.IPs) == 0 && !physical {
+		if b, err := os.ReadFile(filepath.Join(dir, "uevent")); err == nil && strings.Contains(string(b), "DEVTYPE=vlan") {
+			if it.Up && i.Flags&net.FlagRunning != 0 {
+				it.Link = "Connected"
+			} else {
+				it.Link = "Not connected"
+			}
+		} else if len(it.IPs) == 0 && !physical {
 			continue // a bridge or tunnel with nothing useful
 		}
 		sort.SliceStable(it.IPs, func(a, b int) bool { return strings.Contains(it.IPs[b], ":") && !strings.Contains(it.IPs[a], ":") })

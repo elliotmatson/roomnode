@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/elliotmatson/roomnode/internal/config"
+	"github.com/elliotmatson/roomnode/internal/mdns"
 	"github.com/elliotmatson/roomnode/internal/sysconf"
 )
 
@@ -39,7 +40,8 @@ import (
 // AES67Settings configures AES67.
 type AES67Settings struct {
 	Base
-	// Port is the wired network port on the AES67 network, e.g. "eno1".
+	// Port is the wired network port or VLAN on the AES67 network, by its
+	// interface name, e.g. "eno1" or "eno1.20".
 	Port string `json:"port"`
 	// Send announces the room's sound as a stream named SendName ("" =
 	// the device name) to SendAddress ("" = one picked from the name).
@@ -253,8 +255,12 @@ context.modules = [
 	return b.String()
 }
 
-// hasPTPClock reports whether a network port has a PTP hardware clock.
+// hasPTPClock reports whether a network port has a PTP hardware clock. A
+// VLAN uses its port's.
 func hasPTPClock(port string) bool {
+	if p := sysconf.VLANParent(port); p != "" {
+		port = p
+	}
 	ents, err := os.ReadDir(filepath.Join(aes67SysNet, port, "device", "ptp"))
 	return err == nil && len(ents) > 0
 }
@@ -335,10 +341,10 @@ func NewAES67(env Env) *Addon[AES67Settings] {
 	}, env)
 }
 
-// aes67PortChoices are the wired ports, marking those without a PTP clock.
+// aes67PortChoices are the wired ports and VLANs, marking those without a PTP clock.
 func aes67PortChoices(cur string) []config.Option {
 	out := []config.Option{{Value: "", Label: "Choose…"}}
-	for _, p := range sysconf.PortList() {
+	for _, p := range sysconf.Networks() {
 		if p.WiFi {
 			continue
 		}
@@ -383,28 +389,50 @@ var (
 	sapMu   sync.Mutex
 	sapSeen = map[string]SAPStream{} // by origin
 	// sapListen is replaced in tests.
-	sapListen = func() (net.PacketConn, error) {
-		return net.ListenMulticastUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(239, 255, 255, 255), Port: 9875})
+	sapListen = func(ifi *net.Interface) (net.PacketConn, error) {
+		return net.ListenMulticastUDP("udp4", ifi, &net.UDPAddr{IP: net.IPv4(239, 255, 255, 255), Port: 9875})
 	}
 )
 
+// startSAP listens for announcements on every network, looking for new ones
+// (a VLAN just added, a cable plugged in) now and then.
 func startSAP() {
 	sapOnce.Do(func() {
-		c, err := sapListen()
-		if err != nil {
-			return
-		}
 		go func() {
-			buf := make([]byte, 4096)
+			on := map[int]net.PacketConn{} // by interface index
 			for {
-				n, _, err := c.ReadFrom(buf)
-				if err != nil {
-					return
+				up := map[int]bool{}
+				for _, i := range mdns.Interfaces() {
+					up[i.Index] = true
+					if on[i.Index] != nil {
+						continue
+					}
+					if c, err := sapListen(&i); err == nil {
+						on[i.Index] = c
+						go sapRead(c)
+					}
 				}
-				sapPacket(buf[:n], time.Now())
+				for n, c := range on {
+					if !up[n] {
+						c.Close()
+						delete(on, n)
+					}
+				}
+				time.Sleep(15 * time.Second)
 			}
 		}()
 	})
+}
+
+func sapRead(c net.PacketConn) {
+	buf := make([]byte, 4096)
+	for {
+		n, _, err := c.ReadFrom(buf)
+		if err != nil {
+			return
+		}
+		sapPacket(buf[:n], time.Now())
+	}
 }
 
 func sapStreams() []SAPStream {

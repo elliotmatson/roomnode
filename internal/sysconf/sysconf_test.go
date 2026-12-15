@@ -170,7 +170,7 @@ func TestPortFields(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(groups["network"], ",") != "main" || len(groups[PortGroup("eno1")]) != 4 ||
+	if strings.Join(groups["network"], ",") != "main" || len(groups[PortGroup("eno1")]) != 5 ||
 		strings.Join(groups[PortGroup("wlan0")], ",") != "wlan0.network,wlan0.other,wlan0.password,country,wlan0.ipv4,wlan0.address,wlan0.gateway,wlan0.dns" {
 		t.Fatalf("%v", groups)
 	}

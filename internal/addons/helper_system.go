@@ -75,11 +75,34 @@ var NMDir = "/var/lib/NetworkManager/system-connections"
 var SysNet = "/sys/class/net"
 
 func checkPort(c sysconf.PortConfig) error {
-	if !sysconf.ValidPortName(c.Device) {
-		return fmt.Errorf("bad port name %q", c.Device)
+	hw := c.Device
+	if c.VLAN != 0 || c.Parent != "" {
+		hw = c.Parent
 	}
-	if _, err := os.Stat(filepath.Join(SysNet, c.Device, "device")); err != nil {
-		return fmt.Errorf("no network port %q", c.Device)
+	if !sysconf.ValidPortName(hw) {
+		return fmt.Errorf("bad port name %q", hw)
+	}
+	if c.VLAN != 0 || c.Parent != "" {
+		if !sysconf.ValidVLAN(c.VLAN) || c.Device != sysconf.VLANDevice(c.Parent, c.VLAN) {
+			return fmt.Errorf("bad VLAN %d on %q", c.VLAN, c.Parent)
+		}
+		if c.WiFi || c.Trunk {
+			return errors.New("a VLAN is on a wired port")
+		}
+		if c.Remove {
+			return nil // its port may be gone
+		}
+	} else if c.Remove || c.NoDefault {
+		return errors.New("only a VLAN can be removed or kept off the default route")
+	}
+	if c.Trunk && (c.WiFi || c.IPv4.Method != "disabled") {
+		return errors.New("only a wired port that's off can be kept up for VLANs")
+	}
+	if _, err := os.Stat(filepath.Join(SysNet, hw, "device")); err != nil {
+		return fmt.Errorf("no network port %q", hw)
+	}
+	if c.VLAN != 0 && isWiFi(hw) {
+		return errors.New("a VLAN is on a wired port")
 	}
 	if c.IPv4.Method != "disabled" {
 		if err := checkIPv4(c.IPv4); err != nil {
@@ -114,8 +137,17 @@ func checkPort(c sysconf.PortConfig) error {
 	return nil
 }
 
+func isWiFi(dev string) bool {
+	for _, f := range []string{"wireless", "phy80211"} {
+		if _, err := os.Stat(filepath.Join(SysNet, dev, f)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // setPort applies one port's settings: wired ports through nmcli on their
-// connection, Wi-Fi as a keyfile (so the password never appears on a
+// connection, VLANs and Wi-Fi as a keyfile (so the password never appears on a
 // command line).
 func (h *Helper) setPort(ctx context.Context, data []byte) error {
 	var c sysconf.PortConfig
@@ -128,11 +160,14 @@ func (h *Helper) setPort(ctx context.Context, data []byte) error {
 	if c.WiFi {
 		return h.setWiFi(ctx, c)
 	}
+	if c.VLAN != 0 {
+		return h.setVLAN(ctx, c)
+	}
 	uuid, err := h.portConnection(ctx, c.Device)
 	if err != nil {
 		return err
 	}
-	if c.IPv4.Method == "disabled" {
+	if c.IPv4.Method == "disabled" && !c.Trunk {
 		if _, err := h.Run.Run(ctx, "nmcli", "connection", "modify", uuid, "connection.autoconnect", "no"); err != nil {
 			return err
 		}
@@ -147,9 +182,13 @@ func (h *Helper) setPort(ctx context.Context, data []byte) error {
 	if c.IPv4.Method == "manual" && len(c.IPv4.DNS) > 0 {
 		ignoreDNS = "yes"
 	}
+	ipv6 := "auto"
+	if c.Trunk { // up, with no address of its own
+		ipv6 = "disabled"
+	}
 	args := []string{"connection", "modify", uuid, "connection.autoconnect", "yes", "ipv4.method", c.IPv4.Method,
 		"ipv4.addresses", c.IPv4.Address, "ipv4.gateway", c.IPv4.Gateway,
-		"ipv4.dns", strings.Join(c.IPv4.DNS, " "), "ipv4.ignore-auto-dns", ignoreDNS, "ipv4.route-metric", metric}
+		"ipv4.dns", strings.Join(c.IPv4.DNS, " "), "ipv4.ignore-auto-dns", ignoreDNS, "ipv4.route-metric", metric, "ipv6.method", ipv6}
 	if _, err := h.Run.Run(ctx, "nmcli", args...); err != nil {
 		return err
 	}
@@ -219,6 +258,79 @@ func keyfileValue(s string) string {
 	return b.String()
 }
 
+// writeIPv4 writes a keyfile's [ipv4] section.
+func writeIPv4(b *strings.Builder, c sysconf.PortConfig) {
+	method := c.IPv4.Method
+	if method == "" || method == "disabled" {
+		method = "auto"
+	}
+	fmt.Fprintf(b, "[ipv4]\nmethod=%s\n", method)
+	if c.IPv4.Address != "" {
+		a := c.IPv4.Address
+		if c.IPv4.Gateway != "" {
+			a += "," + c.IPv4.Gateway
+		}
+		fmt.Fprintf(b, "address1=%s\n", a)
+	}
+	if len(c.IPv4.DNS) > 0 {
+		fmt.Fprintf(b, "dns=%s;\nignore-auto-dns=%t\n", strings.Join(c.IPv4.DNS, ";"), method == "manual")
+	}
+	if c.Metric > 0 {
+		fmt.Fprintf(b, "route-metric=%d\n", c.Metric)
+	}
+	if c.NoDefault {
+		b.WriteString("never-default=true\n")
+		if method == "auto" { // nor its DNS servers for everything
+			b.WriteString("ignore-auto-dns=true\n")
+		}
+	}
+}
+
+// setVLAN writes a VLAN's connection as a keyfile, loads it and connects
+// (or disconnects), or removes it. NetworkManager makes the interface.
+func (h *Helper) setVLAN(ctx context.Context, c sysconf.PortConfig) error {
+	name := "roomnode-" + c.Device
+	uuid := portUUID("vlan:" + sysconf.VLANKey(c.Parent, c.VLAN))
+	if c.Remove {
+		out, err := h.Run.Run(ctx, "nmcli", "-t", "-f", "UUID", "connection", "show")
+		if err != nil {
+			return err
+		}
+		for _, l := range strings.Split(string(out), "\n") {
+			if strings.TrimSpace(l) == uuid {
+				_, err = h.Run.Run(ctx, "nmcli", "connection", "delete", uuid)
+				return err
+			}
+		}
+		return nil
+	}
+	on := c.IPv4.Method != "disabled"
+	var b strings.Builder
+	fmt.Fprintf(&b, "[connection]\nid=%s\nuuid=%s\ntype=vlan\ninterface-name=%s\nautoconnect=%t\n\n", name, uuid, c.Device, on)
+	fmt.Fprintf(&b, "[vlan]\nflags=1\nid=%d\nparent=%s\n\n", c.VLAN, c.Parent)
+	writeIPv4(&b, c)
+	b.WriteString("\n[ipv6]\nmethod=auto\n")
+	if c.NoDefault {
+		b.WriteString("never-default=true\nignore-auto-dns=true\n")
+	}
+	path := filepath.Join(NMDir, name+".nmconnection")
+	if err := h.FS.WriteFile(path, []byte(b.String()), 0o600, ""); err != nil {
+		return err
+	}
+	if _, err := h.Run.Run(ctx, "nmcli", "connection", "load", path); err != nil {
+		return err
+	}
+	if !on {
+		h.Run.Run(ctx, "nmcli", "connection", "down", uuid) // not up: nothing to do
+		return nil
+	}
+	if !hasCarrier(c.Parent) {
+		return nil // no cable: it comes up with the port
+	}
+	_, err := h.Run.Run(ctx, "nmcli", "--wait", "20", "connection", "up", uuid)
+	return err
+}
+
 // setWiFi writes the port's Wi-Fi connection as a keyfile, loads it and
 // connects (or disconnects).
 func (h *Helper) setWiFi(ctx context.Context, c sysconf.PortConfig) error {
@@ -231,24 +343,7 @@ func (h *Helper) setWiFi(ctx context.Context, c sysconf.PortConfig) error {
 	if c.SSID != "" && c.KeyMgmt != "none" {
 		fmt.Fprintf(&b, "[wifi-security]\nkey-mgmt=%s\npsk=%s\n\n", c.KeyMgmt, keyfileValue(c.Password))
 	}
-	method := c.IPv4.Method
-	if method == "" || method == "disabled" {
-		method = "auto"
-	}
-	fmt.Fprintf(&b, "[ipv4]\nmethod=%s\n", method)
-	if c.IPv4.Address != "" {
-		a := c.IPv4.Address
-		if c.IPv4.Gateway != "" {
-			a += "," + c.IPv4.Gateway
-		}
-		fmt.Fprintf(&b, "address1=%s\n", a)
-	}
-	if len(c.IPv4.DNS) > 0 {
-		fmt.Fprintf(&b, "dns=%s;\nignore-auto-dns=%t\n", strings.Join(c.IPv4.DNS, ";"), method == "manual")
-	}
-	if c.Metric > 0 {
-		fmt.Fprintf(&b, "route-metric=%d\n", c.Metric)
-	}
+	writeIPv4(&b, c)
 	b.WriteString("\n[ipv6]\nmethod=auto\n")
 	path := filepath.Join(NMDir, name+".nmconnection")
 	if err := h.FS.WriteFile(path, []byte(b.String()), 0o600, ""); err != nil {

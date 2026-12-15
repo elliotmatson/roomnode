@@ -88,4 +88,25 @@ func TestDevicePageHasSystemSettings(t *testing.T) {
 	if p := v.Ports["enp3s0"]; p.IPv4 != "static" || p.Address != "10.9.0.5/24" || v.Ports["eno1"].IPv4 == "static" {
 		t.Fatalf("%+v", v)
 	}
+
+	// A VLAN listed on a port gets a block of its own.
+	resp, body = e.postForm("/system/network", url.Values{"csrf_token": {csrf}, "section": {"system"}, "group": {sysconf.PortGroup("eno1")},
+		"eno1.ipv4": {"dhcp"}, "eno1.vlans": {"20"}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", resp.StatusCode, body)
+	}
+	resp, body = e.postForm("/system/network", url.Values{"csrf_token": {csrf}, "section": {"system"}, "group": {sysconf.PortGroup("eno1.20")},
+		"eno1.20.name": {"Audio"}, "eno1.20.ipv4": {"static"}, "eno1.20.address": {"10.20.0.5/24"}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("save VLAN: %d %s", resp.StatusCode, body)
+	}
+	_, body = e.do("GET", "/system/network", nil, nil)
+	for _, want := range []string{"<h2>Audio (VLAN 20, eno1)</h2>", `name="eno1.20.address"`, `value="10.20.0.5/24"`, `value="eno1.20"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("network page lacks %q", want)
+		}
+	}
+	if v := sec.Persist().(sysconf.Settings); v.Ports["eno1.20"].Address != "10.20.0.5/24" || v.Ports["enp3s0"].Address != "10.9.0.5/24" {
+		t.Fatalf("%+v", v)
+	}
 }

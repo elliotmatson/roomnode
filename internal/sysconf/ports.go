@@ -30,6 +30,12 @@ type Port struct {
 	Gateway string `json:"gateway,omitempty"` // static
 	DNS     string `json:"dns,omitempty"`     // static: servers, space or comma separated
 
+	// VLANs are the IDs of the tagged networks on a wired port, e.g.
+	// "20 30"; each has its own entry in Settings.Ports (VLANKey).
+	VLANs string `json:"vlans,omitempty"`
+	// Name is a VLAN's name on the dashboard, e.g. Audio.
+	Name string `json:"name,omitempty"`
+
 	// Wi-Fi only. Network "" is not connected.
 	Network  string `json:"network,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`   // the network doesn't announce its name
@@ -40,7 +46,12 @@ type Port struct {
 type PortInfo struct {
 	Name  string `json:"name"`  // eno1, wlp2s0
 	WiFi  bool   `json:"wifi"`  // a Wi-Fi adapter
-	Label string `json:"label"` // "Ethernet", "Ethernet (eno1)", "Wi-Fi"
+	Label string `json:"label"` // "Ethernet", "Ethernet (eno1)", "Wi-Fi", "Audio (VLAN 20)"
+	// Set by Networks and Section.Ports: the name settings use (Name,
+	// except for VLANs), and a VLAN's port and ID.
+	Key    string `json:"key,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	VLAN   int    `json:"vlan,omitempty"`
 }
 
 // SysNet is where the kernel lists network interfaces.
@@ -148,6 +159,11 @@ func (v Settings) MarshalJSON() ([]byte, error) {
 	}
 	for n, p := range v.Ports {
 		m[n+".ipv4"], m[n+".address"], m[n+".gateway"], m[n+".dns"] = p.IPv4, p.Address, p.Gateway, p.DNS
+		if _, _, vlan := SplitVLAN(n); vlan {
+			m[n+".name"] = p.Name
+		} else if p.VLANs != "" || (v.wifi != nil && !v.wifi[n]) {
+			m[n+".vlans"] = p.VLANs
+		}
 		if p.Network != "" || p.Password != "" || p.Hidden || v.wifi[n] {
 			m[n+".network"], m[n+".password"] = p.Network, p.Password
 			if p.Hidden {
@@ -197,19 +213,24 @@ func (v *Settings) UnmarshalJSON(b []byte) error {
 			}
 			setPortKey(v.legacy, k, val)
 		default:
-			port, key, ok := strings.Cut(k, ".")
-			if !ok || !ValidPortName(port) {
+			// "eno1.ipv4", or a VLAN's "eno1.20.ipv4".
+			dot := strings.LastIndexByte(k, '.')
+			if dot < 0 || !validPort(k[:dot]) {
 				return fmt.Errorf("unknown setting %q", k)
 			}
+			port, key := k[:dot], k[dot+1:]
+			_, _, vlan := SplitVLAN(port)
 			if v.Ports == nil {
 				v.Ports = map[string]Port{}
 			}
 			p := v.Ports[port]
-			switch key {
-			case "other":
-				others[port] = val
-			case "ipv4", "address", "gateway", "dns", "network", "password":
+			switch {
+			case key == "ipv4" || key == "address" || key == "gateway" || key == "dns",
+				vlan && key == "name",
+				!vlan && (key == "vlans" || key == "network" || key == "password"):
 				setPortKey(&p, key, val)
+			case key == "other" && !vlan:
+				others[port] = val
 			default:
 				return fmt.Errorf("unknown setting %q", k)
 			}
@@ -235,6 +256,10 @@ func setPortKey(p *Port, k, v string) {
 		p.Gateway = v
 	case "dns":
 		p.DNS = v
+	case "vlans":
+		p.VLANs = v
+	case "name":
+		p.Name = v
 	case "network":
 		p.Network = v
 	case "password":
@@ -251,6 +276,7 @@ func (p *Port) normalize() {
 	if p.IPv4 != "static" {
 		p.Address, p.Gateway, p.DNS = "", "", ""
 	}
+	p.VLANs, p.Name = strings.TrimSpace(p.VLANs), strings.TrimSpace(p.Name)
 	if p.Network == "" {
 		p.Hidden = false
 	}
@@ -267,12 +293,30 @@ func (p Port) validate(name string) error {
 	default:
 		return fmt.Errorf(`%s: IP address must be "dhcp", "static" or "off"`, name)
 	}
+	if _, err := ParseVLANs(p.VLANs); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if err := checkVLANName(p.Name); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
 	if err := CheckSSID(p.Network); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	if p.Password != Redacted {
 		if err := CheckWiFiPassword(p.Password); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func checkVLANName(s string) error {
+	if utf8.RuneCountInString(s) > 32 || !utf8.ValidString(s) {
+		return errors.New("a VLAN name is at most 32 characters")
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("the VLAN name has a control character")
 		}
 	}
 	return nil
@@ -385,6 +429,16 @@ type PortConfig struct {
 	// Metric is the default route's metric; 0 leaves NetworkManager's
 	// default. The main port gets MainMetric.
 	Metric int `json:"metric,omitempty"`
+	// VLAN is the ID of a tagged network on port Parent; Device is then
+	// VLANDevice(Parent, VLAN).
+	VLAN   int    `json:"vlan,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	// NoDefault keeps internet traffic off a VLAN: no default route.
+	NoDefault bool `json:"no_default,omitempty"`
+	// Remove deletes a VLAN.
+	Remove bool `json:"remove,omitempty"`
+	// Trunk keeps a port that's off up without an address, for its VLANs.
+	Trunk bool `json:"trunk,omitempty"`
 	// Wi-Fi: SSID "" is not connected.
 	SSID     string `json:"ssid,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`

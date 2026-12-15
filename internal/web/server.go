@@ -467,8 +467,10 @@ func (s *Server) specs() []pageSpec {
 		if len(groupFields(sys, sysconf.GroupNetwork)) > 0 {
 			net.Blocks = append(net.Blocks, blockSpec{Section: "system", Group: sysconf.GroupNetwork, Title: "Settings"})
 		}
-		for _, p := range sysconf.PortList() {
-			net.Blocks = append(net.Blocks, blockSpec{Section: "system", Group: sysconf.PortGroup(p.Name), Title: p.Label})
+		if np, ok := sys.(interface{ Ports() []sysconf.PortInfo }); ok {
+			for _, p := range np.Ports() {
+				net.Blocks = append(net.Blocks, blockSpec{Section: "system", Group: sysconf.PortGroup(p.Key), Title: p.Label})
+			}
 		}
 	}
 	out = append(out, gen, net)

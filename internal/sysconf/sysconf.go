@@ -46,8 +46,8 @@ type Settings struct {
 	// Country is the Wi-Fi country (ISO 3166 code), which sets the
 	// channels and power allowed. "" is the world-safe default.
 	Country string
-	// Ports are the network ports' settings, by interface name. A port
-	// with no entry keeps NetworkManager's automatic settings.
+	// Ports are the network ports' settings, by interface name, and their
+	// VLANs', by VLANKey. A port with no entry keeps NetworkManager's automatic settings.
 	Ports map[string]Port
 
 	legacy *Port           // single-connection settings of older versions
@@ -173,18 +173,21 @@ func (s *Section) Fields() []config.Field {
 		{Group: GroupIdentity, Key: "timezone", Label: "Time zone", Type: "select", Choices: zones,
 			Help: "For the clock on the idle screen and schedules."},
 	}
-	ports := PortList()
+	ports := s.Ports()
 	if len(ports) > 1 {
 		main := []config.Option{{Value: "", Label: "Automatic (wired first)"}}
 		for _, p := range ports {
-			main = append(main, config.Option{Value: p.Name, Label: p.Label})
+			main = append(main, config.Option{Value: p.Key, Label: p.Label})
 		}
 		fs = append(fs, config.Field{Group: GroupNetwork, Key: "main", Label: "Main port", Type: "select", Choices: main,
 			Help: "When several ports are connected, internet traffic goes out this one."})
 	}
 	country := false
 	for _, p := range ports {
-		g, k := PortGroup(p.Name), func(f string) string { return p.Name + "." + f }
+		g, k := PortGroup(p.Key), func(f string) string { return p.Key + "." + f }
+		if p.VLAN != 0 {
+			fs = append(fs, config.Field{Group: g, Key: k("name"), Label: "Name", Type: "string", Placeholder: "Audio"})
+		}
 		if p.WiFi {
 			fs = append(fs,
 				config.Field{Group: g, Key: k("network"), Label: "Network", Type: "select", Choices: s.networkChoices(p.Name)},
@@ -209,6 +212,10 @@ func (s *Section) Fields() []config.Field {
 			config.Field{Group: g, Key: k("dns"), Label: "DNS servers", Type: "string", Placeholder: "192.168.1.1 1.1.1.1",
 				ShowIf: k("ipv4") + "=static", Help: "One or more, separated by spaces."},
 		)
+		if !p.WiFi && p.VLAN == 0 {
+			fs = append(fs, config.Field{Group: g, Key: k("vlans"), Label: "VLANs", Type: "string", Placeholder: "20 30",
+				Help: "IDs of the tagged networks on this port, separated by spaces. Each gets its own settings."})
+		}
 	}
 	return fs
 }
@@ -245,6 +252,14 @@ func (s *Section) networkChoices(port string) []config.Option {
 		out = append(out, config.Option{Value: n.SSID, Label: label})
 	}
 	return append(out, config.Option{Value: OtherNetwork, Label: "Other network…"})
+}
+
+// Ports lists the device's network ports and the VLANs on them.
+func (s *Section) Ports() []PortInfo {
+	s.mu.Lock()
+	v := s.cur.clone()
+	s.mu.Unlock()
+	return v.withVLANs(PortList())
 }
 
 func (s *Section) scan(port string) {
@@ -316,7 +331,7 @@ func (s *Section) Pending() (time.Time, bool) {
 func (s *Section) Status() any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := Status{Hostname: hostname(), Timezone: s.cur.Timezone, Applier: s.apply != nil, Ports: PortList()}
+	st := Status{Hostname: hostname(), Timezone: s.cur.Timezone, Applier: s.apply != nil, Ports: s.cur.withVLANs(PortList())}
 	if st.Timezone == "" {
 		st.Timezone = "UTC"
 	}
@@ -392,7 +407,7 @@ func (v Settings) Validate() error {
 	if !ValidZone(v.Timezone) {
 		errs = append(errs, fmt.Errorf("time zone %q isn't one this device knows", v.Timezone))
 	}
-	if v.Main != "" && !ValidPortName(v.Main) {
+	if v.Main != "" && !validPort(v.Main) {
 		errs = append(errs, fmt.Errorf("main port %q isn't a port name", v.Main))
 	}
 	if !ValidCountry(v.Country) {
@@ -445,6 +460,11 @@ func (v *Settings) normalize() {
 		p.normalize()
 		v.Ports[n] = p
 	}
+	v.normalizeVLANs()
+	for n, p := range v.Ports {
+		p.normalize() // the VLANs just added
+		v.Ports[n] = p
+	}
 }
 
 // desired is what each configured port should be set to. seen are Wi-Fi
@@ -461,6 +481,14 @@ func (v Settings) desired(seen map[string][]WiFiNetwork) map[string]PortConfig {
 			return
 		}
 		pc := PortConfig{Device: n, WiFi: wifi[n], IPv4: c}
+		if parent, id, vlan := SplitVLAN(n); vlan {
+			pc.Device, pc.Parent, pc.VLAN = VLANDevice(parent, id), parent, id
+			// Internet traffic keeps off a VLAN unless it's the main port,
+			// or its port has no untagged network to use instead.
+			pc.NoDefault = n != v.Main && v.Ports[parent].IPv4 != "off" && c.Method != "disabled"
+		} else {
+			pc.Trunk = c.Method == "disabled" && p.VLANs != ""
+		}
 		if n == v.Main {
 			pc.Metric = MainMetric
 		}
@@ -482,6 +510,11 @@ func (v Settings) desired(seen map[string][]WiFiNetwork) map[string]PortConfig {
 }
 
 func (v Settings) netKey() string {
+	v = v.clone()
+	for n, p := range v.Ports {
+		p.Name = "" // only a label
+		v.Ports[n] = p
+	}
 	b, _ := json.Marshal(struct {
 		Main  string
 		Ports map[string]Port
@@ -514,6 +547,7 @@ func (s *Section) MarkLoaded() {
 			s.applied[n] = ""
 		}
 		s.cur.Main, s.cur.Ports = prev.Main, prev.Ports
+		s.publish()
 		s.gen++
 		v := s.cur.clone()
 		undo = &v
@@ -581,6 +615,7 @@ func (s *Section) Set(raw json.RawMessage) error {
 		}
 	}
 	s.cur = next
+	s.publish()
 
 	if first || prev.Name != next.Name || prev.Timezone != next.Timezone {
 		if err := s.writeIdentity(next); err != nil {
@@ -605,6 +640,7 @@ func (s *Section) Set(raw json.RawMessage) error {
 	if netChanged {
 		if s.apply == nil {
 			s.cur.Main, s.cur.Ports = prev.Main, prev.Ports
+			s.publish()
 			return errors.New("network settings can't be changed on this device")
 		}
 		if s.pending == nil {
@@ -644,34 +680,59 @@ func (s *Section) startPendingLocked(next Settings) {
 func (s *Section) applyNetwork(v Settings) error {
 	s.mu.Lock()
 	want := v.desired(s.scans)
-	var todo []PortConfig
+	todo := map[string]PortConfig{}
 	for n, c := range want {
-		if s.applied[n] != c.key() {
-			todo = append(todo, c)
+		// Reconnecting a port takes its VLANs down, so they're set again.
+		if s.applied[n] != c.key() || (c.VLAN != 0 && s.applied[c.Parent] != want[c.Parent].key()) {
+			todo[n] = c
 		}
 	}
-	// A port no longer main goes back to the default metric.
 	for n := range s.applied {
-		if _, ok := want[n]; !ok {
-			todo = append(todo, PortConfig{Device: n, IPv4: IPv4Config{Method: "auto"}})
+		if _, ok := want[n]; ok {
+			continue
+		}
+		if parent, id, vlan := SplitVLAN(n); vlan {
+			todo[n] = PortConfig{Device: VLANDevice(parent, id), Parent: parent, VLAN: id, Remove: true}
+		} else { // no longer main: back to the default metric
+			todo[n] = PortConfig{Device: n, IPv4: IPv4Config{Method: "auto"}}
 		}
 	}
 	s.mu.Unlock()
-	sort.Slice(todo, func(a, b int) bool { return todo[a].Device < todo[b].Device })
+	names := make([]string, 0, len(todo))
+	for n := range todo {
+		names = append(names, n)
+	}
+	// VLANs to remove first, then ports, then their VLANs.
+	rank := func(n string) int {
+		switch c := todo[n]; {
+		case c.Remove:
+			return 0
+		case c.VLAN == 0:
+			return 1
+		}
+		return 2
+	}
+	sort.Slice(names, func(a, b int) bool {
+		if ra, rb := rank(names[a]), rank(names[b]); ra != rb {
+			return ra < rb
+		}
+		return names[a] < names[b]
+	})
 	var errs []error
-	for _, c := range todo {
+	for _, n := range names {
+		c := todo[n]
 		if err := s.apply.SetPort(context.Background(), c); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Device, err))
 			continue
 		}
 		s.mu.Lock()
-		if _, ok := want[c.Device]; ok {
-			s.applied[c.Device] = c.key()
+		if _, ok := want[n]; ok {
+			s.applied[n] = c.key()
 		} else {
-			delete(s.applied, c.Device)
+			delete(s.applied, n)
 		}
 		s.mu.Unlock()
-		s.log.Info("network port set", "port", c.Device, "ipv4", c.IPv4.Method, "address", c.IPv4.Address, "wifi", c.SSID)
+		s.log.Info("network port set", "port", c.Device, "removed", c.Remove, "ipv4", c.IPv4.Method, "address", c.IPv4.Address, "wifi", c.SSID)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -708,6 +769,7 @@ func (s *Section) revert() {
 	s.pending = nil
 	p := s.prevNet.clone()
 	s.cur.Main, s.cur.Ports = p.Main, p.Ports
+	s.publish()
 	s.gen++ // drop a change not applied yet
 	cur := s.cur.clone()
 	s.mu.Unlock()

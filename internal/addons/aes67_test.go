@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/elliotmatson/roomnode/internal/sysconf"
 )
 
 // fakePTPPort makes port look like a NIC with a PTP clock (or not).
@@ -167,5 +169,31 @@ func TestSAP(t *testing.T) {
 	sapMu.Unlock()
 	if got := sapStreams(); len(got) != 0 {
 		t.Errorf("stale stream kept: %+v", got)
+	}
+}
+
+// A VLAN can carry AES67: it uses its port's PTP clock.
+func TestAES67VLAN(t *testing.T) {
+	fakePTPPort(t, "eno1", true)
+	old := sysconf.PortList
+	sysconf.PortList = func() []sysconf.PortInfo { return []sysconf.PortInfo{{Name: "eno1", Label: "Ethernet"}} }
+	t.Cleanup(func() { sysconf.PortList = old })
+	sys := sysconf.New(t.TempDir(), nil, nil)
+	if err := sys.Set([]byte(`{"eno1.vlans":"20","eno1.20.name":"Audio"}`)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sys.Set(nil) })
+	var got []string
+	for _, o := range aes67PortChoices("") {
+		got = append(got, o.Value+"="+o.Label)
+	}
+	if s := strings.Join(got, ","); s != "=Choose…,eno1=Ethernet,eno1.20=Audio (VLAN 20)" {
+		t.Fatal(s)
+	}
+	if err := validateAES67(&AES67Settings{Base: Base{Enabled: true}, Port: "eno1.20"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAES67(&AES67Settings{Base: Base{Enabled: true}, Port: "eno2.20"}); err == nil {
+		t.Fatal("a VLAN on no port was accepted")
 	}
 }

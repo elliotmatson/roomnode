@@ -122,8 +122,8 @@ AES67 carries audio over the network between devices such as Dante (in AES67
 mode), Q-SYS, Ravenna and Livewire+. The device can send the room's sound as
 a stream, and play a stream from the network in the room.
 
-1. Turn it on and choose the wired **Network port** on the audio network. The
-   port needs a PTP hardware clock (most Intel network cards have one); ports
+1. Turn it on and choose the **Network port** on the audio network: a wired
+   port, or a [VLAN](first-setup.md#vlans) on one. The port needs a PTP hardware clock (most Intel network cards have one); ports
    without one are marked.
 2. To send, turn on **Send this room's sound** and give the stream a name.
    Then choose **AES67 network** under Sources › Output › Sound output. Other
