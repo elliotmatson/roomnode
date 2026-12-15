@@ -18,6 +18,7 @@ type fakeApplier struct {
 	nets     []PortConfig
 	country  []string
 	scan     []WiFiNetwork
+	fail     func(PortConfig) error
 }
 
 func (f *fakeApplier) ApplyIdentity(context.Context) error {
@@ -30,6 +31,9 @@ func (f *fakeApplier) SetPort(_ context.Context, c PortConfig) error {
 	f.mu.Lock()
 	f.nets = append(f.nets, c)
 	f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail(c)
+	}
 	return nil
 }
 func (f *fakeApplier) ScanWiFi(context.Context, string) ([]WiFiNetwork, error) {

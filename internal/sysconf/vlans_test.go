@@ -2,6 +2,7 @@ package sysconf
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,29 @@ func TestVLANRevert(t *testing.T) {
 	}
 	if len(s.Ports()) != 3 {
 		t.Fatalf("%+v", s.Ports())
+	}
+}
+
+// A change that failed (no DHCP server) is undone too: the port gets its
+// old address again and the VLAN goes.
+func TestRevertAfterFailure(t *testing.T) {
+	withPorts(t)
+	defer func(d, c time.Duration) { ApplyDelay, ConfirmWithin = d, c }(ApplyDelay, ConfirmWithin)
+	ApplyDelay, ConfirmWithin = 0, 100*time.Millisecond
+	ap := &fakeApplier{fail: func(c PortConfig) error {
+		if c.IPv4.Method == "auto" {
+			return errors.New("no DHCP answer")
+		}
+		return nil
+	}}
+	s := New(t.TempDir(), ap, nil)
+	set(t, s, `{"eno1.ipv4":"static","eno1.address":"192.168.1.50/24"}`)
+	s.MarkLoaded()
+	set(t, s, `{"eno1.ipv4":"dhcp","eno1.vlans":"20"}`)
+	eventually(t, func() bool { return ap.netCount() == 4 })
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	if rm, old := ap.nets[2], ap.nets[3]; !rm.Remove || rm.Device != "eno1.20" || old.Device != "eno1" || old.IPv4.Address != "192.168.1.50/24" {
+		t.Fatalf("%+v", ap.nets)
 	}
 }

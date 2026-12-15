@@ -721,6 +721,12 @@ func (s *Section) applyNetwork(v Settings) error {
 	var errs []error
 	for _, n := range names {
 		c := todo[n]
+		// A change that fails may be half made (no answer from DHCP), so
+		// until it's done the port counts as set to nothing known: undoing
+		// it then sets the old settings again.
+		s.mu.Lock()
+		s.applied[n] = ""
+		s.mu.Unlock()
 		if err := s.apply.SetPort(context.Background(), c); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", c.Device, err))
 			continue
