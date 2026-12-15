@@ -406,11 +406,25 @@ func lastLines(s string, n int) string {
 
 // Live reports whether a kernel command line is the installer ISO's, which
 // runs roomnode from memory (roomnode.live).
-func Live(cmdline string) bool {
+func Live(cmdline string) bool { return hasWord(cmdline, "roomnode.live") }
+
+// Auto reports whether the kernel command line asks for an install without
+// questions (roomnode.autoinstall, the ISO's first boot entry): onto the
+// computer's only disk, then power off.
+func Auto(cmdline string) bool { return hasWord(cmdline, "roomnode.autoinstall") }
+
+func hasWord(cmdline, word string) bool {
 	for _, f := range strings.Fields(cmdline) {
-		if f == "roomnode.live" {
+		if f == word {
 			return true
 		}
 	}
 	return false
+}
+
+// Installed reports whether d already holds a roomnode system.
+func (d Disk) Installed() bool {
+	_, a := d.Part(LabelRootA)
+	_, b := d.Part(LabelRootB)
+	return a || b
 }

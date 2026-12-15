@@ -8,6 +8,11 @@
 // stick or the ISO and an internal disk is there to install to. Choosing not
 // to install, or having nothing to install to, exits so the kiosk starts as
 // usual.
+//
+// With roomnode.autoinstall (the ISO's first boot entry) it asks nothing:
+// after a countdown it installs on the computer's only disk and powers off,
+// so a stick can go from NUC to NUC without a keyboard. More than one disk,
+// or roomnode already on the disk, and it erases nothing.
 package main
 
 import (
@@ -82,7 +87,33 @@ func main() {
 		close(lines)
 	}()
 	ui := &screen{lines: lines, ctx: ctx, live: live}
+	// install puts roomnode on target, showing progress.
+	install := func(target installer.Disk) error {
+		log.Info("installer: installing", "from", boot.Name, "live", live, "to", target.Name, "model", target.Model)
+		in := &installer.Installer{Run: installer.Exec{}, Progress: ui.progress,
+			ExtraCmdline: installer.SerialConsoles(string(cmdline))}
+		mark("installing")
+		var src installer.Source
+		var err error
+		if live {
+			src, err = installer.LiveSource(installer.LiveDir)
+		} else {
+			src, err = installer.DiskSource(ctx, in.Run, boot, bootSlot(string(cmdline)))
+		}
+		if err == nil {
+			err = in.Install(ctx, src, target)
+		}
+		if err != nil {
+			mark("error")
+			log.Error("installer: failed", "err", err)
+		}
+		return err
+	}
 
+	// Automatic (the ISO's first boot entry): the computer's only disk, a
+	// countdown in case a person is there, then power off. Anything else
+	// falls back to the menu below.
+	auto := installer.Auto(string(cmdline)) && !*dryRun
 	for {
 		boot, disks, err = discover(live)
 		if err != nil {
@@ -92,6 +123,37 @@ func main() {
 		targets := installer.Targets(disks, boot.Name)
 		if len(targets) == 0 {
 			return
+		}
+		if auto {
+			auto = false // once; after that, the menu
+			switch {
+			case len(targets) > 1:
+				ui.note = fmt.Sprintf("This computer has %d disks, so choose one.", len(targets))
+			case targets[0].Installed():
+				// Most likely the stick was left in after an install.
+				if ui.countdown("roomnode is already on "+targets[0].Describe()+".", "Powering off", 15) {
+					powerOff(log)
+					return
+				}
+			default:
+				if !ui.countdown("roomnode will be installed on "+bold+targets[0].Describe()+reset+".\n\n  "+
+					red+"Everything on this disk will be erased."+reset, "Installing", 15) {
+					break
+				}
+				header()
+				fmt.Print("  Installing roomnode on " + targets[0].Describe() + ".\n  Don't turn the computer off.\n")
+				if err := install(targets[0]); err != nil {
+					ui.message(red+"The install didn't finish."+reset+"\n\n  "+err.Error(), "Press Enter to go back.")
+					continue
+				}
+				log.Info("installer: done", "to", targets[0].Name)
+				mark("done")
+				header()
+				fmt.Print("  " + green + "roomnode is installed." + reset + "\n\n  Powering off. Remove the USB stick before turning the computer on again.\n")
+				time.Sleep(5 * time.Second)
+				powerOff(log)
+				return
+			}
 		}
 		pick, ok := ui.choose(targets)
 		if !ok {
@@ -104,26 +166,11 @@ func main() {
 		if !ui.confirm(target) {
 			continue
 		}
-		log.Info("installer: installing", "from", boot.Name, "live", live, "to", target.Name, "model", target.Model)
 		if *dryRun {
 			ui.message(bold+"Dry run:"+reset+" nothing was written.", "Press Enter to go back.")
 			continue
 		}
-		in := &installer.Installer{Run: installer.Exec{}, Progress: ui.progress,
-			ExtraCmdline: installer.SerialConsoles(string(cmdline))}
-		mark("installing")
-		var src installer.Source
-		if live {
-			src, err = installer.LiveSource(installer.LiveDir)
-		} else {
-			src, err = installer.DiskSource(ctx, in.Run, boot, bootSlot(string(cmdline)))
-		}
-		if err == nil {
-			err = in.Install(ctx, src, target)
-		}
-		if err != nil {
-			mark("error")
-			log.Error("installer: failed", "err", err)
+		if err := install(target); err != nil {
 			ui.message(red+"The install didn't finish."+reset+"\n\n  "+err.Error(), "Press Enter to go back and try again.")
 			continue
 		}
@@ -150,6 +197,18 @@ func main() {
 		}
 		_ = exec.Command("systemctl", "reboot").Run()
 		return
+	}
+}
+
+// powerOff turns the computer off: through systemd, or straight away if
+// that fails.
+func powerOff(log *slog.Logger) {
+	mark("poweroff")
+	if err := exec.Command("systemctl", "poweroff").Run(); err == nil {
+		select {} // systemd stops this service on the way down
+	}
+	if err := hardPowerOff(); err != nil {
+		log.Error("installer: power off failed", "err", err)
 	}
 }
 
@@ -191,6 +250,7 @@ type screen struct {
 	ctx     context.Context
 	lastPct int
 	step    string
+	note    string // shown once on the menu, in red
 }
 
 func (s *screen) read() (string, bool) {
@@ -207,7 +267,8 @@ func header() {
 }
 
 func (s *screen) choose(targets []installer.Disk) (int, bool) {
-	msg := ""
+	msg := s.note
+	s.note = ""
 	for {
 		mark("menu")
 		header()
@@ -244,6 +305,34 @@ func (s *screen) choose(targets []installer.Disk) (int, bool) {
 		}
 		return n - 1, true
 	}
+}
+
+// countdown shows text and counts down secs seconds before action
+// ("Installing in 9 s"). It reports true when time ran out and false when
+// someone pressed Enter, to choose from the menu instead.
+func (s *screen) countdown(text, action string, secs int) bool {
+	mark("countdown")
+	header()
+	fmt.Print("  " + text + "\n\n")
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	lines := s.lines
+	for n := secs; n > 0; n-- {
+		fmt.Printf("\r  %s in %2d s. Press Enter to choose instead. ", action, n)
+		select {
+		case _, ok := <-lines:
+			if ok {
+				return false
+			}
+			lines = nil // no input at all: keep counting
+			<-t.C
+		case <-t.C:
+		case <-s.ctx.Done():
+			return false
+		}
+	}
+	fmt.Print("\n")
+	return true
 }
 
 func (s *screen) confirm(d installer.Disk) bool {

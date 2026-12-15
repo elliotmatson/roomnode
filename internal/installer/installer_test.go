@@ -288,6 +288,13 @@ func TestInstallLive(t *testing.T) {
 
 func TestCmdline(t *testing.T) {
 	c := "BOOT_IMAGE=/boot/vmlinuz root=/dev/loop0 roomnode.live quiet console=ttyS0,115200 console=tty1 console=ttyS1"
+	if Auto(c) || !Auto(c+" roomnode.autoinstall") || Auto("roomnode.autoinstallx") {
+		t.Error("Auto: wrong answer")
+	}
+	if !(Disk{Partitions: []Partition{{Label: LabelRootB}}}).Installed() ||
+		(Disk{Partitions: []Partition{{Label: "Basic data partition"}}}).Installed() {
+		t.Error("Installed: wrong answer")
+	}
 	if !Live(c) || Live("root=PARTUUID=x roomnode.livex") {
 		t.Fatal("Live")
 	}

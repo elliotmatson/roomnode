@@ -1,6 +1,8 @@
 #!/bin/bash
 # Boot a roomnode NUC image in QEMU from a USB stick, run the installer onto
-# a blank NVMe disk, pull the stick, and check the installed system comes up.
+# a blank NVMe disk, and check the installed system comes up. The iso run
+# lets the ISO install by itself and power off; the others use the menu and
+# pull the stick.
 #
 #   image/scripts/qemu-install-test.sh IMAGE OUTDIR [MODE]
 #
@@ -246,34 +248,64 @@ fail() {
 
 [ -S "$mon" ] || fail "QEMU monitor socket did not appear"
 
-# 1. installer menu (the stick boots, first-boot setup runs, then the menu).
-wait_stage menu "$BOOT_TIMEOUT" || fail "installer menu did not appear"
-sleep 2
-shot menu
-keys 1 ret
-# 2. confirm
-wait_stage confirm 60 || fail "confirm screen did not appear"
-sleep 1
-shot confirm
-keys shift-e shift-r shift-a shift-s shift-e ret
-# 3. installing
-wait_stage installing 60 || fail "install did not start"
-sleep 20
-shot progress
-wait_stage "done" "$INSTALL_TIMEOUT" || fail "install did not finish"
-sleep 2
-shot "done"
-# 4. pull the stick: the installer restarts the computer by itself, and
-# QEMU (-no-reboot) exits.
-monitor "device_del usbstick"
-log "USB stick removed"
-wait_stage restarting 60 || fail "installer did not notice the stick was removed"
-t=0
-while kill -0 "$qpid" 2>/dev/null; do
-  [ "$t" -ge 180 ] && fail "the computer did not restart"
-  sleep 5
-  t=$((t + 5))
-done
+# The ISO's first boot entry installs by itself (roomnode.autoinstall) after
+# a countdown. The iso run lets it: it installs and powers off, and QEMU
+# exits. The other runs press Enter during the countdown (the ventoy run) or
+# have no countdown (the disk image) and go through the menu.
+if [ "$mode" = iso ]; then
+  wait_stage countdown "$BOOT_TIMEOUT" || fail "the install countdown did not appear"
+  sleep 2
+  shot countdown
+  wait_stage installing 60 || fail "install did not start by itself"
+  sleep 20
+  shot progress
+  wait_stage "done" "$INSTALL_TIMEOUT" || fail "install did not finish"
+  shot "done"
+  wait_stage poweroff 60 || fail "installer did not power off"
+  t=0
+  while kill -0 "$qpid" 2>/dev/null; do
+    [ "$t" -ge 180 ] && fail "the computer did not power off"
+    sleep 5
+    t=$((t + 5))
+  done
+  log "powered off; starting again without the stick"
+else
+  if [ "$mode" = ventoy ]; then
+    wait_stage countdown "$BOOT_TIMEOUT" || fail "the install countdown did not appear"
+    sleep 2
+    shot countdown
+    keys ret
+  fi
+  # 1. installer menu (the stick boots, first-boot setup runs, then the menu).
+  wait_stage menu "$BOOT_TIMEOUT" || fail "installer menu did not appear"
+  [ "$(count installing)" -eq 0 ] || fail "the install started before anyone chose a disk"
+  sleep 2
+  shot menu
+  keys 1 ret
+  # 2. confirm
+  wait_stage confirm 60 || fail "confirm screen did not appear"
+  sleep 1
+  shot confirm
+  keys shift-e shift-r shift-a shift-s shift-e ret
+  # 3. installing
+  wait_stage installing 60 || fail "install did not start"
+  sleep 20
+  shot progress
+  wait_stage "done" "$INSTALL_TIMEOUT" || fail "install did not finish"
+  sleep 2
+  shot "done"
+  # 4. pull the stick: the installer restarts the computer by itself, and
+  # QEMU (-no-reboot) exits.
+  monitor "device_del usbstick"
+  log "USB stick removed"
+  wait_stage restarting 60 || fail "installer did not notice the stick was removed"
+  t=0
+  while kill -0 "$qpid" 2>/dev/null; do
+    [ "$t" -ge 180 ] && fail "the computer did not restart"
+    sleep 5
+    t=$((t + 5))
+  done
+fi
 start_qemu || fail "QEMU monitor socket did not appear after the restart"
 log "restarted; the internal disk is the only disk left"
 menus=$(count menu)

@@ -7,7 +7,8 @@ is erased.**
 
 - The NUC and its power supply.
 - A TV or monitor connected by HDMI.
-- A USB keyboard (only for the install).
+- A USB keyboard, only to change the firmware setting below and to pick the
+  USB stick. The install itself needs no keyboard.
 - A wired network cable. You set roomnode up from another computer on the
   same network.
 - A USB stick of 8 GB or more. This gets erased too, unless you use Ventoy.
@@ -55,14 +56,36 @@ from a USB stick.
 
 ## 4. The installer
 
-After about a minute the TV shows **roomnode installer** and lists the disks
-inside the NUC, for example:
+The installer's own menu starts **Install roomnode, then power off** after 5
+seconds. After about a minute the TV shows **roomnode installer**, the
+NUC's disk, and a countdown:
 
 ```
-  Disks in this computer:
+  roomnode will be installed on Samsung SSD 980 (500 GB).
 
-    1)  Samsung SSD 980 (500 GB)  (has data on it)
+  Everything on this disk will be erased.
+
+  Installing in 15 s. Press Enter to choose instead.
 ```
+
+When the countdown ends it copies roomnode, checks the copy, and powers the
+NUC off. This takes a few minutes. Don't unplug anything until the NUC is
+off. Then remove the USB stick. The next time the NUC is turned on, it starts
+roomnode from its own disk.
+
+To set up many NUCs, move the stick from one to the next: plug it in, start
+from it, and wait until the NUC turns off.
+
+It doesn't erase anything by itself when:
+
+- **The NUC has more than one disk.** It shows the list of disks instead.
+- **roomnode is already on the disk**, for example when the stick was left
+  in. It powers off after 15 seconds instead.
+
+### Choosing the disk yourself
+
+Press **Enter** during the countdown, or pick **Install roomnode and choose
+the disk** from the installer's menu. You need a keyboard for this.
 
 1. Type the disk's number (usually `1`) and press **Enter**.
 2. The next screen warns: *Everything on this disk will be erased.* Type
@@ -73,7 +96,7 @@ inside the NUC, for example:
 4. When the screen says **roomnode is installed**, pull out the USB stick.
    The NUC restarts by itself from its own disk.
 
-If you press **Enter** on the first screen without typing a number, roomnode
+If you press **Enter** on the list of disks without typing a number, roomnode
 runs without installing. That's handy for a quick test, but nothing you
 change is kept when the NUC restarts.
 

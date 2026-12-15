@@ -11,7 +11,7 @@
 # What's on it:
 #   /EFI/BOOT/BOOTX64.EFI, efi.img   GRUB (grub-mkrescue), which finds the
 #                                    ISO's files wherever the ISO is
-#   /boot/grub/grub.cfg              one entry: roomnode from memory
+#   /boot/grub/grub.cfg              two entries: install by itself, or ask
 #   /boot/vmlinuz, /boot/initrd.img  the image's own kernel and initramfs
 #   /boot/esp.cpio.gz                the boot partition and the layout
 #   /boot/root.cpio                  the root squashfs, in 64 MB pieces
@@ -69,14 +69,25 @@ head -c "$used" "$root" | split -b 64M -a 3 - "$work/live/roomnode-live/root.img
   cpio --quiet -o -H newc -R 0:0 >"$iso/boot/root.cpio")
 
 cat >"$iso/boot/grub/grub.cfg" <<EOF
-# roomnode installer $version: runs roomnode from memory and offers to
-# install it on this computer's disk (roomnode-installer).
-set timeout=3
+# roomnode installer $version: runs roomnode from memory and installs it
+# on this computer's disk (roomnode-installer). The first entry needs no
+# keyboard: after a countdown it installs on the computer's only disk and
+# powers off (roomnode.autoinstall). With more than one disk, or roomnode
+# already on it, it erases nothing. The second entry asks.
+set timeout=5
 set default=0
+# Once, so the install test can find and edit it.
+set args="root=/dev/loop0 rootfstype=squashfs ro roomnode.live systemd.gpt_auto=0 systemd.mask=efi.mount systemd.mask=systemd-repart.service systemd.mask=rauc.service quiet loglevel=3 console=tty1"
 
-menuentry "Install roomnode $version" {
+menuentry "Install roomnode $version, then power off" {
   echo "Loading roomnode into memory. This takes a minute or two..."
-  linux /boot/vmlinuz root=/dev/loop0 rootfstype=squashfs ro roomnode.live systemd.gpt_auto=0 systemd.mask=efi.mount systemd.mask=systemd-repart.service systemd.mask=rauc.service quiet loglevel=3 console=tty1
+  linux /boot/vmlinuz \$args roomnode.autoinstall
+  initrd /boot/initrd.img /boot/esp.cpio.gz /boot/root.cpio
+}
+
+menuentry "Install roomnode $version and choose the disk" {
+  echo "Loading roomnode into memory. This takes a minute or two..."
+  linux /boot/vmlinuz \$args
   initrd /boot/initrd.img /boot/esp.cpio.gz /boot/root.cpio
 }
 EOF
